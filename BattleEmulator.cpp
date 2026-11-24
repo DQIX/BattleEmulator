@@ -401,6 +401,17 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 		if (genePosition != -1) {
 			genePosition = counterJ - 1;
 		}
+		int equipmentFlags = 0;
+		if (genePosition != -1 && Gene[genePosition] != 0 && Gene[genePosition] != -1) {
+			const bool bareHands = (Gene[genePosition] & ACTION_BARE_HANDS) != 0;
+			const int requestedATK = bareHands ? BARE_HANDS_ATK : EQUIPPED_ATK;
+			if (!players[0].paralysis && !players[0].sleeping && !players[0].isStunned &&
+			    players[0].defaultATK != requestedATK) {
+				players[0].defaultATK = requestedATK;
+				RecalculateBuff(players);
+				equipmentFlags = ACTION_EQUIPMENT_CHANGED | (bareHands ? ACTION_BARE_HANDS : 0);
+			}
+		}
 		//現在ターンを保存
 		(*NowState) &= ~0xFFFFF000;
 		(*NowState) |= (static_cast<uint64_t>(counterJ) << 12);
@@ -471,8 +482,8 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 			//throw std::invalid_argument("GenePosition is invalid");
 		}
 		if (genePosition != -1 && Gene[genePosition] != 0 && Gene[genePosition] != -1) {
-			requestedAction = Gene[genePosition] & 0xffff;
-			actionTable = Gene[genePosition];
+			requestedAction = Gene[genePosition] & ACTION_ID_MASK;
+			actionTable = requestedAction;
 			if (actionTable == TURN_SKIPPED || actionTable == SLEEPING || actionTable == CURE_SLEEPING || actionTable ==
 			    CURE_PARALYSIS || actionTable == PARALYSIS || actionTable == INACTIVE_ALLY) {
 				actionTable = ATTACK_ALLY;
@@ -705,7 +716,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 							agl = -1;
 						}
 
-						BattleResult::add(result, action, basedamage, false,
+						BattleResult::add(result, action | equipmentFlags, basedamage, false,
 						                  def1, poi, agl, counterJ - 1,
 						                  player0_has_initiative, ehp, ahp,
 						                  tmpState, players[0].specialChargeTurn, players[0].mp, defenseFlag);
@@ -864,7 +875,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 							agl = -1;
 						}
 
-						BattleResult::add(result, action, 0, false,
+						BattleResult::add(result, action | equipmentFlags, 0, false,
 						                  def1, poi, agl, counterJ - 1,
 						                  player0_has_initiative, ehp, ahp,
 						                  tmpState, players[0].specialChargeTurn, players[0].mp, defenseFlag);

@@ -117,6 +117,12 @@ public:
     static constexpr int BLOCKENSPIEL = 85; //シールドアタック
     static constexpr int CHAIN_SWING = 86; //シールドアタック
 
+    static constexpr int ACTION_ID_MASK = 0xffff;
+    static constexpr int ACTION_BARE_HANDS = 1 << 16;
+    static constexpr int ACTION_EQUIPMENT_CHANGED = 1 << 17;
+    static constexpr int EQUIPPED_ATK = 306;
+    static constexpr int BARE_HANDS_ATK = 161;
+
 
     static void ResetTurnProcessed();
 

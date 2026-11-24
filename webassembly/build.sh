@@ -48,6 +48,7 @@ SRC_FILES=(
   main.cpp
   lcg.cpp
   BattleEmulator.cpp
+  GoreonnSearch.cpp
   camera.cpp
   debug.cpp
   ActionOptimizer.cpp
@@ -61,6 +62,7 @@ EMCC_FLAGS=(
   -std=c++20
   -O3
   -sALLOW_MEMORY_GROWTH=1
+  -sSTACK_SIZE=2000000
   -sENVIRONMENT=worker,web
   -sWASM_BIGINT=1
   -sNO_EXIT_RUNTIME=1

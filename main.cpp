@@ -1,4 +1,5 @@
 #include <cassert>
+#include <algorithm>
 #include <iostream>
 #include <cstring>
 #include <cmath>
@@ -7,11 +8,12 @@
 #include <sstream>
 #include <fstream>
 #include <memory>
+#include <stdexcept>
 #include "lcg.h"
 #include "BattleEmulator.h"
 #include "debug.h"
 #include "ActionOptimizer.h"
-#include "EnhancedCostCalculator.h"
+#include "GoreonnSearch.h"
 #include "InputBuilder.h"
 
 #ifdef DEBUG
@@ -35,15 +37,6 @@ namespace {
 #define NOINLINE
 #endif
 #endif
-
-	// 勝利フラグと確定した敵残HPを返す
-	struct RunResult {
-		bool win;
-		int enemyHp; // 使わなくなったが一応残す
-		int turn;
-		int position;
-	};
-
 
 	int toint(char *string);
 
@@ -88,7 +81,8 @@ namespace {
 	constexpr Player BasePlayers[2] = {
 		// プレイヤー1
 		{
-			297, 297.0, 306, 306, 278, 278, 184, 184, 230, 130, // 最初のメンバー
+			297, 297.0, BattleEmulator::EQUIPPED_ATK, BattleEmulator::EQUIPPED_ATK,
+			278, 278, 184, 184, 230, 130, // 最初のメンバー
 			158, false, false, 0, false, 0, -1,
 			// specialCharge, dirtySpecialCharge, specialChargeTurn, inactive, paralysis, paralysisLevel, paralysisTurns
 			6, 1.0, false, -1, 0, -1, // SpecialMedicineCount, defence, sleeping, sleepingTurn, BuffLevel, BuffTurns
@@ -151,13 +145,13 @@ namespace {
 		int currentTurn = -1;
 		int eDamage[2] = {-1, -1}, aDamage = -1;
 		bool initiative_tmp, def_f = false;
-		std::string eAction[2], aAction, sp, tmpState, DEFTurn1, specialChargeTurn1,
+		std::string eAction[2], aAction, equipmentChange, sp, tmpState, DEFTurn1, specialChargeTurn1,
 				ahp2,
 				ehp2, amp2, poisonTurn1, SpeedTurn1, tmp_state;
 		auto counter = 0;
 		// データのループ
 		for (int i = 0; i < result.position; ++i) {
-			auto action = result.actions[i];
+			auto action = result.actions[i] & BattleEmulator::ACTION_ID_MASK;
 			auto damage = result.damages[i];
 			auto DEFTurn = result.BuffTurnss[i];
 			auto turn = result.turns[i];
@@ -190,6 +184,7 @@ namespace {
 						ss6
 								<< std::left << std::setw(6) << (currentTurn + 1)
 								<< std::setw(18) << sp
+								<< std::setw(8) << equipmentChange
 								<< std::setw(18) << aAction
 								<< std::setw(18) << eAction[0]
 								<< std::setw(6) << aDamage
@@ -211,6 +206,7 @@ namespace {
 				eAction[0] = "";
 				eAction[1] = "";
 				aAction = "";
+				equipmentChange = "";
 				eDamage[0] = 0;
 				eDamage[1] = 0;
 				aDamage = 0;
@@ -234,6 +230,9 @@ namespace {
 				ehp2 = std::to_string(ehp1);
 				amp2 = std::to_string(amp);
 				aAction = BattleEmulator::getActionName(action);
+				if (result.actions[i] & BattleEmulator::ACTION_EQUIPMENT_CHANGED) {
+					equipmentChange = (result.actions[i] & BattleEmulator::ACTION_BARE_HANDS) ? "sude" : "on";
+				}
 				aDamage = damage;
 				if (DEFTurn >= 0) {
 					DEFTurn1 = std::to_string(DEFTurn);
@@ -280,6 +279,7 @@ namespace {
 			ss6
 					<< std::left << std::setw(6) << (currentTurn + 1)
 					<< std::setw(18) << sp
+					<< std::setw(8) << equipmentChange
 					<< std::setw(18) << aAction
 					<< std::setw(18) << eAction[0]
 					<< std::setw(6) << aDamage
@@ -536,131 +536,25 @@ namespace {
 	}
 
 	bool SearchRequest(const Player copiedPlayers2[2], uint64_t seed, const int aActions[350], std::stringstream &ss) {
-		int32_t gene[350] = {0};
-		auto turns = 0;
-		for (int i = 0; i < 349; ++i) {
-			gene[i] = aActions[i];
-			if (aActions[i] == -1) {
-				gene[i] = -1;
-				break;
-			}
-			turns++;
-		}
-
-		lcg::init(seed);
-
-#if !defined(OPTIMIZE_MODE)
-
-		// --- TableA で探索 ---
-		EnhancedCostCalculator::setCostTable(EnhancedCostCalculator::CostTable::TableA);
-		Genome genomeA = ActionOptimizer::RunAlgorithm(copiedPlayers2, seed, turns, 10000, gene, 0);
-
-		// --- TableB で探索 ---
-		EnhancedCostCalculator::setCostTable(EnhancedCostCalculator::CostTable::TableB);
-		Genome genomeB = ActionOptimizer::RunAlgorithm(copiedPlayers2, seed, turns, 10000, gene, 0);
-
-		// // --- TableC で探索 ---
-		// EnhancedCostCalculator::setCostTable(EnhancedCostCalculator::CostTable::TableC);
-		// Genome genomeC = ActionOptimizer::RunAlgorithm(copiedPlayers2, seed, turns, 5000, gene, 0);
-		//
-		// // --- TableC で探索 ---
-		// EnhancedCostCalculator::setCostTable(EnhancedCostCalculator::CostTable::TableD);
-		// Genome genomeD = ActionOptimizer::RunAlgorithm(copiedPlayers2, seed, turns, 5000, gene, 0);
-		//
-		// // --- TableC で探索 ---
-		// EnhancedCostCalculator::setCostTable(EnhancedCostCalculator::CostTable::TableF);
-		// Genome genomeF = ActionOptimizer::RunAlgorithm(copiedPlayers2, seed, turns, 5000, gene, 0);
-		//
-		// // --- TableC で探索 ---
-		// EnhancedCostCalculator::setCostTable(EnhancedCostCalculator::CostTable::TableG);
-		// Genome genomeG = ActionOptimizer::RunAlgorithm(copiedPlayers2, seed, turns, 5000, gene, 0);
-
-
-		BattleResult resultA, resultB, resultC, resultD, resultF, resultG;
-
-		auto runMain = [&](const Genome &g, BattleResult &res) -> RunResult {
-			Player players[2] = {copiedPlayers2[0], copiedPlayers2[1]};
-			int position = 1;
-			uint64_t nowState = 0;
-			BattleEmulator::Main(&position, 100, g.actions, players, &res, seed, nullptr, nullptr, -1, &nowState);
-			bool win = players[1].hp <= 0;
-			return {win, players[1].hp, res.turn, res.position};
-		};
-
-		auto rrA = runMain(genomeA, resultA);
-		auto rrB = runMain(genomeB, resultB);
-		// auto rrC = runMain(genomeC, resultC);
-		// auto rrD = runMain(genomeD, resultD);
-		// auto rrF = runMain(genomeF, resultF);
-		// auto rrG = runMain(genomeG, resultG);
-
-		if (!rrA.win && !rrB.win) {
+		const auto plan = searchGoreonn(copiedPlayers2, seed, aActions);
+		if (!plan.victory) {
+			ss << "No winning route found.\n";
 			return false;
 		}
 
-		// 勝利したもの同士でターン数→敵残HP（メモ化済み）で比較
-		// 負けたものは無条件で除外
-		auto isBetter = [](const RunResult &a, const RunResult &b) -> bool {
-			if (a.turn != b.turn) return a.turn < b.turn;
-			return a.position < b.position; // 同ターンなら行動数が少ない方
-		};
-
-		const Genome *chosenGenome = nullptr;
-		const BattleResult *chosenResult = nullptr;
-		const RunResult *chosenRR = nullptr;
-
-		auto tryUpdate = [&](const RunResult &rr, const Genome &g, const BattleResult &r) {
-			if (!rr.win) return; // 負けは無価値
-			if (chosenRR == nullptr || isBetter(rr, *chosenRR)) {
-				chosenGenome = &g;
-				chosenResult = &r;
-				chosenRR = &rr;
-			}
-		};
-
-		//A（ケース1）: ためる・すてみ → Multithrust のテンション蓄積戦法
-		//B（ケース3）: メラゾーマ反射しながら長期消耗戦
-		//C（ケース2）: 最短ルートでメラゾーマ反射 → 最速決着
-		tryUpdate(rrA, genomeA, resultA);
-		tryUpdate(rrB, genomeB, resultB);
-		// tryUpdate(rrC, genomeC, resultC);
-		// tryUpdate(rrD, genomeD, resultD);
-		// tryUpdate(rrF, genomeF, resultF);
-		// tryUpdate(rrG, genomeG, resultG);
-
-		ss << dumpTable(*chosenResult, chosenGenome->actions, foundTurn) << std::endl;
-
+		ss << dumpTable(plan.replay, plan.actions.data(), foundTurn) << '\n';
 		ss << "0x" << std::hex << seed << std::dec << ": ";
-
-		for (auto i = 0; i < 100; ++i) {
-			if (chosenGenome->actions[i] == 0 || chosenGenome->actions[i] == -1) {
-				break;
-			}
-			ss << chosenGenome->actions[i] << ", ";
+		for (int i = 0; i < plan.length; ++i) {
+			if (i) ss << ", ";
+			ss << plan.actions[i];
 		}
-		ss << std::endl;
-
-		// --- 各テーブルの結果をログ出力 ---
-		auto printRunResult = [&](const char *label, const RunResult &rr) {
-			ss << "[" << label << "] ";
-			if (rr.win) {
-				ss << "Win  turn=" << (rr.turn + 1) << " position=" << rr.position;
-			} else {
-				ss << "Lose";
-			}
-			ss << std::endl;
-		};
-		printRunResult("TableA", rrA);
-		printRunResult("TableB", rrB);
-		// printRunResult("TableC", rrC);
-		// printRunResult("TableD", rrD);
-		// printRunResult("TableF", rrF);
-		// printRunResult("TableG", rrG);
-
-
-#endif
-
-		//探索成功
+		int changes = 0;
+		for (int i = 0; i < plan.replay.position; ++i) {
+			changes += (plan.replay.actions[i] & BattleEmulator::ACTION_EQUIPMENT_CHANGED) != 0;
+		}
+		ss << "\nWin  turn=" << plan.length << " position=" << plan.replay.position
+		   << " equipment_changes=" << changes
+		   << " optimal=" << (plan.optimal ? "yes" : "unproven") << '\n';
 		return true;
 	}
 
@@ -1228,15 +1122,15 @@ actions: 30, 25, 30, 62, 62, 50, 62, 62, 33, 30, 34,
 	auto t3 = std::chrono::high_resolution_clock::now();
 	BattleEmulator::ResetTurnProcessed();
 
-	uint64_t seed = 0x6b9778a6;
+	uint64_t seed = 0x10370602;
+	Player debugPlayers[2] = {BasePlayers[0], BasePlayers[1]};
 
 	int actions[350] = {
-		BattleEmulator::BUFF,
 		BattleEmulator::PSYCHE_UP_ALLY,
 		-1,
 	};
 	std::stringstream ss2;
-	SearchRequest(BasePlayers, seed, actions, ss2);
+	const bool won = SearchRequest(debugPlayers, seed, actions, ss2);
 	std::cout << ss2.str() << std::endl;
 
 
@@ -1248,7 +1142,7 @@ actions: 30, 25, 30, 62, 62, 50, 62, 62, 33, 30, 34,
 
 	std::cout << performanceLogger.rdbuf() << std::endl;
 
-	return 0;
+	return won ? 0 : 1;
 #endif
 	if (argc < 5) {
 		help(argv[0]);
