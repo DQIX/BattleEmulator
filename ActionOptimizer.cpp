@@ -18,7 +18,7 @@
 #include "lcg.h"
 #if defined(GOUKETU) && !defined(OPTIMIZE_MODE)
 #include "BaruborosuSearch.h"
-#endif
+#else
 
 struct ActionEntry{
 	int action;
@@ -152,6 +152,7 @@ static_assert(
 	validateActionTable(ACTION_TABLE),
 	"ACTION_TABLE contains null function pointer"
 );
+#endif
 
 static uint32_t Node_Used;
 
@@ -172,6 +173,7 @@ Genome ActionOptimizer::RunAlgorithm(const Player players[2], uint64_t seed, int
 #endif
 }
 
+#if !defined(GOUKETU) || defined(OPTIMIZE_MODE)
 Genome ActionOptimizer::RunAlgorithmLegacy(const Player players[2], uint64_t seed, int turns, int maxGenerations,
                                            int actions[350], int seedOffset){
 	lcg::init(seed, true);
@@ -492,6 +494,7 @@ Genome ActionOptimizer::RunAlgorithmLegacy(const Player players[2], uint64_t see
 
 	return initialGenome;
 }
+#endif
 
 void ActionOptimizer::updateCompromiseScore(Genome& genome){
 	// Enemy action penalty processing (unchanged)
