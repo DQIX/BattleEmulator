@@ -67,9 +67,25 @@ bool historicalAction(int a) {
     if (!encoding(a)) return false;
     const int id = a & B::ACTION_ID_MASK;
     for (int legal : Actions) if (id == legal) return true;
-    // Existing logged status actions are normalized by Main, never generated.
+    // Main normalizes status markers before resolving the turn.
     return id == B::PARALYSIS || id == B::CURE_PARALYSIS || id == B::SLEEPING ||
            id == B::CURE_SLEEPING || id == B::TURN_SKIPPED;
+}
+
+int turnAction(const Player &p, int action) {
+    if (p.sleeping) return B::SLEEPING;
+    if (p.paralysis) return B::PARALYSIS;
+    return action;
+}
+
+bool validAttackTurn(const ErugiosuState &after, int action, const BattleResult &log) {
+    if (after.players[1].hp == 0) return true;
+    if ((action & B::ACTION_ID_MASK) == B::ATTACK_ALLY) return false;
+    // Main can substitute a normal attack for a status marker or another command.
+    for (int i = 0; i < log.position; ++i)
+        if (!log.isEnemy[i] && (log.actions[i] & B::ACTION_ID_MASK) == B::ATTACK_ALLY)
+            return false;
+    return true;
 }
 
 bool safeTransition(const ErugiosuState &before, const ErugiosuState &after,
@@ -199,6 +215,7 @@ struct Context {
         ++result.expanded;
         ++result.actionExpansions[action & B::ACTION_ID_MASK];
         if (before.players[0].defaultATK != s.players[0].defaultATK) ++result.equipmentBranches;
+        if (!validAttackTurn(s, action, transitionLog)) return false;
         if (!safeTransition(before, s, action, transitionLog)) {
             ++result.unsafeFleeSkipped;
             return false;
@@ -319,7 +336,7 @@ bool beam(Context &ctx, const Config &cfg, size_t width, bool equipment,
                 for (int choice = 0; choice < choices; ++choice) {
                     const int weapon = choice == 0 ? keepBit : weapons[choice - 1];
                     if (choice && (weapon == keepBit || (!ctx.includeGanann && weapon == B::ACTION_GANANN))) continue;
-                    const int encoded = action | weapon;
+                    const int encoded = turnAction(p, action) | weapon;
                     if (!ErugiosuSearch::Legal(p, encoded)) continue;
                     if ((ctx.result.expanded & 127) == 0 && ctx.expired()) return false;
                     Node n; n.state = parent.state; n.path = parent.path; n.action = encoded;
@@ -474,7 +491,7 @@ void sweep(Context &ctx, Policy policy, size_t width, int switchLimit = INT32_MA
                 }
                 for (int i = 0; i < count; ++i) {
                     if (i && weapons[i] == keep) continue;
-                    const int encoded = action | weapons[i];
+                    const int encoded = turnAction(p, action) | weapons[i];
                     if (!ErugiosuSearch::Legal(p, encoded)) continue;
                     if ((ctx.result.expanded & 127) == 0 && ctx.expired()) return;
                     Node n; n.state = parent.state; n.path = parent.path; n.action = encoded;
@@ -524,7 +541,7 @@ bool ErugiosuSearch::Legal(const Player &p, int action) {
     if (!encoding(action)) return false;
     const int id = action & B::ACTION_ID_MASK;
     if (p.paralysis || p.sleeping)
-        return id == B::ATTACK_ALLY && (action & B::ACTION_WEAPON_MASK) == equipmentBit(p);
+        return id == turnAction(p, B::ATTACK_ALLY) && (action & B::ACTION_WEAPON_MASK) == equipmentBit(p);
     // Main applies a legal weapon change before the turn. A return to the
     // equipped spear may use MULTITHRUST immediately; bare hands/ganann may not.
     const int weapon = action & B::ACTION_WEAPON_MASK;
@@ -566,6 +583,7 @@ bool ErugiosuSearch::Replay(const Player initial[2], uint64_t seed,
                 seed, nullptr, nullptr, -1, &sequential.nowState);
         sequential.resultPosition += one.position;
         sequential.equipmentChanges += before.players[0].defaultATK != sequential.players[0].defaultATK;
+        if (!validAttackTurn(sequential, actions[turn], one)) return false;
         if (turn >= validateFrom && !safeTransition(before, sequential, actions[turn], one)) return false;
     }
     state = ErugiosuState{}; state.players[0] = initial[0]; state.players[1] = initial[1];
