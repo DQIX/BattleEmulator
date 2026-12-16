@@ -15,7 +15,6 @@ using Clock = std::chrono::steady_clock;
 constexpr uint32_t NoLink = UINT32_MAX;
 
 // Current actor's candidate set, plus ATTACK as a terminal-only finisher.
-// Mirror remains available to the comparison variant; the engine is untouched.
 constexpr int Actions[] = {
     B::MULTITHRUST, B::PSYCHE_UP_ALLY, B::DOUBLE_UP,
     B::SPECIAL_MEDICINE, B::MORE_HEAL, B::MIDHEAL, B::FULLHEAL,
@@ -46,6 +45,7 @@ bool sameFuture(const GanasadaiState& a, const GanasadaiState& b) {
 int turnOf(const GanasadaiState& s) { return int((s.nowState >> 12) & 0xfffff); }
 bool bare(const Player& p) { return p.defaultATK == B::GANASADAI1_BARE_HANDS_ATK; }
 bool canChange(const Player& p) { return !p.paralysis && !p.sleeping && !p.inactive; }
+bool needsWeapon(int id) { return id == B::MULTITHRUST || id == B::ATTACK_ALLY; }
 
 uint64_t mix(uint64_t x) {
     x ^= x >> 30; x *= 0xbf58476d1ce4e5b9ULL;
@@ -76,7 +76,7 @@ bool legal(const Player& p, int action) {
     if (wantBare != bare(p) && !canChange(p)) return false;
     if (id == B::FLEE_ALLY && !canChange(p)) return false;
     // Check the equipment requested at THIS turn's menu, not the old equipment.
-    if (id == B::MULTITHRUST && wantBare) return false;
+    if (needsWeapon(id) && wantBare) return false;
     switch (id) {
     case B::MULTITHRUST: case B::MIDHEAL: case B::MAGIC_MIRROR:
     case B::INSULATE: return p.mp >= 4;
@@ -398,63 +398,81 @@ class Search {
         return true;
     }
 
-    // A bounded tactical portfolio, not a victory sequence: enumerate order,
-    // recovery, equipment and RNG alternatives for a chosen tension target.
-    // The general beam also explores repeated MULTITHRUST and other tactics.
-    // The schedule bound concerns the chosen plan's remaining commands only;
-    // it never uses the hero's HP or MP to rank/prune a live intermediate state.
+    // Plan over remaining commands, allowing MULTITHRUST to spend tension
+    // more than once. Relax RNG and expiry: allow four critical hits at
+    // maximum damage, guaranteed tension increases and permanent DOUBLE_UP.
     void burstSchedules() {
-        std::array<int32_t, 350> sequence = out.actions;
-        const uint64_t before = out.expanded;
-        const auto visit = [&](auto&& self, const GanasadaiState& state,
-                               int targetTension, int limit) -> void {
-            if ((out.expanded & 127) == 0 && expired()) return;
-            const int depth = turnOf(state);
-            if (depth >= limit || !canImprove(state)) return;
-            const auto& p = state.players[0];
-            for (int id : {B::MULTITHRUST, B::ATTACK_ALLY}) {
-                for (int eq = 0; eq < (id == B::ATTACK_ALLY ? 2 : 1); ++eq) {
-                    const int action = id | (eq ? B::ACTION_BARE_HANDS : 0);
-                    if (!legal(p, action)) continue;
-                    GanasadaiState child;
-                    if (!step(state, action, child)) continue;
-                    if (won(child) && better(child.resultPosition, child.equipmentChanges)) {
-                        sequence[depth] = action;
-                        std::fill(sequence.begin() + depth + 1, sequence.end(), -1);
-                        replay(sequence, depth + 1, child);
-                    }
+        constexpr int horizon = 12;
+        constexpr double scale[] = {1, 1.5, 2.5, 4, 6};
+        int damage[horizon + 1][2][5]{};
+        for (int n = 1; n <= horizon; ++n) {
+            for (int buff = 0; buff <= 1; ++buff) {
+                const int atk = B::GANASADAI1_EQUIPPED_ATK * (2 + buff) / 2;
+                const int hit = int((2 * atk - initial[1].def) * 1.0625 / 4 + 1) / 2;
+                for (int t = 0; t <= 4; ++t) {
+                    const int single = int(hit * scale[t]) + 5 * t;
+                    const int volley = 4 * std::max(hit * 2, single * 6 / 5);
+                    damage[n][buff][t] = std::max({volley + damage[n - 1][buff][0],
+                        damage[n - 1][1][t], damage[n - 1][buff][std::min(t + 1, 4)]});
                 }
             }
-            if (depth + 1 >= limit) return;
-            const int preparations = std::max(0, targetTension - p.TensionLevel) +
-                (p.AtkBuffLevel < 2 ? 1 : 0);
-            if (depth + preparations + 1 > limit) return;
+        }
+
+        auto sequence = out.actions;
+        const uint64_t before = out.expanded;
+        const auto visit = [&](auto&& self, const GanasadaiState& state,
+                               int left, int minPosition, bool allowSwaps) -> void {
+            const auto& p = state.players[0];
+            const int depth = turnOf(state);
+            const int t = p.TensionLevel, buff = p.AtkBuffLevel > 0;
+            const int enemyHp = state.players[1].hp;
+            // A damaging finisher cannot also restore the victory reserves.
+            const int moves = left - (p.hp < GanasadaiSearch::RequiredVictoryHp)
+                                   - (p.mp < GanasadaiSearch::RequiredVictoryMp);
+            if (moves < 1 || damage[moves][buff][t] < enemyHp) return;
+            if (!better(minPosition, state.equipmentChanges + bare(p))) return;
             for (int id : Actions) {
-                if (id == B::MULTITHRUST || id == B::ATTACK_ALLY || id == B::MAGIC_MIRROR) continue;
-                if (id == B::PSYCHE_UP_ALLY && p.TensionLevel >= targetTension) continue;
-                if (!candidate(p, id, Configs[0])) continue;
-                for (int eq = 0; eq < (canChange(p) ? 2 : 1); ++eq) {
-                    const int action = id | ((eq == 0 ? bare(p) : !bare(p)) ? B::ACTION_BARE_HANDS : 0);
+                const bool attack = needsWeapon(id);
+                if (left == 1 && !attack) continue;
+                if (id == B::ATTACK_ALLY && left != 1) continue;
+                if (!attack && id != B::DOUBLE_UP && id != B::PSYCHE_UP_ALLY &&
+                    damage[left - 1][buff][t] < enemyHp) continue;
+                if (!canChange(p) && id != B::DEFENCE) continue;
+                if (id == B::PSYCHE_UP_ALLY && t == 4) continue;
+                // Delay swaps until they affect a self-target roll or an attack.
+                const bool swap = allowSwaps && !attack && canChange(p) &&
+                    (p.BuffLevel > 0 || id == B::GOSPEL_SONG);
+                for (int eq = 0; eq <= int(swap); ++eq) {
+                    const bool useBare = !attack && (eq ? !bare(p) : bare(p));
+                    const int action = id | (useBare ? B::ACTION_BARE_HANDS : 0);
                     if (!legal(p, action)) continue;
+                    if ((out.expanded & 127) == 0 && expired()) return;
                     GanasadaiState child;
                     if (!step(state, action, child)) continue;
-                    const int left = std::max(0, targetTension - child.players[0].TensionLevel) +
-                        (child.players[0].AtkBuffLevel < 2 ? 1 : 0);
-                    if (depth + 1 + left + 1 > limit) continue;
                     sequence[depth] = action;
-                    self(self, child, targetTension, limit);
-                    if (expired()) return;
+                    if (child.players[1].hp == 0) {
+                        if (won(child) && better(child.resultPosition, child.equipmentChanges)) {
+                            std::fill(sequence.begin() + depth + 1, sequence.end(), -1);
+                            replay(sequence, depth + 1, child);
+                        }
+                    } else if (left > 1) {
+                        self(self, child, left - 1, minPosition, allowSwaps);
+                    }
+                    if (!better(minPosition, state.equipmentChanges + bare(p))) return;
                 }
             }
         };
-        for (int extra = 0; extra < 4 && !expired(); ++extra) {
-            for (int target : {4, 3, 2}) {
-                const auto& p = out.root.players[0];
-                const int limit = out.prefixLength + std::max(0, target - p.TensionLevel) +
-                    (p.AtkBuffLevel < 2 ? 1 : 0) + 1 + extra;
-                if (limit <= maxTurns) visit(visit, out.root, target, limit);
-                if (expired()) break;
-            }
+        // A completed non-final turn logs the ally and one (odd) or two
+        // (even) enemy actions. A first-strike kill logs just the ally.
+        int minPosition = out.root.resultPosition + 1;
+        for (int n = 1; n <= horizon && out.prefixLength + n <= maxTurns; ++n) {
+            // From an equipped, unchanged prefix a detour costs at least two
+            // swaps. Open those branches only if they could save a whole turn.
+            if (!out.root.equipmentChanges && !bare(out.root.players[0]))
+                visit(visit, out.root, n, minPosition, false);
+            if (!out.victory && !expired()) visit(visit, out.root, n, minPosition, true);
+            if (out.victory || expired()) break;
+            minPosition += 3 - ((out.prefixLength + n) & 1);
         }
         out.tacticalExpanded += out.expanded - before;
     }
@@ -577,7 +595,7 @@ public:
                 out.error = "fixed prefix extends beyond battle end"; return finish();
             }
             if ((!canChange(p) && (requestedBare != bare(p) || id == B::FLEE_ALLY)) ||
-                (id == B::MULTITHRUST && requestedBare)) {
+                (needsWeapon(id) && requestedBare)) {
                 out.error = "fixed prefix violates equipment or carried-rest constraints";
                 return finish();
             }
@@ -620,6 +638,7 @@ public:
         if (variant == 12) {
             deadline = started + (finalDeadline - started) * 2 / 5;
             burstSchedules();
+            if (out.victory && !expired()) return finish();
             deadline = finalDeadline;
         }
         if (variant == 7)
