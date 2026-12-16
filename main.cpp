@@ -12,6 +12,9 @@
 #include "ActionOptimizer.h"
 #include "EnhancedCostCalculator.h"
 #include "ErugiosuSearch.h"
+#if defined(DEBUG3) && defined(ERUGIOSU_SEARCH_BUILD)
+#include <random>
+#endif
 
 #ifdef DEBUG
 
@@ -1016,6 +1019,31 @@ int main(int argc, char **argv){
 #ifdef DEBUG3
 	uint64_t time1 = 0x0431ff19;
 
+#if defined(ERUGIOSU_SEARCH_BUILD)
+	// Reproducible benchmark inputs, independent of the battle RNG.
+	std::mt19937 random(0x75a17);
+	std::stringstream ss;
+	for (int offset : {0, 1, 2, 6, 10, 40, 70, 3, 4, 5, 7, 8, 9, 11}) {
+		const auto seed = time1 + offset;
+		int actions[350] = {};
+		const int length = std::uniform_int_distribution<int>(1, 5)(random);
+		ErugiosuState state{};
+		state.players[0] = copiedPlayers[0];
+		state.players[1] = copiedPlayers[1];
+		BattleResult log;
+		for (int i = 0; i < length && state.players[0].hp && state.players[1].hp; ++i) {
+			std::vector<int> legal;
+			for (int weapon : {0, BattleEmulator::ACTION_BARE_HANDS, BattleEmulator::ACTION_GANANN})
+				for (int id = 1; id <= BattleEmulator::INSULATE; ++id)
+					if (ErugiosuSearch::Legal(state.players[0], weapon | id)) legal.push_back(weapon | id);
+			actions[i] = legal[std::uniform_int_distribution<int>(0, int(legal.size()) - 1)(random)];
+			actions[i + 1] = -1;
+			if (!ErugiosuSearch::Replay(copiedPlayers, seed, actions, i + 1, state, log)) break;
+		}
+		SearchRequest(copiedPlayers, seed, actions, false, ss);
+		ss << std::endl;
+	}
+#else
 	auto counter = 0;
 	int actions[350] = {0};
 	actions[counter++] = BattleEmulator::MAGIC_MIRROR;
@@ -1046,6 +1074,7 @@ int main(int argc, char **argv){
 		SearchRequest(copiedPlayers, time1+70, actions, false, ss);
 		ss << std::endl;
 	}
+#endif
 
 	std::cout << ss.str();
 	return 0;
