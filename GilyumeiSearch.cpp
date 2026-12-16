@@ -14,8 +14,9 @@ namespace {
 using B = BattleEmulator;
 using Clock = std::chrono::steady_clock;
 constexpr uint32_t NoPath = UINT32_MAX;
-// Inventory audited against ActionOptimizer::ACTION_TABLE. Ordinary attack
-// is not a tactical action; it is used only for forced status progression.
+constexpr int MaxSuffix = 40;
+// Inventory audited against ActionOptimizer::ACTION_TABLE. Even forced
+// status turns use a non-attacking command with the current equipment.
 constexpr int Actions[] = {
     B::PSYCHE_UP_ALLY, B::MULTITHRUST, B::DOUBLE_UP, B::BUFF,
     B::MIDHEAL, B::MORE_HEAL, B::FULLHEAL, B::SPECIAL_MEDICINE,
@@ -27,8 +28,8 @@ constexpr int Actions[] = {
 };
 constexpr int Equipment[] = {0, B::ACTION_BARE_HANDS, B::ACTION_GANANN};
 
-auto fields(const Player &p) {
-    return std::tie(p.hp, p.maxHp, p.atk, p.defaultATK, p.def, p.defaultDEF,
+auto fieldsExceptWeapon(const Player &p) {
+    return std::tie(p.hp, p.maxHp, p.def, p.defaultDEF,
         p.speed, p.HealPower, p.mp, p.maxMp, p.specialCharge,
         p.dirtySpecialCharge, p.specialChargeTurn, p.paralysis,
         p.paralysisLevel, p.paralysisTurns, p.SpecialMedicineCount, p.defence,
@@ -274,7 +275,7 @@ bool beam(Context &ctx, const Config &cfg, size_t width, bool equipment,
             const bool forced = disabled(p);
             const size_t actionCount = forced ? 1 : std::size(Actions);
             for (size_t a = 0; a < actionCount; ++a) {
-                const int action = forced ? B::ATTACK_ALLY : Actions[a];
+                const int action = forced ? B::PSYCHE_UP_ALLY : Actions[a];
                 // Keep first, then other available weapon states. Disabled
                 // states never generate an equipment-change branch.
                 const int requests[] = {keep, 0, B::ACTION_BARE_HANDS, B::ACTION_GANANN};
@@ -349,9 +350,87 @@ bool beam(Context &ctx, const Config &cfg, size_t width, bool equipment,
     ctx.result.completedWidth = int(width);
     return !pruned;
 }
+
+// Optimistic damage in at most d turns. Ignore misses, expiry, MP and incoming
+// hits; allow every thrust to land four critical hits and every charge to work.
+struct DamagePlan {
+    int burst[2][5]{}, damage[MaxSuffix + 1][2][5]{};
+    explicit DamagePlan(int defence) {
+        constexpr double tension[] = {1, 1.5, 2.5, 4, 6};
+        const int weapon = B::equipmentAttack(0);
+        for (int b = 0; b <= 1; ++b) {
+            const int atk = weapon * (2 + b) / 2;
+            const int base = int((2 * atk - defence) * .25 * 1.0625 + 1);
+            for (int t = 0; t <= 4; ++t) {
+                const double hit = (base / 2) * tension[t] + 5 * t;
+                burst[b][t] = 4 * int(std::ceil(1.375 * std::max(1.2 * hit, double(base))));
+            }
+        }
+        for (int d = 1; d <= MaxSuffix; ++d)
+            for (int b = 0; b <= 1; ++b)
+                for (int t = 0; t <= 4; ++t) {
+                    const auto &prev = damage[d - 1];
+                    damage[d][b][t] = std::max({burst[b][t] + prev[b][0],
+                        prev[1][t], prev[b][std::min(t + 1, 4)]});
+                }
+    }
+};
+
+// Iterative deepening over the immutable root. Each nonterminal turn logs
+// two enemy actions and one ally action; a winning turn can cost just one.
+void deepen(Context &ctx, const DamagePlan &plan, const GilyumeiState &s,
+            int left, bool equipment, std::vector<Link> &path) {
+    const auto &p = s.players[0];
+    const int hp = s.players[1].hp;
+    const int b = p.AtkBuffLevel > 0, t = std::clamp(p.TensionLevel, 0, 4);
+    const int keep = keepEquipment(p);
+    const bool forced = disabled(p);
+    const auto &prev = plan.damage[left - 1];
+    if (hp > plan.damage[left][b][t] || (forced && hp > prev[b][t])) return;
+    // Shorter depths were searched first. A tie at this depth must save
+    // changes even after returning to the strongest weapon for Multithrust.
+    const int position = s.resultPosition + 3 * (left - 1) + 1;
+    if (position > ctx.bestPosition ||
+        (position == ctx.bestPosition && s.equipmentChanges + (keep != 0) >= ctx.bestChanges)) return;
+    const int requests[] = {keep, 0, B::ACTION_BARE_HANDS, B::ACTION_GANANN};
+    for (int id : Actions) {
+        if (forced && id != B::PSYCHE_UP_ALLY) continue;
+        const int potential = id == B::MULTITHRUST ? plan.burst[b][t] + prev[b][0] :
+            prev[b || id == B::DOUBLE_UP][std::min(4, t + (id == B::PSYCHE_UP_ALLY))];
+        if (hp > potential) continue;
+        GilyumeiState kept;
+        for (int i = 0; i < (equipment && !forced ? 4 : 1); ++i) {
+            const int request = requests[i];
+            if (i && request == keep) continue;
+            const int changes = s.equipmentChanges + (request != keep) + (request != 0);
+            if (position == ctx.bestPosition && changes >= ctx.bestChanges) continue;
+            const int action = request | id;
+            if (!GilyumeiSearch::Legal(p, action)) continue;
+            if ((ctx.result.expanded & 127) == 0 && ctx.expired()) return;
+            Node n; n.state = s; n.action = action;
+            if (!ctx.step(n.state, action) || n.state.players[0].hp <= 0) continue;
+            // Defer a redundant switch until the next command, but not if
+            // a carried status will lock the weapon for that turn.
+            if (!i) kept = n.state;
+            else if (kept.rngPosition == n.state.rngPosition && !disabled(n.state.players[0]) &&
+                     kept.nowState == n.state.nowState && kept.resultPosition == n.state.resultPosition &&
+                     fieldsExceptWeapon(kept.players[0]) == fieldsExceptWeapon(n.state.players[0]) &&
+                     GilyumeiSearch::SamePlayer(kept.players[1], n.state.players[1])) continue;
+            n.path = path.empty() ? NoPath : uint32_t(path.size() - 1);
+            if (n.state.players[1].hp == 0) { ctx.consider(n, path, equipment); continue; }
+            if (left == 1) continue;
+            path.push_back({n.path, action});
+            deepen(ctx, plan, n.state, left - 1, equipment, path);
+            path.pop_back();
+            if ((ctx.result.expanded & 127) == 0 && ctx.expired()) return;
+        }
+    }
+}
 } // namespace
 
-bool GilyumeiSearch::SamePlayer(const Player &a, const Player &b) { return fields(a) == fields(b); }
+bool GilyumeiSearch::SamePlayer(const Player &a, const Player &b) {
+    return a.atk == b.atk && a.defaultATK == b.defaultATK && fieldsExceptWeapon(a) == fieldsExceptWeapon(b);
+}
 bool GilyumeiSearch::SameFuture(const GilyumeiState &a, const GilyumeiState &b) {
     return a.rngPosition == b.rngPosition && a.nowState == b.nowState &&
         a.resultPosition == b.resultPosition && SamePlayer(a.players[0], b.players[0]) && SamePlayer(a.players[1], b.players[1]);
@@ -363,7 +442,7 @@ bool GilyumeiSearch::Legal(const Player &p, int action) {
     if (!encoding(action)) return false;
     const int request = action & (B::ACTION_BARE_HANDS | B::ACTION_GANANN);
     const int id = action & B::ACTION_ID_MASK;
-    if (disabled(p)) return request == keepEquipment(p) && id == B::ATTACK_ALLY;
+    if (disabled(p)) return request == keepEquipment(p) && id == B::PSYCHE_UP_ALLY;
     switch (id) {
         case B::MIDHEAL: return p.mp >= 4;
         case B::MORE_HEAL: return p.mp >= 8;
@@ -396,6 +475,10 @@ bool GilyumeiSearch::Replay(const Player initial[2], uint64_t seed,
         const int begin = log.position;
         B::Main(&out.rngPosition, 1, actions, out.players, &log, seed, nullptr, nullptr, -1, &out.nowState);
         out.resultPosition = log.position;
+        if (out.players[0].defaultATK != B::equipmentAttack(0)) {
+            for (int j = begin; j < log.position; ++j)
+                if (!log.isEnemy[j] && (log.actions[j] & B::ACTION_ID_MASK) == B::MULTITHRUST) return false;
+        }
         out.equipmentChanges += before.players[0].defaultATK != out.players[0].defaultATK;
         if (i >= prefixLength && !safeFlee(before, out, actions[i], log, begin)) return false;
     }
@@ -416,7 +499,7 @@ bool GilyumeiSearch::Replay(const Player initial[2], uint64_t seed,
     // count still comes from the independently replayed equipment states.
     if (out.players[0].hp > 0 && loggedChanges != out.equipmentChanges) return false;
     continuous.equipmentChanges = out.equipmentChanges;
-    return SameState(out, continuous);
+    return SameState(out, continuous) && (out.players[1].hp != 0 || turnOf(out) == length);
 }
 
 GilyumeiResult GilyumeiSearch::Run(const Player initial[2], uint64_t seed,
@@ -430,7 +513,7 @@ GilyumeiResult GilyumeiSearch::Run(const Player initial[2], uint64_t seed,
     ctx.result.actions.fill(-1);
     ctx.result.prefixLength = prefixLength;
     if (!prefix || prefixLength < 0 || prefixLength >= 350) return ctx.result;
-    ctx.maxTurns = std::min(349, prefixLength + 40);
+    ctx.maxTurns = std::min(349, prefixLength + MaxSuffix);
     std::copy_n(prefix, prefixLength, ctx.result.actions.begin());
     ctx.result.length = prefixLength;
     if (!Replay(initial, seed, ctx.result.actions.data(), prefixLength, prefixLength,
@@ -449,7 +532,7 @@ GilyumeiResult GilyumeiSearch::Run(const Player initial[2], uint64_t seed,
     // before score truncation. All passes share one incumbent and deadline.
     size_t width = ProductionWidth;
     int pass = 0;
-    while (Clock::now() < ctx.deadline) {
+    while (pass < 2 * int(std::size(Configs)) && Clock::now() < ctx.deadline) {
         if (ctx.deadline - Clock::now() < std::chrono::milliseconds(2)) break;
         const bool equipment = (pass & 1) != 0;
         const int config = variant > 0 ? (variant - 1) % int(std::size(Configs)) : (pass / 2) % int(std::size(Configs));
@@ -463,6 +546,15 @@ GilyumeiResult GilyumeiSearch::Run(const Player initial[2], uint64_t seed,
         beam(ctx, Configs[config], width, equipment, anchor);
         ++pass;
         if (pass % 2 == 0) width = std::min<size_t>(3072, width * 2);
+    }
+    ctx.passDeadline = ctx.deadline;
+    const auto &root = ctx.result.root;
+    const DamagePlan plan(root.players[1].def);
+    std::vector<Link> path;
+    for (int d = 1; d <= ctx.maxTurns - prefixLength && !ctx.expired(); ++d) {
+        if (root.resultPosition + 3 * (d - 1) + 1 > ctx.bestPosition) break;
+        deepen(ctx, plan, root, d, false, path);
+        if (!ctx.expired()) deepen(ctx, plan, root, d, true, path);
     }
     ctx.result.elapsedMs = ctx.elapsed();
     return ctx.result;
