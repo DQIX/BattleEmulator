@@ -33,7 +33,9 @@
 #endif
 
 
+#if !defined(GOUKETU) && !defined(DEBUG3)
 #define DEBUG3 1
+#endif
 
 #ifdef DEBUG3
 #define DEBUG_COUT3(x) std::cout << x << std::endl

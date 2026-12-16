@@ -387,7 +387,7 @@ bool SearchRequest(const Player copiedPlayers2[2], uint64_t seed, const int aAct
 		ss << '\n';
 		return true;
 	}
-#endif
+#else
 	int32_t gene[350] = {0};
 	auto turns = 0;
 	for(int i = 0; i < 349; ++i){
@@ -514,6 +514,7 @@ bool SearchRequest(const Player copiedPlayers2[2], uint64_t seed, const int aAct
 
 	//探索成功
 	return true;
+#endif
 }
 
 // ブルートフォースリクエスト関数
