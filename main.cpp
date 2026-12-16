@@ -1125,10 +1125,8 @@ actions: 30, 25, 30, 62, 62, 50, 62, 62, 33, 30, 34,
 	uint64_t seed = 0x10370602;
 	Player debugPlayers[2] = {BasePlayers[0], BasePlayers[1]};
 
-	int actions[350] = {
-		BattleEmulator::PSYCHE_UP_ALLY,
-		-1,
-	};
+	int actions[350] = {};
+	randomDebugPrefix(actions);
 	std::stringstream ss2;
 	const bool won = SearchRequest(debugPlayers, seed, actions, ss2);
 	std::cout << ss2.str() << std::endl;
