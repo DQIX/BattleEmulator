@@ -18,6 +18,7 @@ using BE = BattleEmulator;
 using Clock = std::chrono::steady_clock;
 constexpr int NoParent = -1;
 constexpr int BucketCount = 60;
+constexpr int AlignmentProfile = 5;
 
 // No raw-struct hashing: padding is not state. Equality includes every Player
 // field, even fields which happen to be constant in the current input.
@@ -179,8 +180,9 @@ float evaluate(const Node& n, int profile, uint64_t salt) {
         value = e.hp - 0.65f * charged - 0.65f * mirror - 0.3f * base;
     } else if (profile == 1) {
         value = e.hp - 1.05f * charged - 0.8f * mirror - 0.55f * base - 25 * t;
-    } else if (profile == 2) {
+    } else if (profile == 2 || profile == AlignmentProfile) {
         value = e.hp - 0.9f * charged - 1.55f * mirror - 0.4f * base - 15 * t;
+        if (profile == AlignmentProfile) value -= 0.45f * p.hp;
     } else if (profile == 3) {
         value = e.hp - 0.4f * charged - 1.0f * mirror - 0.15f * base;
     } else {
@@ -317,7 +319,8 @@ struct Search {
         BE::Main(&rng, leaf.depth, genes.data(), players, &replay,
                  seed, nullptr, nullptr, -1, &state);
         const int changes = countChanges(replay);
-        if (players[1].hp != 0 || rng != leaf.rng || state != leaf.state ||
+        if (players[1].hp != 0 || players[0].hp <= 0 || replay.turn + 1 != leaf.depth ||
+            rng != leaf.rng || state != leaf.state ||
             replay.position != leaf.rows || changes != leaf.changes ||
             !legalRecordedAttacks(replay, initial[0], true) ||
             !samePlayer(players[0], leaf.players[0]) || !samePlayer(players[1], leaf.players[1])) {
@@ -335,12 +338,28 @@ struct Search {
     }
 
     void insert(Node n, int profile, uint64_t salt) {
-        setHash(n);
+        // This pass samples distinct enemy rotations and RNG alignments rather
+        // than filling a layer with small HP, MP and duration differences.
+        // It is heuristic: retain the actual state/path of the representative.
+        const bool sample = profile == AlignmentProfile;
+        if (sample) {
+            const Player& p = n.players[0];
+            n.hash = mix((uint64_t(n.rng) << 17) | ((n.state & 255) << 9) |
+                         (bucket(n) << 4) | ((p.BuffLevel + 2) << 1) | p.specialCharge);
+            n.score = evaluate(n, profile, salt);
+        } else {
+            setHash(n);
+        }
         size_t at = n.hash & (slots.size() - 1);
         while (slots[at].generation == generation && slots[at].hash != n.hash)
             at = (at + 1) & (slots.size() - 1);
         Slot& slot = slots[at];
         if (slot.generation == generation) {
+            if (sample) {
+                Node& old = candidates[slot.index];
+                if (n.score < old.score) old = n;
+                return;
+            }
             for (int id = slot.index; id != -1; id = candidates[id].hashNext) {
                 if (!sameState(n, candidates[id])) continue;
                 if (better(n.rows, n.changes, candidates[id].rows, candidates[id].changes)) {
@@ -357,7 +376,7 @@ struct Search {
             slot.hash = n.hash;
         }
         slot.index = static_cast<int>(candidates.size());
-        n.score = evaluate(n, profile, salt);
+        if (!sample) n.score = evaluate(n, profile, salt);
         candidates.push_back(n);
     }
 
@@ -377,13 +396,28 @@ struct Search {
                 if (parent.depth >= 349 || parent.players[0].hp <= 0 ||
                     (out.victory && parent.rows >= out.replay.position)) continue;
                 ++out.expanded;
+                // A live turn records one ally and two enemy actions. On the
+                // last affordable turn only attacks and reflections can win.
+                const int remaining = out.victory ? out.replay.position - parent.rows : 1000;
+                if (remaining == 1 && parent.changes >= out.equipmentChanges) continue;
+                const bool finalTurn = remaining <= 3 || (remaining == 4 && parent.changes >= out.equipmentChanges);
+                // Avoid exploring a sixth switch for a gain of at most one row.
+                const int limit = remaining <= 2 && out.equipmentChanges < 6 ? std::min(changeLimit, 5) : changeLimit;
+                if (parent.changes > limit) continue;
                 for (int action : ActionSet) {
+                    if (finalTurn && action != BE::MULTITHRUST && action != BE::ATTACK_ALLY) {
+                        // Two reflected Mera Zoma, including crits and combo: (190+12)*2*1.25*(1+1.2).
+                        if (parent.players[1].hp > 1111 ||
+                            (!parent.players[0].hasMagicMirror && action != BE::MAGIC_MIRROR)) continue;
+                    }
                     if (coreOnly && action != BE::MULTITHRUST && action != BE::PSYCHE_UP_ALLY &&
                         action != BE::MAGIC_MIRROR && action != BE::DOUBLE_UP &&
                         action != BE::ATTACK_ALLY) continue;
                     for (int eq = 0; eq < 2; ++eq) {
                         const bool bare = eq != 0;
                         const int encoded = action | (bare ? BE::ACTION_BARE_HANDS : 0);
+                        if (parent.changes >= limit &&
+                            bare != (parent.players[0].defaultATK == BE::GANASADAI2_BARE_HANDS_ATK)) continue;
                         if (!allowed(parent.players[0], encoded)) continue;
                         if ((out.generated & 63) == 0 && expired()) return false;
                         Node n = parent;
@@ -399,7 +433,7 @@ struct Search {
                         if (n.players[0].mp < 0) continue;
                         if (n.players[1].hp == 0) { accept(n); continue; }
                         // ATTACK_ALLY must not create a non-terminal search node.
-                        if (action == BE::ATTACK_ALLY || n.players[0].hp <= 0) continue;
+                        if (finalTurn || action == BE::ATTACK_ALLY || n.players[0].hp <= 0) continue;
                         // This is an exact monotone bound on recorded events, not on HP.
                         if (out.victory && n.rows >= out.replay.position) continue;
                         insert(n, profile, salt);
@@ -460,12 +494,18 @@ struct Search {
             // Iterative widening continues after victory. There is no generation,
             // first-win, or millisecond-scale early exit for a live search problem.
             for (int round = 0; !expired(); ++round) {
-                const int profile = out.variant == 22 ? (round % 3) :
+                const int profile = out.variant == 22 ? (round % 4 == 0 ? AlignmentProfile : round % 4 - 1) :
                     (out.variant == 10 ? 4 : out.variant == 11 ? (round % 2 ? 4 : 1) :
                      out.variant >= 8 ? out.variant - 7 : out.variant % 4);
-                const int exponent = out.variant == 22 ? round / 3 : round;
+                const int exponent = out.variant == 22 ? 2 * (round / 4) : round;
                 const int width = 128 << std::min(exponent, 6);
                 const uint64_t salt = exponent >= 6 ? mix(uint64_t(round) + 1) : 0;
+                // Search without optional swaps first, allowing a return to the spear after a bare prefix.
+                if (profile == AlignmentProfile) {
+                    pass(width, profile, true, salt,
+                         root.changes + (root.players[0].defaultATK == BE::GANASADAI2_BARE_HANDS_ATK));
+                    continue;
+                }
                 const bool exhausted = pass(width, profile, profile != 0, salt,
                      (out.variant == 4 || out.variant == 5) ? 0 : 1000,
                      out.variant == 6 || out.variant == 7, out.variant >= 8 && out.variant <= 9);
