@@ -28,7 +28,7 @@ public:
 
     // The -1 terminator defines the immutable prefix. The budget includes
     // prefix replay, all search passes, verification and result construction.
-    // 0: damage beam, 1: charge/diversity beam, 2: planning beam,
+    // After a survival pass: 0: survival, 1: equipment economy, 2: planning,
     // 3: the production portfolio, sharing one incumbent and one deadline.
     static Result Run(const Player initial[2], uint64_t seed,
                       const int actions[350], int budgetMs = 1500,

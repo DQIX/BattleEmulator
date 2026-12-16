@@ -342,9 +342,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                 preAction = enemyAction[counter];
                 if (counter == 1 && (enemyAction[0] == enemyAction[1])) {
                     if (preAction != SWITCH_2B) {
-                        if (enemyAction[counter] == WAVE_OF_PANIC) {
-                            enemyAction[counter] = CLAW_SLASH_B1;
-                        } else if (enemyAction[counter] == CLAW_SLASH_B1) {
+                        if (enemyAction[counter] == CLAW_SLASH_B1) {
                             enemyAction[counter] = WAVE_OF_PANIC;
                         } else if (enemyAction[counter] == CLAW_SLASH) {
                             enemyAction[counter] = SWITCH_2A;
