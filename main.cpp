@@ -14,6 +14,10 @@
 #include "lcg.h"
 #include "BattleEmulator.h"
 #include "debug.h"
+#if defined(DEBUG3) && defined(GOUKETU)
+#include <iterator>
+#include <random>
+#endif
 #include "ActionOptimizer.h"
 #include "EnhancedCostCalculator.h"
 #if defined(GOUKETU) && !defined(OPTIMIZE_MODE)
@@ -1199,11 +1203,24 @@ int main(int argc, char* argv[]){
 #ifdef DEBUG3
 	uint64_t time1 = 0x350e5772;
 
-	auto counter = 0;
+#ifdef GOUKETU
+	// Reproducible openings, independent of the battle RNG. At most 5 x 4 MP.
+	std::mt19937 prefixRng(static_cast<uint32_t>(time1) ^ 0x9e3779b9u);
+	constexpr int choices[] = {
+		BattleEmulator::BUFF, BattleEmulator::PSYCHE_UP_ALLY, BattleEmulator::MAGIC_MIRROR,
+		BattleEmulator::DOUBLE_UP, BattleEmulator::MULTITHRUST
+	};
 	int actions[350] = {0};
-	actions[counter++] = BattleEmulator::BUFF;
-	//actions[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
-	actions[counter] = -1;
+	const int length = std::uniform_int_distribution<int>(1, 5)(prefixRng);
+	for(int i = 0; i < length; ++i){
+		// Start with protection or tension; allow the full set thereafter.
+		const int last = i == 0 ? 2 : static_cast<int>(std::size(choices)) - 1;
+		actions[i] = choices[std::uniform_int_distribution<int>(0, last)(prefixRng)];
+	}
+	actions[length] = -1;
+#else
+	int actions[350] = {BattleEmulator::BUFF, -1};
+#endif
 
 	bool singleSearch = true;
 

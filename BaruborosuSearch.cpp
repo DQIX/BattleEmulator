@@ -5,8 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cstring>
-#include <limits>
+#include <iterator>
 #include <memory>
 #include <numeric>
 #include <vector>
@@ -16,91 +15,40 @@ using BE = BattleEmulator;
 using Clock = std::chrono::steady_clock;
 constexpr int NoLink = -1;
 constexpr int ActionCapacity = 350;
-constexpr int TacticalBuckets = 20;
 
-// Compare semantic fields, not struct padding, and never treat a hash collision
-// as state equality. Equipment is represented by defaultATK in this world.
-#define PLAYER_FIELDS(F) \
-    F(hp) F(maxHp) F(atk) F(defaultATK) F(def) F(defaultDEF) \
-    F(speed) F(defaultSpeed) F(HealPower) F(mp) F(maxMp) \
-    F(specialCharge) F(dirtySpecialCharge) F(specialChargeTurn) \
-    F(paralysis) F(paralysisLevel) F(paralysisTurns) F(SpecialMedicineCount) \
-    F(defence) F(sleeping) F(sleepingTurn) F(BuffLevel) F(BuffTurns) \
-    F(hasMagicMirror) F(MagicMirrorTurn) F(AtkBuffLevel) F(AtkBuffTurn) \
-    F(TensionLevel) F(rage) F(SageElixirCount) F(ElfinElixirCount) \
-    F(MagicWaterCount) F(InsulateLevel) F(InsulateTurns) F(SpeedLevel) \
-    F(SpeedTurns) F(inactive) F(rageTurns)
-
+// Compare semantic fields, not struct padding. The search buckets below are
+// deliberately approximate; they are never used to verify a replay.
 bool samePlayer(const Player& a, const Player& b) {
-#define EQUAL(field) if (a.field != b.field) return false;
-    PLAYER_FIELDS(EQUAL)
-#undef EQUAL
+#define F(field) if (a.field != b.field) return false;
+    F(hp) F(maxHp) F(atk) F(defaultATK) F(def) F(defaultDEF)
+    F(speed) F(defaultSpeed) F(HealPower) F(mp) F(maxMp)
+    F(specialCharge) F(dirtySpecialCharge) F(specialChargeTurn)
+    F(paralysis) F(paralysisLevel) F(paralysisTurns) F(SpecialMedicineCount)
+    F(defence) F(sleeping) F(sleepingTurn) F(BuffLevel) F(BuffTurns)
+    F(hasMagicMirror) F(MagicMirrorTurn) F(AtkBuffLevel) F(AtkBuffTurn)
+    F(TensionLevel) F(rage) F(SageElixirCount) F(ElfinElixirCount)
+    F(MagicWaterCount) F(InsulateLevel) F(InsulateTurns) F(SpeedLevel)
+    F(SpeedTurns) F(inactive) F(rageTurns)
+#undef F
     return true;
 }
-
-uint64_t mix(uint64_t x) {
-    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
-    return x ^ (x >> 31);
-}
-
-template<class T> uint64_t bits(T x) { return static_cast<uint64_t>(x); }
-uint64_t bits(double x) {
-    uint64_t value;
-    std::memcpy(&value, &x, sizeof(value));
-    return value;
-}
-
-uint64_t hashPlayer(uint64_t hash, const Player& p) {
-#define HASH(field) hash = (hash ^ bits(p.field)) * 0x100000001b3ULL;
-    PLAYER_FIELDS(HASH)
-#undef HASH
-    return hash;
-}
-#undef PLAYER_FIELDS
 
 struct Node {
     Player players[2];
     uint64_t state = 0;
-    uint64_t hash = 0;
     int rng = 1;
     int depth = 0;
     int rows = 0;
     int changes = 0;
     int link = NoLink;
     int action = -1;
-    int hashNext = -1;
     float score = 0;
 };
 
-// Only the frontier stores Player states. Ancestors need two integers, not a
-// complete Genome and a copy of the 350-action sequence for every child.
 struct Link { int parent; int action; };
-struct Slot {
-    uint64_t hash = 0;
-    int index = -1;
-    uint32_t generation = 0;
-};
-
-bool sameState(const Node& a, const Node& b) {
-    return a.rng == b.rng && a.state == b.state && a.depth == b.depth &&
-           samePlayer(a.players[0], b.players[0]) &&
-           samePlayer(a.players[1], b.players[1]);
-}
-
-void setHash(Node& n) {
-    n.hash = mix(hashPlayer(hashPlayer(n.state ^ mix(n.rng), n.players[0]), n.players[1]));
-}
 
 bool better(int rows, int changes, int oldRows, int oldChanges) {
     return rows < oldRows || (rows == oldRows && changes < oldChanges);
-}
-
-int countChanges(const BattleResult& replay) {
-    int count = 0;
-    for (int i = 0; i < replay.position; ++i)
-        if (!replay.isEnemy[i] && (replay.actions[i] & BE::ACTION_EQUIPMENT_CHANGED)) ++count;
-    return count;
 }
 
 int equipment(const Player& p) {
@@ -109,16 +57,35 @@ int equipment(const Player& p) {
     return 0;
 }
 
+// Audit executed actions, not command bits. A status placeholder must not
+// become a real attack. The equipment flag only appears on an ally row; if
+// Kazam kills by reflection before that row, use the actual final gear too.
+int auditReplay(const BattleResult& replay, const Player& start, const Player& end, int prefixLength) {
+    int gear = equipment(start);
+    int changes = 0;
+    for (int i = 0; i < replay.position; ++i) {
+        if (replay.amp[i] < 0) return -1;
+        if (replay.isEnemy[i]) continue;
+        const int record = replay.actions[i];
+        if (record & BE::ACTION_EQUIPMENT_CHANGED) {
+            gear = record & (BE::ACTION_BARE_HANDS | BE::ACTION_GANNAN);
+            ++changes;
+        }
+        const int action = record & BE::ACTION_ID_MASK;
+        if (action == BE::MULTITHRUST && gear != 0) return -1;
+        if (action == BE::ATTACK_ALLY &&
+            (replay.turns[i] >= prefixLength || gear == BE::ACTION_BARE_HANDS)) return -1;
+    }
+    return changes + (gear != equipment(end));
+}
+
 bool locked(const Player& p) { return p.inactive || p.paralysis || p.sleeping; }
 
-// Preserve the existing useful actions, with actual MP costs. HEAL and normal
-// attacks are also supported own-side actions. FLEE needs an exact edge guard:
-// this emulator's unconditional pre-action skip can bypass a same-turn WAR_CRY.
 constexpr int ActionSet[] = {
     BE::MULTITHRUST, BE::PSYCHE_UP_ALLY, BE::DOUBLE_UP,
-    BE::MAGIC_MIRROR, BE::BUFF, BE::INSULATE, BE::HEAL,
-    BE::MIDHEAL, BE::MORE_HEAL, BE::FULLHEAL, BE::SPECIAL_MEDICINE,
-    BE::GOSPEL_SONG, BE::DEFENDING_CHAMPION, BE::DEFENCE, BE::MAGIC_WATER,
+    BE::BUFF, BE::MAGIC_MIRROR, BE::FULLHEAL, BE::SPECIAL_MEDICINE,
+    BE::DEFENDING_CHAMPION, BE::GOSPEL_SONG, BE::MORE_HEAL,
+    BE::MIDHEAL, BE::HEAL, BE::INSULATE, BE::DEFENCE, BE::MAGIC_WATER,
     BE::FLEE_ALLY
 };
 constexpr int EquipmentSet[] = {0, BE::ACTION_BARE_HANDS, BE::ACTION_GANNAN};
@@ -135,12 +102,7 @@ int mpCost(int action) {
     }
 }
 
-bool allowed(const Player& p, int action, int gear) {
-    // A carried status does not open a new command/equipment menu. Main will
-    // turn this neutral command into the actual status/recovery action.
-    if (locked(p)) return action == BE::ATTACK_ALLY && gear == equipment(p);
-    // Multithrust requires the equipped spear; fists and the sceptre cannot use it.
-    if (action == BE::MULTITHRUST && gear != 0) return false;
+bool available(const Player& p, int action) {
     if (p.mp < mpCost(action)) return false;
     if (action == BE::SPECIAL_MEDICINE && p.SpecialMedicineCount <= 0) return false;
     if (action == BE::MAGIC_WATER && p.MagicWaterCount <= 0) return false;
@@ -149,81 +111,146 @@ bool allowed(const Player& p, int action, int gear) {
     return true;
 }
 
-bool skippedStatusWithFlee(const Node& child, const BattleResult& replay) {
+// Historical inputs can include status aliases and commands which are not
+// offered by the search. Validate them in place; never substitute a command.
+bool validPrefixCommand(const Player& p, int command) {
+    const int gear = command & ~(BE::ACTION_ID_MASK | BE::ACTION_EQUIPMENT_CHANGED);
+    if (gear != 0 && gear != BE::ACTION_GANNAN && gear != BE::ACTION_BARE_HANDS) return false;
+    const int action = command & BE::ACTION_ID_MASK;
+    switch (action) {
+    case BE::ATTACK_ALLY: case BE::TURN_SKIPPED: case BE::INACTIVE_ALLY:
+    case BE::SLEEPING: case BE::CURE_SLEEPING: case BE::PARALYSIS: case BE::CURE_PARALYSIS:
+        return true; // Audit the actual action after status processing.
+    case BE::FLEE_ALLY: return !locked(p);
+    case BE::MERCURIAL_THRUST: case BE::THUNDER_THRUST: return gear == 0;
+    case BE::MEDICINAL_HERBS: return p.SpecialMedicineCount > 0;
+    case BE::SAGE_ELIXIR: return p.SageElixirCount > 0;
+    case BE::ELFIN_ELIXIR: return p.ElfinElixirCount > 0;
+    default:
+        return std::find(std::begin(ActionSet), std::end(ActionSet), action) != std::end(ActionSet)
+            && (action != BE::MULTITHRUST || gear == 0) && available(p, action);
+    }
+}
+
+bool skippedStatusWithFlee(const Node& child, const BattleResult& replay, int firstRow = 0) {
     if ((child.action & BE::ACTION_ID_MASK) != BE::FLEE_ALLY || !locked(child.players[0])) return false;
-    for (int i = 0; i < replay.position; ++i) {
+    for (int i = firstRow; i < replay.position; ++i) {
         // When the enemy acts first, a remaining status after the recorded FLEE
-        // means the known unconditional skip bypassed its pre-action handler.
-        // If the ally acted first, a later enemy status is legitimate instead.
+        // means the unconditional skip bypassed its pre-action handler.
         if (!replay.isEnemy[i] && !replay.initiative[i] &&
             (replay.actions[i] & BE::ACTION_ID_MASK) == BE::FLEE_ALLY) return true;
     }
     return false;
 }
 
-int bucket(const Node& n) {
-    const Player& p = n.players[0];
-    // Equipment remains part of the exact state, but does not consume three
-    // separate tactical quotas at the expense of promising combat plans.
-    return std::clamp(p.TensionLevel, 0, 4) * 4 +
-           (p.AtkBuffLevel >= 2 ? 2 : 0) + (p.hasMagicMirror ? 1 : 0);
-}
+enum Profile { Survival, Economy, Planning, Burst };
 
-float evaluate(const Node& n, int profile) {
-    const Player& p = n.players[0];
-    const Player& e = n.players[1];
-    constexpr float tension[] = {1, 1.5f, 2.5f, 4, 6};
-    const int level = std::clamp(p.TensionLevel, 0, 4);
-    const float atk = !locked(p) && p.defaultATK > 0
-        ? float(p.atk) * BE::BARUBOROSU_EQUIPPED_ATK / p.defaultATK : float(p.atk);
-    const float base = std::max(1.0f, atk * 0.5f - e.def * 0.25f) * 1.75f;
-    // Ordering only. These Baruborosu estimates are never pruning bounds;
-    // every edge, damage amount and final objective comes from Main.
-    const float burst = base * tension[level] + level * 21.0f;
-    const float charged = std::min(float(e.hp), std::max(0.0f, burst - base));
-    const float mirror = p.hasMagicMirror
-        ? 24.0f * std::min(4, std::max(1, p.MagicMirrorTurn)) : 0;
-    float value;
-    if (profile == 0) {
-        value = e.hp - 0.75f * charged - 0.55f * base - mirror;
-    } else if (profile == 1) {
-        value = e.hp - 1.10f * charged - 0.70f * base - mirror - 25 * level;
-    } else {
-        float turns = std::numeric_limits<float>::max();
-        for (int buff = 0; buff <= (p.AtkBuffLevel >= 2 ? 0 : 1); ++buff) {
-            const float nextAtk = buff ? BE::BARUBOROSU_EQUIPPED_ATK * 1.5f : atk;
-            const float damage = std::max(1.0f, nextAtk * 0.5f - e.def * 0.25f) * 1.75f;
-            for (int target = level; target <= 4; ++target) {
-                const float setup = float(target - level + buff) +
-                                    (target == 4 && level < 4 ? 0.4f : 0);
-                const float hit = damage * tension[target] + target * 21.0f;
-                const float remaining = std::max(0.0f, e.hp - hit);
-                turns = std::min(turns, setup + 1 + remaining / damage);
+// Relaxed damage planning, not an upper bound. For each horizon compare
+// releasing tension now, raising it, or spending a turn on Double Up. A later
+// burst can be charged again. Assume four hits, successful charges and a
+// persistent attack buff; real expiry, misses, criticals and AI come from Main.
+struct DamagePlan {
+    static constexpr int Horizon = 16;
+    int damage[Horizon + 1][2][5]{};
+
+    explicit DamagePlan(int defence) {
+        constexpr float tension[] = {1, 1.5f, 2.5f, 4, 6};
+        for (int t = 1; t <= Horizon; ++t) {
+            for (int buff = 0; buff <= 1; ++buff) {
+                const int atk = BE::BARUBOROSU_EQUIPPED_ATK * (2 + buff) / 2;
+                const int hit = std::max(1, (2 * atk - defence) / 8);
+                for (int level = 0; level <= 4; ++level) {
+                    int burst = int(4 * (hit * tension[level] + 6 * level));
+                    int best = burst + damage[t - 1][buff][0];
+                    if (level < 4) best = std::max(best, damage[t - 1][buff][level + 1]);
+                    if (!buff) best = std::max(best, damage[t - 1][1][level]);
+                    damage[t][buff][level] = best;
+                }
             }
         }
-        value = 260 * turns + e.hp * 0.08f - charged * 0.12f - mirror;
     }
-    value -= 22 * std::max(0, p.BuffLevel) + 14 * std::max(0, p.InsulateLevel);
-    // Health orders otherwise promising states, but there is no reserve-HP
-    // requirement: every living state and every exact victory is eligible.
-    value -= 0.12f * p.hp;
-    return value;
+
+    int capacity(const Player& p, int turns) const {
+        return damage[turns][p.AtkBuffLevel == 2][p.TensionLevel];
+    }
+
+    float estimate(const Node& n, Profile profile) const {
+        const Player& p = n.players[0];
+        const int hp = n.players[1].hp;
+        const int mirror = p.hasMagicMirror ? 25 * std::max(1, p.MagicMirrorTurn) : 0;
+        int turns = 1;
+        while (turns < Horizon && capacity(p, turns) + mirror < hp) ++turns;
+        // Interpolate near the finish but value surplus damage less than a
+        // whole turn. Compare survival resources *after* the setup cost.
+        const int slack = capacity(p, turns) + mirror - hp;
+        const int defence = std::clamp(p.BuffLevel, -2, 2);
+        const int reserve = p.hp + defence * 70 + mirror + p.InsulateLevel * 20;
+        const int expiry = p.AtkBuffLevel == 2 ? std::max(0, std::min(5, turns) - p.AtkBuffTurn) : 0;
+        if (profile == Burst) {
+            const int burst = capacity(p, 1);
+            return hp - std::min(hp, burst) - 65.f * p.TensionLevel - 0.24f * reserve
+                 - mirror + expiry * 20.f;
+        }
+        return 330.f * (turns + locked(p)) - std::min(300, slack) * 0.65f + hp * 0.07f
+             - reserve * (profile == Survival ? 0.85f : 0.52f) + expiry * 40.f
+             + (profile == Economy ? 24.f * n.changes : 0.f);
+    }
+};
+
+// Nearby combat plans are often the *same* sequence of future rolls. Give
+// distinct RNG cursors and AI tables room before filling the beam with minor
+// variations of one plan. Later passes distinguish more status timers. This
+// is lossy selection, not a claim of equivalence or dominance.
+uint32_t bucket(const Node& n, Profile profile) {
+    const Player& p = n.players[0];
+    uint32_t key = n.rng * 16u + (n.state & 15);
+    key = key * 5 + p.TensionLevel;
+    key = key * 2 + (p.AtkBuffLevel == 2);
+    key = key * 2 + p.hasMagicMirror;
+    key = key * 5 + p.BuffLevel + 2;
+    key = key * 2 + locked(p);
+    if (profile != Survival) {
+        key = key * 2 + p.specialCharge;
+        key = key * 2 + n.players[1].rage;
+        key = key * 5 + p.SpeedLevel + 2;
+        key = key * 4 + std::max(0, p.AtkBuffTurn) / 2;
+        key = key * 4 + std::max(0, p.BuffTurns) / 2;
+    }
+    if (profile == Planning || profile == Burst) {
+        key = key * 11 + (p.hasMagicMirror ? 4 + p.MagicMirrorTurn : 0);
+        key = key * 12 + (p.BuffLevel ? 4 + p.BuffTurns : 0);
+        key = key * 10 + (p.AtkBuffLevel ? 4 + p.AtkBuffTurn : 0);
+        key = key * 3 + p.InsulateLevel;
+        key = key * 163 + p.defaultATK;
+        key = key * 3119 + n.players[1].hp;
+        key = key * 12 + (p.SpeedLevel ? 4 + p.SpeedTurns : 0);
+        key = key * 10 + (p.InsulateLevel ? 4 + p.InsulateTurns : 0);
+        key = key * 9 + (p.specialCharge ? p.specialChargeTurn : 0);
+    }
+    if (profile == Burst) {
+        key = key * 7 + n.players[1].rageTurns;
+        key = key * 310 + p.hp;
+    }
+    key ^= key >> 16;
+    key *= 0x7feb352du;
+    key ^= key >> 15;
+    key *= 0x846ca68bu;
+    return key ^ (key >> 16);
 }
 
 class Search {
     const Player* initial;
     uint64_t seed;
     Clock::time_point begin, deadline;
+    DamagePlan plan;
     BaruborosuSearch::Result out;
     std::array<int, ActionCapacity> prefix{}, scratch{};
     Node root;
     BattleResult edge;
     std::vector<Node> current, candidates;
     std::vector<Link> links;
-    std::vector<Slot> slots;
-    std::vector<int> order, selected;
-    std::vector<unsigned char> used;
-    uint32_t generation = 0;
+    std::vector<int> slots, order;
+    std::vector<uint32_t> tags;
 
     double elapsed() const {
         return std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
@@ -251,23 +278,26 @@ class Search {
         root.players[0] = initial[0];
         root.players[1] = initial[1];
         lcg::init(seed, true);
-        // Prefix commands are evidence, not candidates. Replay the complete
-        // supplied prefix verbatim, including status aliases and equipment bits.
-        // Main does not stop at -1 by itself: pass the exact length explicitly.
-        if (out.prefixLength && root.players[0].hp != 0 && root.players[1].hp != 0)
-            BE::Main(&root.rng, out.prefixLength, prefix.data(), root.players,
-                     &out.replay, seed, nullptr, nullptr, -1, &root.state);
-        // Main may stop before the end of a prefix that already ends the
-        // battle. Keep all supplied commands, but report actual executed turns.
+        for (int i = 0; i < out.prefixLength; ++i) {
+            if (root.players[0].hp <= 0 || root.players[1].hp <= 0) break;
+            root.action = prefix[i];
+            if (!validPrefixCommand(root.players[0], root.action)) return out.inputValid = false;
+            const int firstRow = out.replay.position;
+            BE::Main(&root.rng, 1, prefix.data(), root.players, &out.replay,
+                     seed, nullptr, nullptr, -1, &root.state);
+            if (skippedStatusWithFlee(root, out.replay, firstRow)) return out.inputValid = false;
+        }
         root.depth = static_cast<int>((root.state >> 12) & 0xfffff);
         root.rows = out.replay.position;
-        root.changes = countChanges(out.replay);
+        root.changes = auditReplay(out.replay, initial[0], root.players[0], out.prefixLength);
+        if (root.changes < 0 || root.players[0].SpecialMedicineCount < 0 ||
+            root.players[0].MagicWaterCount < 0) return out.inputValid = false;
         out.equipmentChanges = root.changes;
-        setHash(root);
         copyGenome(root, prefix.data());
+        if (root.depth != out.prefixLength || root.players[0].hp <= 0) return false;
         if (root.players[1].hp == 0) {
-            out.victory = true;
-            out.firstVictoryMs = elapsed();
+            verify(root, prefix);
+            return false;
         }
         return true;
     }
@@ -280,15 +310,22 @@ class Search {
         genes[at] = leaf.action;
         for (int link = leaf.link; link != NoLink; link = links[link].parent)
             genes[--at] = links[link].action;
+        if (at != out.prefixLength) { ++out.replayRejected; return; }
         genes[leaf.depth] = -1;
+        verify(leaf, genes);
+    }
+
+    void verify(const Node& leaf, const std::array<int, ActionCapacity>& genes) {
         Player fresh[2] = {initial[0], initial[1]};
         int rng = 1;
         uint64_t state = 0;
         auto replay = std::make_unique<BattleResult>();
+        lcg::init(seed, true);
         BE::Main(&rng, leaf.depth, genes.data(), fresh, replay.get(),
                  seed, nullptr, nullptr, -1, &state);
-        const int changes = countChanges(*replay);
-        if (fresh[1].hp != 0 || rng != leaf.rng || state != leaf.state ||
+        const int changes = auditReplay(*replay, initial[0], fresh[0], out.prefixLength);
+        if (fresh[1].hp != 0 || fresh[0].hp <= 0 || replay->turn + 1 != leaf.depth ||
+            rng != leaf.rng || state != leaf.state ||
             replay->position != leaf.rows || changes != leaf.changes ||
             !samePlayer(fresh[0], leaf.players[0]) || !samePlayer(fresh[1], leaf.players[1])) {
             ++out.replayRejected;
@@ -304,132 +341,130 @@ class Search {
         copyGenome(leaf, genes.data());
     }
 
-    void insert(Node n, int profile) {
-        setHash(n);
-        size_t at = n.hash & (slots.size() - 1);
-        while (slots[at].generation == generation && slots[at].hash != n.hash)
-            at = (at + 1) & (slots.size() - 1);
-        Slot& slot = slots[at];
-        if (slot.generation == generation) {
-            for (int id = slot.index; id != -1; id = candidates[id].hashNext) {
-                if (!sameState(n, candidates[id])) continue;
-                if (better(n.rows, n.changes, candidates[id].rows, candidates[id].changes)) {
-                    n.hashNext = candidates[id].hashNext;
-                    n.score = evaluate(n, profile);
-                    candidates[id] = n;
-                }
-                return;
-            }
-            n.hashNext = slot.index;
-        } else {
-            n.hashNext = -1;
-            slot.generation = generation;
-            slot.hash = n.hash;
-        }
-        slot.index = static_cast<int>(candidates.size());
-        n.score = evaluate(n, profile);
-        candidates.push_back(n);
+    // Each nonterminal turn logs both enemy actions and one ally action.
+    // The terminal turn can cost just one row (including a reflection).
+    int remaining(const Node& n) const {
+        if (!out.victory) return ActionCapacity - 1 - n.depth;
+        const int rows = out.replay.position - n.rows - (n.changes >= out.equipmentChanges);
+        return rows > 0 ? (rows + 2) / 3 : 0;
     }
 
-    // Returns true only if every relevant branch was exhausted without any
-    // width truncation. A heuristic score is never used to claim exhaustion.
-    bool pass(int width, int profile) {
-        bool clipped = false;
+    // Empirical slack for reflected Kazam and above-average rolls. Only
+    // applied once we have a verified solution; never used as a proof.
+    bool plausible(const Player& p, int hp, int left, Profile profile) const {
+        if (!out.victory || left > DamagePlan::Horizon) return true;
+        const int slack = profile == Survival || profile == Economy
+            ? 100 + 30 * left + (p.hasMagicMirror ? 180 : 0)
+            : 150 + 52 * left + (p.hasMagicMirror ? 240 : 0);
+        return hp <= plan.capacity(p, left) + slack;
+    }
+
+    void insert(Node& n, Profile profile) {
+        const int left = remaining(n);
+        if (!left) return;
+        if (!plausible(n.players[0], n.players[1].hp, left, profile)) return;
+        n.score = plan.estimate(n, profile);
+        const uint32_t key = bucket(n, profile);
+        size_t slot = key & (slots.size() - 1);
+        for (int i = 0; i < 4 && slots[slot] != -1 && tags[slot] != key; ++i)
+            slot = (slot + 1) & (slots.size() - 1);
+        int& id = slots[slot];
+        if (id == -1) {
+            tags[slot] = key;
+            id = static_cast<int>(candidates.size());
+            candidates.push_back(n);
+        } else if (n.score < candidates[id].score ||
+                   (n.score == candidates[id].score && n.changes < candidates[id].changes)) {
+            tags[slot] = key;
+            candidates[id] = n;
+        }
+    }
+
+    void advance(const Node& parent, int command, Profile profile) {
+        Node n = parent;
+        n.action = command;
+        scratch[n.depth++] = command;
+        edge.clear();
+        BE::Main(&n.rng, 1, scratch.data(), n.players, &edge,
+                 seed, nullptr, nullptr, -1, &n.state);
+        ++out.generated;
+        if (n.players[0].hp <= 0 || n.players[0].mp < 0 || skippedStatusWithFlee(n, edge)) return;
+        n.rows += edge.position;
+        n.changes += n.players[0].defaultATK != parent.players[0].defaultATK;
+        if (n.players[1].hp == 0) accept(n);
+        else insert(n, profile);
+    }
+
+    void expand(const Node& parent, Profile profile, bool keepGear) {
+        const int left = remaining(parent);
+        if (!left || parent.depth >= ActionCapacity - 1) return;
+        ++out.expanded;
+        const Player& p = parent.players[0];
+        const int gear = equipment(p);
+        if (locked(p)) {
+            // No command menu. Main must replace this placeholder with the
+            // status/recovery action. Never offer a normal attack otherwise.
+            advance(parent, BE::ATTACK_ALLY | gear, profile);
+            return;
+        }
+        const int hp = parent.players[1].hp;
+        const bool needDamage = !plausible(p, hp, left - 1, profile);
+        for (int action : ActionSet) {
+            if (!available(p, action)) continue;
+            if (action == BE::MULTITHRUST) {
+                advance(parent, BE::MULTITHRUST, profile); // always the 324 ATK spear
+                continue;
+            }
+            if (left == 1 && hp > 200) continue;
+            if (needDamage && action != BE::PSYCHE_UP_ALLY && action != BE::DOUBLE_UP) continue;
+            advance(parent, action | gear, profile);
+            // Setup actions roll against the ally's own defence. After Buff
+            // the three default ATKs can take different zero-damage paths.
+            if (keepGear || (p.BuffLevel <= 0 && profile != Burst)) continue;
+            for (int other : EquipmentSet)
+                if (other != gear) advance(parent, action | other, profile);
+        }
+    }
+
+    void pass(int width, Profile profile, bool keepGear = false) {
+        ++out.passes;
         current.clear(); links.clear();
         current.push_back(root);
-        const size_t capacity = size_t(width) * 128;
-        if (slots.size() < capacity) slots.resize(capacity);
-        ++out.passes;
+        slots.resize(width * 8);
+        tags.resize(slots.size());
+        candidates.reserve(slots.size());
         while (!current.empty() && !expired()) {
             candidates.clear();
-            ++generation;
+            std::fill(slots.begin(), slots.end(), -1);
             for (const Node& parent : current) {
-                if (parent.depth >= ActionCapacity - 1 || parent.players[0].hp == 0) continue;
-                if (out.victory && (parent.rows + 1 > out.replay.position ||
-                    (parent.rows + 1 == out.replay.position && parent.changes >= out.equipmentChanges))) continue;
-                ++out.expanded;
-                // Current gear first preserves a no-change tie when equipment
-                // is irrelevant to an enemy-first terminal reflection.
-                const int ownGear = equipment(parent.players[0]);
-                const int ownIndex = ownGear == 0 ? 0 : ownGear == BE::ACTION_BARE_HANDS ? 1 : 2;
-                for (int action : ActionSet) {
-                    for (int k = 0; k < 3; ++k) {
-                        const int gear = EquipmentSet[(ownIndex + k) % 3];
-                        if (!allowed(parent.players[0], action, gear)) continue;
-                        if ((out.generated & 31) == 0 && expired()) return false;
-                        Node n = parent;
-                        n.action = action | gear;
-                        n.depth = parent.depth + 1;
-                        scratch[parent.depth] = n.action;
-                        edge.clear();
-                        BE::Main(&n.rng, 1, scratch.data(), n.players, &edge,
-                                 seed, nullptr, nullptr, -1, &n.state);
-                        ++out.generated;
-                        n.rows = parent.rows + edge.position;
-                        n.changes = parent.changes + countChanges(edge);
-                        if (skippedStatusWithFlee(n, edge)) continue;
-                        if (n.players[0].mp < 0) continue;
-                        if (n.players[1].hp == 0) { accept(n); continue; }
-                        if (n.players[0].hp == 0) continue;
-                        if (out.victory && (n.rows + 1 > out.replay.position ||
-                            (n.rows + 1 == out.replay.position && n.changes >= out.equipmentChanges))) continue;
-                        insert(n, profile);
-                    }
-                }
+                if (expired()) return;
+                expand(parent, profile, keepGear);
             }
-            if (expired()) return false;
-            if (candidates.empty()) return !clipped;
+            if (candidates.empty() || expired()) return;
             order.resize(candidates.size());
             std::iota(order.begin(), order.end(), 0);
-            auto less = [&](int a, int b) {
-                const Node& x = candidates[a];
-                const Node& y = candidates[b];
-                if (x.score != y.score) return x.score < y.score;
-                if (x.changes != y.changes) return x.changes < y.changes;
-                return x.hash < y.hash;
-            };
-            const int keep = std::min(width, static_cast<int>(order.size()));
-            clipped = clipped || keep < int(order.size());
-            selected.clear();
-            if (profile != 0 && int(order.size()) > keep) {
-                std::array<std::vector<int>, TacticalBuckets> groups;
-                for (int id : order) groups[bucket(candidates[id])].push_back(id);
-                const int quota = std::max(1, keep / (TacticalBuckets * 2));
-                for (auto& group : groups) {
-                    if (expired()) return false;
-                    const int count = std::min(quota, static_cast<int>(group.size()));
-                    if (count < int(group.size()))
-                        std::nth_element(group.begin(), group.begin() + count, group.end(), less);
-                    selected.insert(selected.end(), group.begin(), group.begin() + count);
-                }
+            if (int(order.size()) > width) {
+                std::nth_element(order.begin(), order.begin() + width, order.end(), [&](int a, int b) {
+                    return candidates[a].score < candidates[b].score;
+                });
+                order.resize(width);
             }
-            used.assign(candidates.size(), 0);
-            for (int id : selected) used[id] = 1;
-            if (keep < int(order.size()))
-                std::nth_element(order.begin(), order.begin() + keep, order.end(), less);
-            std::sort(order.begin(), order.begin() + keep, less);
-            for (int i = 0; i < keep && int(selected.size()) < keep; ++i)
-                if (!used[order[i]]) selected.push_back(order[i]);
-            if (expired()) return false;
-            std::sort(selected.begin(), selected.end(), less);
             current.clear();
-            for (int id : selected) {
+            for (int id : order) {
                 Node n = candidates[id];
                 links.push_back({n.link, n.action});
                 n.link = static_cast<int>(links.size()) - 1;
                 current.push_back(n);
             }
         }
-        return !expired() && !clipped;
     }
 
 public:
     Search(const Player* players, uint64_t inputSeed, int budgetMs, int variant,
            Clock::time_point started)
-        : initial(players), seed(inputSeed), begin(started) {
+        : initial(players), seed(inputSeed), begin(started), plan(players[1].def) {
         const int budget = std::clamp(budgetMs, 0, 1500);
-        // Leave bounded cleanup/replay headroom; there is no minimum runtime.
-        deadline = begin + std::chrono::milliseconds(budget - std::min(100, budget / 10));
+        deadline = begin + std::chrono::milliseconds(budget - std::min(35, budget / 10));
         out.variant = variant >= 0 && variant <= 3 ? variant : BaruborosuSearch::DefaultVariant;
         prefix.fill(-1);
         scratch.fill(-1);
@@ -437,32 +472,17 @@ public:
     }
 
     BaruborosuSearch::Result run(const int* actions) {
-        if (prepare(actions) && !out.victory && root.players[0].hp > 0) {
-            // Finite iterative widening, with three distinct orderings for the
-            // portfolio. Width bounds space and work per depth even at 10+ turns.
-            // Stop after two complete wider rounds produce no objective gain;
-            // a small/exhausted suffix may therefore return in milliseconds.
-            int stableRounds = 0;
-            std::array<int, 3> profilesByGain = {1, 0, 2};
-            for (int width : {64, 256, 1024, 4096}) {
-                const int before = out.improvements;
-                const int profiles = out.variant == 3 ? 3 : 1;
-                int improvingProfile = profilesByGain[0];
-                for (int i = 0; i < profiles && !expired(); ++i) {
-                    const int profile = out.variant == 3 ? profilesByGain[i] : out.variant;
-                    const int previousImprovements = out.improvements;
-                    if (pass(width, profile)) {
-                        out.elapsedMs = elapsed();
-                        return out;
-                    }
-                    if (out.improvements > previousImprovements) improvingProfile = profile;
-                }
-                if (expired()) break;
-                const auto preferred = std::find(profilesByGain.begin(), profilesByGain.end(), improvingProfile);
-                std::rotate(profilesByGain.begin(), preferred, preferred + 1);
-                if (out.victory && out.improvements == before) ++stableRounds;
-                else stableRounds = 0;
-                if (stableRounds >= 2) break;
+        if (prepare(actions) && !out.victory) {
+            // Secure a row limit quickly. Search without optional switches
+            // first, then let all gear compete against the same incumbent.
+            pass(256, Survival);
+            if (out.variant == BaruborosuSearch::DefaultVariant) {
+                if (!expired()) pass(4096, Economy, true);
+                if (!expired()) pass(4096, Economy);
+                if (!expired()) pass(32768, Planning);
+                if (!expired()) pass(16384, Burst);
+            } else if (!expired()) {
+                pass(32768, static_cast<Profile>(out.variant));
             }
         }
         out.elapsedMs = elapsed();
