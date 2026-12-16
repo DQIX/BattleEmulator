@@ -1099,36 +1099,36 @@ int main(int argc, char* argv[]){
 	auto* NowState = new uint64_t(0); //エミュレーターの内部ステートを表すint
 
 	Player players1[2];
-	int32_t gene1[350] = {0};
+	//int32_t gene1[350] = {0};
 	//THIS DEBUG CODE!
-	//int32_t gene1[350] = {30, 31, 62, 62, 50, 53, 62, 30, 31, 34, 53, 33, 31, 34, 34, 34, 34, 53,};
+	int32_t gene1[350] = {30, 31, 65598, 65598, 65598, 62, 33, 34, 34, 62, 34, };
 	//gene1[19-1] = BattleEmulator::DEFENCE;
 	int counter = 0;
-
-	gene1[counter++] = BattleEmulator::BUFF;
-	gene1[counter++] = BattleEmulator::MAGIC_MIRROR;
-	gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
-	gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
-	gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
-	gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
-	gene1[counter++] = BattleEmulator::BUFF;
-	gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
-	gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
-	gene1[counter++] = BattleEmulator::FULLHEAL;
-	gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
-	gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
-	gene1[counter++] = BattleEmulator::DOUBLE_UP;
-	gene1[counter++] = BattleEmulator::MULTITHRUST;
-	gene1[counter++] = BattleEmulator::FULLHEAL;
-	gene1[counter++] = BattleEmulator::BUFF;
-	gene1[counter++] = BattleEmulator::MULTITHRUST;
-	gene1[counter++] = BattleEmulator::BUFF;
-	gene1[counter++] = BattleEmulator::DOUBLE_UP;
-	gene1[counter++] = BattleEmulator::FULLHEAL;
-	gene1[counter++] = BattleEmulator::MULTITHRUST;
-	gene1[counter++] = BattleEmulator::MULTITHRUST;
-	gene1[counter++] = BattleEmulator::MULTITHRUST;
-	gene1[counter++] = BattleEmulator::MULTITHRUST;
+	//
+	// gene1[counter++] = BattleEmulator::BUFF;
+	// gene1[counter++] = BattleEmulator::MAGIC_MIRROR;
+	// gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
+	// gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
+	// gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
+	// gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
+	// gene1[counter++] = BattleEmulator::BUFF;
+	// gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
+	// gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
+	// gene1[counter++] = BattleEmulator::FULLHEAL;
+	// gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
+	// gene1[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
+	// gene1[counter++] = BattleEmulator::DOUBLE_UP;
+	// gene1[counter++] = BattleEmulator::MULTITHRUST;
+	// gene1[counter++] = BattleEmulator::FULLHEAL;
+	// gene1[counter++] = BattleEmulator::BUFF;
+	// gene1[counter++] = BattleEmulator::MULTITHRUST;
+	// gene1[counter++] = BattleEmulator::BUFF;
+	// gene1[counter++] = BattleEmulator::DOUBLE_UP;
+	// gene1[counter++] = BattleEmulator::FULLHEAL;
+	// gene1[counter++] = BattleEmulator::MULTITHRUST;
+	// gene1[counter++] = BattleEmulator::MULTITHRUST;
+	// gene1[counter++] = BattleEmulator::MULTITHRUST;
+	// gene1[counter++] = BattleEmulator::MULTITHRUST;
 	//gene1[counter++] = BattleEmulator::INSULATE;
 	// gene1[counter++] = BattleEmulator::BUFF;
 	// gene1[counter++] = BattleEmulator::BUFF;
@@ -1176,7 +1176,7 @@ int main(int argc, char* argv[]){
 #endif
 
 #ifdef DEBUG3
-	uint64_t time1 = 0x350e5772;
+	uint64_t time1 = 0x01dbba25;
 
 	auto counter = 0;
 	int actions[350] = {0};
