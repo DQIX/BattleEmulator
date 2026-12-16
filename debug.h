@@ -37,6 +37,7 @@
 #define DEBUG3 1
 
 #ifdef DEBUG3
+void randomDebugPrefix(int actions[350]);
 #define DEBUG_COUT3(x) std::cout << x << std::endl
 #else
 #define DEBUG_COUT3(x)
