@@ -914,7 +914,7 @@ int main(int argc, char *argv[]) {
         return 0;
     }
 
-#if defined(OPTIMIZE_MODE)
+#if defined(OPTIMIZE_MODE) && !defined(DEBUG3)
     int actions1[350] = {};
     auto counter = 0;
     actions1[counter++] = BattleEmulator::BUFF;

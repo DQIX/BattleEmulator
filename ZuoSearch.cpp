@@ -13,11 +13,9 @@ namespace {
 using B = BattleEmulator;
 using Clock = std::chrono::steady_clock;
 constexpr uint32_t NoPath = UINT32_MAX;
-// Existing ally menu, plus ordinary attack and the magic water in Player's
-// inventory. Enemy skills / unrelated weapon skills are not candidate actions.
 constexpr int Actions[] = {B::PSYCHE_UP_ALLY, B::DOUBLE_UP, B::MULTITHRUST,
-    B::BUFF, B::ATTACK_ALLY, B::SPECIAL_MEDICINE, B::MIDHEAL,
-    B::SPECIAL_ANTIDOTE, B::DEFENCE, B::FLEE_ALLY, B::MAGIC_WATER};
+    B::BUFF, B::ATTACK_ALLY, B::SPECIAL_MEDICINE, B::SPECIAL_ANTIDOTE,
+    B::HEAL, B::MIDHEAL, B::DEFENCE, B::FLEE_ALLY, B::MAGIC_WATER};
 // The unchanged RNG cache has 5000 entries. Leave room for a complete turn;
 // never wrap/modify the RNG or change the world to extend the search horizon.
 constexpr int RngLimit = 4750;
@@ -32,6 +30,29 @@ int countChanges(const BattleResult &log) {
     for (int i = 0; i < log.position; ++i)
         if (!log.isEnemy[i] && (log.actions[i] & B::ACTION_EQUIPMENT_CHANGED)) ++n;
     return n;
+}
+// Only evaluate complete paths. Page changes preserve the row except when
+// clamped by the last page; a detour through it can shorten a trip upwards.
+int menuMoves(const int32_t *actions, int length) {
+    int skill = 0, spell = 0, moves = 0;
+    auto move = [&](int &from, int to, int lastRow) {
+        const int row = from % 4, target = to % 4;
+        const int direct = std::abs(from / 4 - to / 4) + std::abs(row - target);
+        const int viaLast = 4 - from / 4 - to / 4 + std::abs(std::min(row, lastRow) - target);
+        moves += std::min(direct, viaLast);
+        from = to;
+    };
+    for (int i = 0; i < length; ++i) {
+        switch (actions[i] & B::ACTION_ID_MASK) {
+            case B::PSYCHE_UP_ALLY: move(skill, 8, 2); break;
+            case B::DOUBLE_UP: move(skill, 10, 2); break;
+            case B::MULTITHRUST: move(skill, 6, 2); break;
+            case B::HEAL: move(spell, 0, 0); break;
+            case B::BUFF: move(spell, 3, 0); break;
+            case B::MIDHEAL: move(spell, 6, 0); break;
+        }
+    }
+    return moves;
 }
 // ALL semantic fields participate in equality. No struct-padding hashes and
 // no HP/buff-only state merging; timers, equipment and camera state matter.
@@ -133,8 +154,12 @@ struct Context {
     ZuoSearchResult result{};
     std::array<int32_t, 350> scratch{};
     BattleResult one{}, verification{};
-    int bestPosition = 401, bestChanges = INT32_MAX;
-    double upperDamage[134][5][5]{};
+    int bestPosition = 401, bestChanges = INT32_MAX, bestMoves = INT32_MAX;
+    int horizon = 400;
+    // Admissible finish rows for 0, 1, 2 and 3+ round trips to bare hands.
+    std::array<int, 4> gearLimit{400, 400, 400, 400};
+    double attackDamage[5][5]{}, multiDamage[5][5]{};
+    double upperDamage[135][5][5]{};
     void makeBound() {
         constexpr double multipliers[] = {.5, .75, 1., 1.25, 1.5};
         constexpr double tension[] = {1., 1.5, 2.5, 4., 6.};
@@ -143,7 +168,6 @@ struct Context {
             double(B::ZUO_BARE_HANDS_ATK), double(p.defaultATK),
             std::ceil(p.atk / multipliers[std::clamp(p.AtkBuffLevel + 2, 0, 4)])});
         const double enemyDefence = initial[1].def;
-        double attackDamage[5][5], multiDamage[5][5];
         for (int t = 0; t < 5; ++t) for (int b = 0; b < 5; ++b) {
             // Deliberately optimistic: ignore misses, MP, enemy damage, rest,
             // buff expiry, change restrictions and critical-hit probability.
@@ -153,10 +177,10 @@ struct Context {
             const double upperBase = std::max({0., centre * 17. / 16. + 1., attack / 16.});
             const double normal = upperBase * tension[t] + t * 3.;
             attackDamage[t][b] = std::ceil(std::max(normal * 1.2, baseAttack * 1.05));
-            const double half = std::ceil(upperBase * .5);
+            const double half = std::floor(upperBase * .5);
             multiDamage[t][b] = 4. * std::ceil(std::max((half * tension[t] + t * 3.) * 1.2, half * 2.));
         }
-        for (int k = 1; k < 134; ++k) for (int t = 0; t < 5; ++t) for (int b = 0; b < 5; ++b) {
+        for (int k = 1; k < 135; ++k) for (int t = 0; t < 5; ++t) for (int b = 0; b < 5; ++b) {
             upperDamage[k][t][b] = std::max({
                 std::max(attackDamage[t][b], multiDamage[t][b]) + upperDamage[k-1][0][b],
                 upperDamage[k-1][std::min(4, t+1)][b],
@@ -176,21 +200,22 @@ struct Context {
         ++result.expanded;
         return s.position <= 400;
     }
+    int remaining(const ZuoState &s) const {
+        // Each nonterminal turn costs three rows. Both finishers require
+        // the spear, so a bare-handed path still owes at least one change.
+        const int changes = s.changes + int(equipment(s.players[0]) != 0);
+        return std::min({horizon, bestPosition - int(changes > bestChanges),
+            gearLimit[std::min(3, changes / 2)]}) - s.position;
+    }
     bool prunable(const ZuoState &s) const {
-        // In this actual world every nonterminal turn records two enemy
-        // actions and one ally action (including FLEE); a kill needs >=1 row.
-        // If changes already tie/exceed the incumbent, position must improve.
-        const int limit = bestPosition - int(s.changes >= bestChanges);
-        const int turns = std::min(133, (limit - s.position + 2) / 3);
-        if (limit <= s.position || turns <= 0) return true;
+        const int turns = (remaining(s) + 2) / 3;
         const auto &p = s.players[0];
-        return upperDamage[turns][std::clamp(p.TensionLevel, 0, 4)]
-                           [std::clamp(p.AtkBuffLevel + 2, 0, 4)] < s.players[1].hp;
+        return s.rng >= RngLimit || turns <= 0 || upperDamage[turns][p.TensionLevel][p.AtkBuffLevel + 2] < s.players[1].hp;
     }
     void consider(const Node &n, const std::vector<Link> &links) {
-        if (n.s.players[1].hp != 0 || expired()) return;
+        if (n.s.players[1].hp != 0 || n.s.players[0].hp <= 0 || expired()) return;
         if (n.s.position > bestPosition ||
-            (n.s.position == bestPosition && n.s.changes >= bestChanges)) return;
+            (n.s.position == bestPosition && n.s.changes > bestChanges)) return;
         std::vector<int32_t> suffix{n.action};
         for (auto p = n.path; p != NoPath; p = links[p].parent) suffix.push_back(links[p].action);
         std::reverse(suffix.begin(), suffix.end());
@@ -199,13 +224,16 @@ struct Context {
         auto actions = result.actions;
         std::copy(suffix.begin(), suffix.end(), actions.begin() + result.prefixLength);
         std::fill(actions.begin() + length, actions.end(), -1);
+        const int moves = menuMoves(actions.data(), length);
+        if (n.s.position == bestPosition && n.s.changes == bestChanges && moves >= bestMoves) return;
         ZuoState exact;
         if (!ZuoSearch::Replay(initial, seed, actions.data(), length, result.prefixLength, exact, verification) ||
             !ZuoSearch::SameState(exact, n.s) || exact.players[1].hp != 0) {
             ++result.rejectedReplay;
             return;
         }
-        if (Clock::now() >= deadline) return;
+        if (Clock::now() >= deadline || std::tie(exact.position, exact.changes, moves) >=
+            std::tie(bestPosition, bestChanges, bestMoves)) return;
         if (!result.victory) result.firstVictoryMs = elapsed();
         result.victory = result.replayVerified = true;
         result.actions = actions;
@@ -214,6 +242,7 @@ struct Context {
         result.replay = verification;
         bestPosition = exact.position;
         bestChanges = exact.changes;
+        bestMoves = moves;
         result.bestVictoryMs = elapsed();
         ++result.updates;
     }
@@ -250,13 +279,34 @@ template<class Visit>
 void successors(Context &ctx, const Node &parent, bool changeEquipment, Visit visit) {
     const auto &p = parent.s.players[0];
     const int keepBit = equipment(p);
+    const int rows = ctx.remaining(parent.s);
+    const int after = (rows - 1) / 3;
+    const int hp = parent.s.players[1].hp, t = p.TensionLevel, b = p.AtkBuffLevel + 2;
+    const auto &future = ctx.upperDamage[after];
     if (carriedRest(p)) {
+        if (future[0][b] < hp) return;
         Node n = parent;
-        n.action = B::ATTACK_ALLY | keepBit;
+        n.action = B::TURN_SKIPPED | keepBit;
         if (ctx.step(n.s, n.action)) visit(n);
         return;
     }
+    if (rows < 3) {
+        int r = parent.s.rng;
+        const double hero = p.speed * lcg::floatRand(&r, .51, 1.);
+        if (hero <= parent.s.players[1].speed * lcg::floatRand(&r, .51, 1.)) return;
+    }
     for (int action : Actions) {
+        // Reject commands that cannot reach a kill even if the remaining
+        // turns are uninterrupted and every hit rolls its maximum damage.
+        double damage = future[t][b];
+        switch (action) {
+            case B::PSYCHE_UP_ALLY: damage = future[std::min(4, t+1)][b]; break;
+            case B::DOUBLE_UP: damage = future[t][std::min(4, b+2)]; break;
+            case B::MULTITHRUST: damage = ctx.multiDamage[t][b] + future[0][b]; break;
+            case B::ATTACK_ALLY: damage = ctx.attackDamage[t][b]; break;
+            case B::HEAL: case B::MIDHEAL: damage = future[0][b]; break;
+        }
+        if (damage < hp) continue;
         for (int choice = 0; choice < (changeEquipment ? 2 : 1); ++choice) {
             if ((ctx.result.expanded & 63) == 0 && ctx.expired()) return;
             const int weapon = choice ? keepBit ^ B::ACTION_BARE_HANDS : keepBit;
@@ -264,7 +314,13 @@ void successors(Context &ctx, const Node &parent, bool changeEquipment, Visit vi
             if (!ZuoSearch::Legal(p, encoded)) continue;
             Node n = parent;
             n.action = encoded;
-            if (ctx.step(n.s, encoded)) visit(n);
+            if (!ctx.step(n.s, encoded)) continue;
+            // A slower hero can be poisoned by either enemy action before
+            // the item is used. Don't spend antidotes as ordinary medicine.
+            if (action == B::SPECIAL_ANTIDOTE && !p.PoisonEnable &&
+                (ctx.one.position < 3 || !ctx.one.isEnemy[0] || ctx.one.PoisonTurns[1] < 0)) continue;
+            if (action == B::ATTACK_ALLY && n.s.players[1].hp != 0) continue;
+            visit(n);
         }
     }
 }
@@ -275,8 +331,7 @@ int phase(const Node &n) {
     return std::clamp(p.TensionLevel, 0, 4) * 2 + int(p.AtkBuffLevel > 0);
 }
 
-bool beam(Context &ctx, const Config &cfg, size_t width, bool changeEquipment,
-          int anchorLength = 0) {
+bool beam(Context &ctx, const Config &cfg, size_t width, bool changeEquipment) {
     std::vector<Node> current, next, candidates;
     std::vector<Link> links;
     std::vector<uint32_t> order, chosen, group;
@@ -286,13 +341,6 @@ bool beam(Context &ctx, const Config &cfg, size_t width, bool changeEquipment,
     current.reserve(width); next.reserve(width); candidates.reserve(width * Branches);
     links.reserve(width * 32);
     Node root; root.s = ctx.result.root;
-    // Repair reuses only a suffix discovered in THIS invocation; fixed prefix
-    // is not touched and no seed/prefix/answer is stored between invocations.
-    for (int i = 0; i < anchorLength; ++i) {
-        const int a = ctx.result.actions[ctx.result.prefixLength + i];
-        if (ctx.expired() || !ZuoSearch::Legal(root.s.players[0], a) || !ctx.step(root.s, a)) return false;
-        links.push_back({root.path, a}); root.path = uint32_t(links.size() - 1);
-    }
     current.push_back(root);
     bool truncated = false;
     while (!current.empty()) {
@@ -353,36 +401,64 @@ bool beam(Context &ctx, const Config &cfg, size_t width, bool changeEquipment,
     return !truncated;
 }
 
-// Depth-first branch-and-bound is deliberately a different search structure.
-// The optimistic damage envelope only rejects impossible remaining horizons;
-// actual damage, victory and the two objective values still come from Main.
-bool depthFirst(Context &ctx, const Config &cfg, bool changeEquipment) {
+// Within one horizon a surviving hero with more HP follows the same rolls:
+// damage and poison ticks don't scale with current HP. Ignore expired timers
+// and surplus MP, but keep the rage thresholds, stock and active timers.
+using FutureKey = std::array<int, 20>;
+FutureKey futureKey(const ZuoState &s, int turns) {
+    const auto &p = s.players[0], &e = s.players[1];
+    return {s.rng, s.position, turns, e.hp, e.rage ? e.rageTurns : 0,
+        p.defaultATK, p.TensionLevel, p.inactive, p.PoisonEnable,
+        p.specialCharge ? p.specialChargeTurn : 0,
+        p.EerieLevel, p.EerieLevel ? p.EerieTurn : 0,
+        p.BuffLevel, p.BuffLevel ? p.BuffTurns : 0,
+        p.AtkBuffLevel, p.AtkBuffLevel ? p.AtkBuffTurn : 0,
+        std::min(p.mp, 4 * turns), p.SpecialMedicineCount, p.SpecialAntidoteCount, p.MagicWaterCount};
+}
+struct DeadEnd {
+    FutureKey key;
+    int hp, changes;
+};
+
+// Deepen from the damage lower bound, not from the beam winner's length.
+void depthFirst(Context &ctx, int limit) {
     std::vector<Link> links;
     links.reserve(134);
-    auto visit = [&](auto &&self, const Node &parent) -> void {
-        if (ctx.expired() || ctx.prunable(parent.s)) return;
-        std::vector<Node> children;
-        children.reserve(std::size(Actions) * 2);
-        successors(ctx, parent, changeEquipment, [&](Node &n) {
-            if (n.s.players[1].hp == 0) { ctx.consider(n, links); return; }
-            if (n.s.players[0].hp <= 0 || ctx.prunable(n.s)) return;
-            n.score = value(n.s, cfg, changeEquipment);
-            children.push_back(n);
-        });
-        std::sort(children.begin(), children.end(), [](const Node &a, const Node &b) {
-            if (a.score != b.score) return a.score > b.score;
-            return betterCost(a.s, b.s);
-        });
-        for (auto &n : children) {
-            if (ctx.expired()) return;
-            links.push_back({n.path, n.action}); n.path = uint32_t(links.size()-1);
-            self(self, n);
-            links.pop_back();
+    std::vector<DeadEnd> seen(1 << 16);
+    auto visit = [&](auto &&self, const Node &parent) -> bool {
+        const auto &s = parent.s;
+        if (ctx.expired() || ctx.prunable(s)) return false;
+        const auto key = futureKey(s, (ctx.remaining(s) + 2) / 3);
+        uint64_t hash = 0;
+        for (int x : key) hash = hash * 131 + x;
+        auto &old = seen[mix(hash) & (seen.size() - 1)];
+        if (old.hp >= s.players[0].hp && old.changes <= s.changes && old.key == key) {
+            ++ctx.result.duplicates;
+            return false;
         }
+        bool won = false;
+        successors(ctx, parent, true, [&](Node &n) {
+            if (n.s.players[0].hp <= 0) return;
+            if (n.s.players[1].hp == 0) {
+                won = true;
+                ctx.consider(n, links);
+                return;
+            }
+            links.push_back({n.path, n.action}); n.path = uint32_t(links.size()-1);
+            won |= self(self, n);
+            links.pop_back();
+        });
+        // Don't merge paths to a victory: they may remember different menu
+        // positions. Only failed continuations can dominate another path.
+        if (!won) old = {key, s.players[0].hp, s.changes};
+        return won;
     };
     Node root; root.s = ctx.result.root;
-    visit(visit, root);
-    return !ctx.expired();
+    for (int end = root.s.position + 3; end <= std::min(ctx.bestPosition, limit) + 2 && !ctx.expired(); end += 3) {
+        ctx.horizon = std::min(limit, end);
+        if (ctx.prunable(root.s)) continue;
+        visit(visit, root);
+    }
 }
 
 // A distinct, global best-first alternative, compared against layered beams.
@@ -444,16 +520,18 @@ bool ZuoSearch::Legal(const Player &p, int action) {
     if (action <= 0 || (action & ~(B::ACTION_ID_MASK | B::ACTION_BARE_HANDS))) return false;
     const int id = action & B::ACTION_ID_MASK;
     if (carriedRest(p))
-        return id == B::ATTACK_ALLY && (action & B::ACTION_BARE_HANDS) == equipment(p);
+        return id == B::TURN_SKIPPED && (action & B::ACTION_BARE_HANDS) == equipment(p);
     switch (id) {
-        case B::ATTACK_ALLY: case B::DEFENCE: case B::DOUBLE_UP:
+        case B::ATTACK_ALLY: return !(action & B::ACTION_BARE_HANDS);
+        case B::DEFENCE: case B::DOUBLE_UP:
         case B::PSYCHE_UP_ALLY: case B::FLEE_ALLY: return true;
         case B::BUFF: return p.mp >= 3;
+        case B::HEAL: return p.mp >= 2;
         case B::MIDHEAL: return p.mp >= 4;
         case B::MULTITHRUST: return p.mp >= 4 && !(action & B::ACTION_BARE_HANDS);
         case B::SPECIAL_MEDICINE: return p.SpecialMedicineCount > 0;
         case B::SPECIAL_ANTIDOTE: return p.SpecialAntidoteCount > 0;
-        case B::MAGIC_WATER: return p.MagicWaterCount > 0;
+        case B::MAGIC_WATER: return p.mp < 4 && p.MagicWaterCount > 0;
         default: return false;
     }
 }
@@ -470,9 +548,19 @@ bool ZuoSearch::Replay(const Player initial[2], uint64_t seed,
     lcg::init(seed, true);
     for (int i = 0; i < length && sequential.players[0].hp > 0 && sequential.players[1].hp > 0; ++i) {
         if (actions[i] == -1 || sequential.rng >= RngLimit || sequential.position >= 400) return false;
-        if (i >= prefixLength && !Legal(sequential.players[0], actions[i])) return false;
+        if (i >= prefixLength && (!Legal(sequential.players[0], actions[i]) ||
+            ((actions[i] & B::ACTION_ID_MASK) == B::ATTACK_ALLY && i + 1 != length))) return false;
         one.clear();
         B::Main(&sequential.rng, 1, actions, sequential.players, &one, seed, nullptr, nullptr, -1, &sequential.state);
+        if (i >= prefixLength) {
+            for (int j = 0; j < one.position; ++j) {
+                if (one.isEnemy[j]) continue;
+                const int id = one.actions[j] & B::ACTION_ID_MASK;
+                if (id == B::ATTACK_ALLY && sequential.players[1].hp != 0) return false;
+                if ((id == B::MULTITHRUST || id == B::ATTACK_ALLY) &&
+                    sequential.players[0].defaultATK != B::ZUO_EQUIPPED_ATK) return false;
+            }
+        }
         sequential.position += one.position; sequential.changes += countChanges(one);
         if (sequential.position > 400) return false;
     }
@@ -481,7 +569,7 @@ bool ZuoSearch::Replay(const Player initial[2], uint64_t seed,
     if (length && state.players[0].hp > 0 && state.players[1].hp > 0)
         B::Main(&state.rng, length, actions, state.players, &log, seed, nullptr, nullptr, -1, &state.state);
     state.position = log.position; state.changes = countChanges(log);
-    return SameState(state, sequential);
+    return turnOf(state) == length && SameState(state, sequential);
 }
 int ZuoSearch::VariantCount() { return int(std::size(VariantNames)); }
 const char *ZuoSearch::VariantName(int v) {
@@ -508,48 +596,52 @@ ZuoSearchResult ZuoSearch::Run(const Player initial[2], uint64_t seed,
         } else {
             ctx.result.inputValid = true; ctx.result.finalState = ctx.result.root;
             ctx.makeBound();
-            if (ctx.result.root.players[1].hp == 0) {
+            if (ctx.result.root.players[1].hp == 0 && ctx.result.root.players[0].hp > 0) {
                 ctx.result.victory = ctx.result.replayVerified = true;
                 ctx.result.firstVictoryMs = ctx.result.bestVictoryMs = ctx.elapsed();
             } else if (ctx.result.root.players[0].hp > 0 && budgetMs > 0) {
                 variant = variant >= 0 && variant < VariantCount() ? variant : DefaultVariant;
-                auto pass = [&](int cfg, size_t width, bool equip, int anchor = 0, int ms = 220) {
+                auto pass = [&](int cfg, size_t width, bool equip, int ms = 220) {
                     const auto now = Clock::now();
                     if (now >= ctx.deadline) return;
                     ctx.passDeadline = std::min(ctx.deadline, now + std::chrono::milliseconds(ms));
-                    beam(ctx, Configs[cfg], width, equip, anchor);
+                    beam(ctx, Configs[cfg], width, equip);
                 };
                 // Small passes provide an incumbent early; remaining time widens
                 // and changes the ranking rather than returning the first win.
                 const bool zeroOnly = variant == 7;
                 const int cfg = variant >= 1 && variant <= 5 ? variant - 1 : (variant == 9 ? 1 : 0);
+                if (variant == 0) ctx.gearLimit[3] = 0;
                 pass(cfg, 48, false);
                 if (!zeroOnly) pass(variant == 0 ? 1 : cfg, 64, true);
-                bool complete = false;
                 if (variant == 0) {
                     pass(1, 256, true);
-                    ctx.passDeadline = std::min(ctx.deadline, Clock::now() + std::chrono::milliseconds(250));
-                    complete = depthFirst(ctx, Configs[0], true);
+                    pass(0, 2048, false);
+                    // Protect a fixed-gear win before widening and again before
+                    // deepening. Extra swaps must remove a whole battle turn,
+                    // not just change initiative on the same final turn.
+                    if (ctx.bestChanges == 0) ctx.gearLimit[2] = 3 * (ctx.result.length - 1);
+                    pass(0, 1024, true);
+                    pass(1, 2048, true);
+                    if (ctx.bestChanges == 0) ctx.gearLimit[1] = ctx.gearLimit[2] = 3 * (ctx.result.length - 1);
                 }
-                for (int round = 0; !complete && Clock::now() < ctx.deadline; ++round) {
+                for (int round = 0; Clock::now() < ctx.deadline; ++round) {
                     const size_t width = std::min<size_t>(4096, size_t(128) << std::min(round / 2, 5));
-                    if (variant == 10) {
+                    if (variant == 0 || variant == 10) {
                         ctx.passDeadline = ctx.deadline;
-                        if (depthFirst(ctx, Configs[round % 3], true)) break;
+                        depthFirst(ctx, 400);
+                        // Open six or more changes only for a gain of at least
+                        // two rows over the best low-switch solution.
+                        if (variant == 0 && !ctx.expired()) {
+                            ctx.gearLimit[3] = std::min(ctx.gearLimit[2], ctx.result.victory ? ctx.bestPosition - 2 : 400);
+                            depthFirst(ctx, ctx.gearLimit[3]);
+                        }
+                        break;
                     } else if (variant == 6) {
                         ctx.passDeadline = ctx.deadline;
                         bestFirst(ctx, Configs[round % 3], .5 + .15 * (round % 3));
-                    } else if (variant == 0) {
-                        pass(round % 3, width, round % 4 != 2);
-                        if (ctx.result.victory && round % 2 == 1) {
-                            const int tail = 3 + round % 5;
-                            const int anchor = std::max(0, ctx.result.length - ctx.result.prefixLength - tail);
-                            pass((round + 1) % 3, std::min<size_t>(width, 1024), true, anchor, 140);
-                            ctx.passDeadline = std::min(ctx.deadline, Clock::now() + std::chrono::milliseconds(250));
-                            complete = depthFirst(ctx, Configs[round % 3], true);
-                        }
                     } else {
-                        pass(cfg, variant >= 8 ? std::min<size_t>(8192, width * 4) : width, !zeroOnly, 0, 400);
+                        pass(cfg, variant >= 8 ? std::min<size_t>(8192, width * 4) : width, !zeroOnly, 400);
                     }
                 }
             }
