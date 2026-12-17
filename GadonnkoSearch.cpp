@@ -13,14 +13,15 @@ namespace {
 using B = BattleEmulator;
 using Clock = std::chrono::steady_clock;
 constexpr uint32_t NoPath = UINT32_MAX;
-// All eight actions from this branch's ACTION_TABLE, plus the basic attack
-// already available through InputBuilder/Main. No donor skill ownership.
+constexpr int Horizon = 40;
+// Include Main's m/am and f/af heals, and an equipped finishing blow.
 constexpr int Actions[] = {B::PSYCHE_UP_ALLY, B::MULTITHRUST, B::DOUBLE_UP,
-    B::ATTACK_ALLY, B::MIDHEAL, B::SPECIAL_MEDICINE, B::BUFF,
+    B::ATTACK_ALLY, B::MIDHEAL, B::MORE_HEAL, B::FULLHEAL, B::SPECIAL_MEDICINE, B::BUFF,
     B::DEFENCE, B::FLEE_ALLY};
 // Existing lcg.cpp has 5000 entries, BattleResult has 400 events. Leave more
 // than the maximum single-turn consumption before entering the unchanged Main.
-constexpr int LastSafeRngStart = 5000 - 256;
+constexpr int RngCapacity = 5000;
+constexpr int LastSafeRngStart = RngCapacity - 256;
 constexpr int EventCapacity = 400;
 
 auto fields(const Player &p) {
@@ -61,7 +62,11 @@ bool encoding(int a) {
 }
 bool safeTransition(const GadonnkoState &before, const GadonnkoState &after,
                     int action, const BattleResult &log) {
-    if ((action & B::ACTION_ID_MASK) != B::FLEE_ALLY) return true;
+    const int id = action & B::ACTION_ID_MASK;
+    if (id == B::MULTITHRUST || id == B::ATTACK_ALLY)
+        return after.players[0].defaultATK == B::EQUIPPED_ATK &&
+               (id != B::ATTACK_ALLY || after.players[1].hp == 0);
+    if (id != B::FLEE_ALLY) return true;
     if (disabled(before.players[0])) return false;
     // Main's pre-action FLEE skip must not bypass an enemy-first paralysis or
     // Heart Breaker stun inflicted in this very turn. Do not modify the world.
@@ -136,6 +141,50 @@ std::vector<int32_t> materialize(const Node &n, const std::vector<Link> &links) 
     return out;
 }
 
+// Optimistic damage with free re-equipping, permanent attack buffs, successful
+// tension increases and four unblocked hits per thrust. Each entry
+// maximizes over attacking, raising tension or using Double Up for one turn.
+struct DamageBound {
+    int damage[Horizon + 1][2][5]{};
+    int finisher[2][5]{};
+    void build(const GadonnkoState &root) {
+        // At most 12 draws separate consecutive critical rolls (including
+        // damage spread, a critical and rage). Count even unrelated rolls in
+        // that window, using the higher three-hit critical rate for all hits.
+        int recent[4] = {-100, -100, -100, -100};
+        int crits = 0;
+        for (int i = root.rngPosition; i < RngCapacity && crits < 4;) {
+            if (lcg::getPercent(&i, 10000) >= 250 / 3) continue;
+            for (int k = 3; k > 0; --k) recent[k] = recent[k - 1];
+            recent[0] = i;
+            if (i - recent[crits] <= 3 * 12) ++crits;
+        }
+        constexpr double tension[] = {1, 1.5, 2.5, 4, 6};
+        // FUN_0207564c: base plus at most 1/16 spread and one point.
+        // Ally level 47 adds five damage per tension level on each hit.
+        int thrust[2][5];
+        for (int buff = 0; buff <= 1; ++buff) {
+            const int atk = B::EQUIPPED_ATK * (2 + buff) / 2;
+            const double base = (2 * atk - root.players[1].def) * .25 * 1.0625 + 1;
+            const int hit = int(base) / 2;
+            for (int t = 0; t <= 4; ++t) {
+                const double normal = hit * tension[t] + 5 * t;
+                const double critical = std::max(2. * hit, 1.2 * normal);
+                thrust[buff][t] = int(std::ceil(1.1 * ((4 - crits) * normal + crits * critical)));
+                finisher[buff][t] = int(std::ceil(std::max(B::EQUIPPED_ATK * 1.05,
+                    1.2 * (base * 1.1 * tension[t] + 5 * t))));
+            }
+        }
+        for (int turns = 1; turns <= Horizon; ++turns) {
+            const auto &prev = damage[turns - 1];
+            for (int b = 0; b <= 1; ++b)
+                for (int t = 0; t <= 4; ++t)
+                    damage[turns][b][t] = std::max({finisher[b][t], thrust[b][t] + prev[b][0],
+                        prev[b][std::min(4, t + 1)], prev[1][t]});
+        }
+    }
+};
+
 struct Context {
     const Player *initial;
     uint64_t seed;
@@ -148,6 +197,20 @@ struct Context {
     int bestPosition = INT32_MAX;
     int bestChanges = INT32_MAX;
 
+    DamageBound bound{};
+
+    int remaining(const GadonnkoState &s) const {
+        // Both actors log an event on every surviving turn; a kill can skip
+        // the last enemy event. Keep ties only if fewer changes are possible.
+        const int horizon = maxTurns - turnOf(s);
+        if (!result.victory) return horizon;
+        const int changes = s.equipmentChanges + (equipmentBit(s.players[0]) != 0);
+        const int events = bestPosition - s.resultPosition;
+        const int turns = std::min(horizon, (events + int(changes < bestChanges)) / 2);
+        const auto &p = s.players[0];
+        if (turns <= 0 || bound.damage[turns][p.AtkBuffLevel > 0][p.TensionLevel] < s.players[1].hp) return 0;
+        return turns;
+    }
     double elapsed() const {
         return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     }
@@ -168,13 +231,13 @@ struct Context {
         ++result.actionExpansions[action & B::ACTION_ID_MASK];
         result.equipmentBranches += changed;
         if (!safeTransition(before, s, action, transitionLog)) {
-            ++result.unsafeFleeSkipped;
+            if ((action & B::ACTION_ID_MASK) == B::FLEE_ALLY) ++result.unsafeFleeSkipped;
             return false;
         }
         return true;
     }
     void consider(const Node &n, const std::vector<Link> &links) {
-        if (n.state.players[1].hp != 0 || expired()) return;
+        if (n.state.players[1].hp != 0 || n.state.players[0].hp <= 0 || expired()) return;
         const bool better = n.state.resultPosition < bestPosition ||
             (n.state.resultPosition == bestPosition && n.state.equipmentChanges < bestChanges);
         const bool zero = n.state.equipmentChanges == result.root.equipmentChanges;
@@ -270,11 +333,25 @@ bool beam(Context &ctx, const Config &cfg, size_t width, bool equipment,
         if (ctx.expired()) return false;
         candidates.clear(); seen.reset(current.size() * branching);
         for (const auto &parent : current) {
-            if (parent.state.resultPosition + 1 > ctx.bestPosition) continue;
+            const int left = ctx.remaining(parent.state);
+            if (!left) continue;
             const auto &p = parent.state.players[0];
+            const int hp = parent.state.players[1].hp;
             const int keepBit = equipmentBit(p);
-            const int choices = equipment && !disabled(p) ? 2 : 1;
             for (int action : Actions) {
+                const bool buff = p.AtkBuffLevel > 0 || action == B::DOUBLE_UP;
+                const int tension = std::min(4, p.TensionLevel + (action == B::PSYCHE_UP_ALLY));
+                if (action == B::ATTACK_ALLY) {
+                    if (hp > ctx.bound.finisher[buff][tension]) continue;
+                } else if (action != B::MULTITHRUST && hp > ctx.bound.damage[left - 1][buff][tension]) continue;
+                // With unbuffed defence both weapons take the same nonzero
+                // self-roll path. Defer switching until a buff or an attack.
+                const bool switchUseful = p.BuffLevel > 0 || action == B::BUFF ||
+                    action == B::MULTITHRUST || action == B::ATTACK_ALLY;
+                // Unequipping costs a round trip. Avoid a third pair of
+                // changes, but always allow returning to the spear.
+                const bool canSwitch = keepBit || parent.state.equipmentChanges < 4;
+                const int choices = equipment && switchUseful && canSwitch && !disabled(p) ? 2 : 1;
                 for (int choice = 0; choice < choices; ++choice) {
                     const int encoded = action | (keepBit ^ (choice ? B::ACTION_BARE_HANDS : 0));
                     if (!GadonnkoSearch::Legal(p, encoded)) continue;
@@ -283,7 +360,7 @@ bool beam(Context &ctx, const Config &cfg, size_t width, bool equipment,
                     if (!ctx.step(n.state, encoded)) continue;
                     if (n.state.resultPosition > ctx.bestPosition) continue;
                     if (n.state.players[1].hp == 0) { ctx.consider(n, links); continue; }
-                    if (n.state.players[0].hp <= 0 || n.state.resultPosition + 1 > ctx.bestPosition) continue;
+                    if (n.state.players[0].hp <= 0 || !ctx.remaining(n.state)) continue;
                     n.hash = fingerprint(n.state);
                     n.score = value(n.state, cfg, equipment);
                     if (cfg.preview && turn + 1 < ctx.maxTurns && !ctx.expired()) {
@@ -347,7 +424,7 @@ bool beam(Context &ctx, const Config &cfg, size_t width, bool equipment,
         current.swap(next);
     }
     ctx.result.completedWidth = int(width);
-    return !pruned;
+    return !pruned && !ctx.expired();
 }
 void repair(Context &ctx, const Config &cfg, size_t width, bool equipment, int tail) {
     if (!ctx.result.victory || ctx.bestSuffix.empty()) return;
@@ -369,13 +446,18 @@ bool GadonnkoSearch::SameState(const GadonnkoState &a, const GadonnkoState &b) {
 bool GadonnkoSearch::Legal(const Player &p, int action) {
     if (!encoding(action)) return false;
     const int id = action & B::ACTION_ID_MASK;
+    // Main replaces the command with the forced status action; never defend
+    // or switch weapons while unable to act.
     if (disabled(p))
-        return id == B::ATTACK_ALLY && (action & B::ACTION_BARE_HANDS) == equipmentBit(p);
+        return id == B::PSYCHE_UP_ALLY && (action & B::ACTION_BARE_HANDS) == equipmentBit(p);
     switch (id) {
-        case B::ATTACK_ALLY: case B::DEFENCE: case B::DOUBLE_UP:
+        case B::ATTACK_ALLY: return !(action & B::ACTION_BARE_HANDS);
+        case B::DEFENCE: case B::DOUBLE_UP:
         case B::PSYCHE_UP_ALLY: case B::FLEE_ALLY: return true;
         case B::BUFF: return p.mp >= 3;
         case B::MIDHEAL: return p.mp >= 4;
+        case B::MORE_HEAL: return p.mp >= 8;
+        case B::FULLHEAL: return p.mp >= 24;
         // Spear skill cannot be selected after unequipping the spear.
         case B::MULTITHRUST: return p.mp >= 4 && !(action & B::ACTION_BARE_HANDS);
         case B::SPECIAL_MEDICINE: return p.SpecialMedicineCount > 0;
@@ -422,7 +504,7 @@ GadonnkoResult GadonnkoSearch::Run(const Player initial[2], uint64_t seed,
     const auto start = Clock::now();
     const auto budget = std::chrono::microseconds(int64_t(std::max(0, budgetMs)) * 1000);
     const auto reserve = std::min(std::chrono::microseconds(20000), budget / 20);
-    Context ctx{initial, seed, std::min(349, std::max(0, prefixLength) + 40), start,
+    Context ctx{initial, seed, std::min(349, std::max(0, prefixLength) + Horizon), start,
                 start + budget - reserve, start + budget - reserve};
     ctx.result.actions.fill(-1); ctx.scratch.fill(-1);
     if (!initial || !prefix || !seed || prefixLength < 0 || prefixLength >= 350) {
@@ -436,29 +518,33 @@ GadonnkoResult GadonnkoSearch::Run(const Player initial[2], uint64_t seed,
         } else {
             ctx.result.inputValid = true;
             ctx.result.finalState = ctx.result.root;
-            if (ctx.result.root.players[1].hp == 0) {
+            if (ctx.result.root.players[1].hp == 0 && ctx.result.root.players[0].hp > 0) {
                 ctx.result.victory = ctx.result.replayVerified = true;
                 ctx.result.firstVictoryMs = ctx.result.bestVictoryMs = ctx.elapsed();
                 ctx.result.zeroChangePosition = ctx.result.root.resultPosition;
                 ctx.result.zeroChangeLength = prefixLength;
             } else if (ctx.result.root.players[0].hp > 0 && budgetMs > 0) {
+                ctx.bound.build(ctx.result.root);
                 if (variant < 0 || variant >= VariantCount()) variant = DefaultVariant;
                 const bool zeroOnly = variant == 1;
                 const bool portfolio = variant <= 1;
                 auto pass = [&](int config, size_t width, bool equipment, int tail = 0) {
                     const auto now = Clock::now();
-                    if (now >= ctx.deadline) return;
+                    if (now >= ctx.deadline) return false;
                     ctx.passDeadline = std::min(ctx.deadline, now + std::chrono::milliseconds(180));
-                    if (tail) repair(ctx, Configs[config], width, equipment, tail);
-                    else beam(ctx, Configs[config], width, equipment);
+                    if (!tail) return beam(ctx, Configs[config], width, equipment);
+                    repair(ctx, Configs[config], width, equipment, tail);
+                    return false;
                 };
-                pass(0, 48, false);
-                if (!zeroOnly) pass(0, 48, true);
-                for (int round = 0; Clock::now() < ctx.deadline; ++round) {
+                // With bare hands a zero-change pass has no legal finisher.
+                const bool equipped = !equipmentBit(ctx.result.root.players[0]);
+                const bool fixedDone = !equipped || pass(0, 48, false);
+                const bool done = zeroOnly ? fixedDone : pass(0, 48, true);
+                for (int round = 0; !done && Clock::now() < ctx.deadline; ++round) {
                     const size_t width = std::min<size_t>(8192, size_t(128) << std::min(round / 2, 6));
                     int cfg = portfolio ? round % 3 : variant - 2;
-                    const bool equip = !zeroOnly && (round % 4 != 2);
-                    pass(cfg, width, equip);
+                    const bool equip = !zeroOnly && (fixedDone || round % 4 != 2);
+                    if (pass(cfg, width, equip) && (equip || zeroOnly)) break;
                     if (portfolio && ctx.result.victory && round % 2 == 1)
                         pass(cfg, std::min<size_t>(width, 2048), !zeroOnly, 3 + round % 5);
                 }
