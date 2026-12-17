@@ -1096,7 +1096,7 @@ namespace {
         std::copy_n(result.Aactions, result.AactionsCounter, gene);
 
         (void)numThreads; (void)dropbug;
-        auto search = SilyarumanaSearch::Run(copiedPlayers, seed, gene, 0, 1500);
+        auto search = SilyarumanaSearch::Run(copiedPlayers, seed, gene);
         if(!search.victory) return "SearchRequest failed: no exact victory within budget.";
         auto& genome = search.genome;
         auto& result1 = search.replay;

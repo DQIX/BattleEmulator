@@ -75,12 +75,34 @@ int changeCount(const BattleResult& r) {
     return c;
 }
 
+// Optimistic damage envelope for the remaining turns. Ignore incoming damage,
+// misses and buff expiry; allow four critical hits per volley.
+constexpr auto damageEnvelope() {
+    std::array<std::array<std::array<int, 5>, 2>, 9> damage{};
+    constexpr double tension[] = {1, 1.5, 2.5, 4, 6};
+    for (size_t turns = 1; turns < damage.size(); ++turns) {
+        const auto& prev = damage[turns - 1];
+        for (int buff = 0; buff <= 1; ++buff) {
+            // Maximum half-hit before tension at 207/310 ATK vs 150 DEF.
+            const int hit = buff ? 62 : 35;
+            for (int t = 0; t <= 4; ++t) {
+                const double normal = hit * tension[t] + 3 * t;
+                const int volley = 4 * static_cast<int>(std::max(2.0 * hit, 1.2 * normal));
+                damage[turns][buff][t] = std::max({volley + prev[buff][0],
+                    prev[1][t], prev[buff][std::min(4, t + 1)]});
+            }
+        }
+    }
+    return damage;
+}
+constexpr auto damage = damageEnvelope();
+
 // Candidate conditions live here, not in BattleEmulator's hot path.
-int candidates(const Node& n, std::array<int, 24>& out) {
+int candidates(const Node& n, std::array<int, 24>& out, int turns) {
     const Player& p = n.p[0];
     const int currentEquipment = bare(p) ? BE::ACTION_BARE_HANDS : 0;
     if (carriedRest(p)) {
-        out[0] = BE::ATTACK_ALLY | currentEquipment;
+        out[0] = BE::INACTIVE_ALLY | currentEquipment;
         return 1;
     }
     int count = 0;
@@ -91,8 +113,13 @@ int candidates(const Node& n, std::array<int, 24>& out) {
     // All original useful actions remain available, but real MP costs are used.
     // MP 1..3 is not permission to exploit the emulator's permissive <=0 check.
     if (p.mp >= 4) add(BE::MULTITHRUST, true);
+    if (n.p[1].hp <= damage[1][p.AtkBuffLevel > 0][p.TensionLevel]) add(BE::ATTACK_ALLY, true);
+    if (turns == 1) return count;
     if (p.TensionLevel < 4) add(BE::PSYCHE_UP_ALLY);
     if (p.AtkBuffLevel < 2) add(BE::DOUBLE_UP);
+    // None of the remaining actions deal damage or raise attack/tension.
+    if (turns <= static_cast<int>(damage.size()) &&
+        n.p[1].hp > damage[turns - 1][p.AtkBuffLevel > 0][p.TensionLevel]) return count;
     if (chargeAvailable(p) && (p.DazzleLevel != 0 || p.hp < p.maxHp || p.BuffLevel < 0))
         add(BE::GOSPEL_SONG);
     if (p.MagicWaterCount > 0 && p.mp < p.maxMp) add(BE::MAGIC_WATER);
@@ -206,6 +233,15 @@ public:
             root.records += step.position;
             root.changes += changeCount(step);
             root.depth = t + 1;
+            for (int i = 0; i < step.position; ++i) {
+                if (step.isEnemy[i]) continue;
+                const int action = step.actions[i] & BE::ACTION_ID_MASK;
+                if ((action == BE::ATTACK_ALLY && root.p[1].hp != 0) ||
+                    ((action == BE::ATTACK_ALLY || action == BE::MULTITHRUST) && bare(root.p[0]))) {
+                    result.inputValid = false;
+                    return false;
+                }
+            }
         }
         result.prefixHP = root.p[0].hp;
         result.prefixMP = root.p[0].mp;
@@ -215,7 +251,7 @@ public:
         result.genome.AllyPlayer = root.p[0]; result.genome.EnemyPlayer = root.p[1];
         result.genome.position = root.cursor; result.genome.state = root.state;
         result.genome.turn = root.depth + 1; result.genome.processed = root.depth;
-        if (root.p[1].hp == 0) {
+        if (root.p[1].hp == 0 && root.p[0].hp > 0 && root.depth == length) {
             std::vector<Link> empty;
             accept(root, empty, false);
         }
@@ -270,7 +306,20 @@ public:
         child.depth++;
         child.records += step.position;
         child.changes += changeCount(step);
-        return child.p[0].hp > 0 || child.p[1].hp == 0;
+        return child.p[0].hp > 0 && child.p[0].mp >= 0 &&
+               (action != BE::ATTACK_ALLY || child.p[1].hp == 0);
+    }
+    int remaining(const Node& n) const {
+        if (!result.victory) return ActionCapacity;
+        // Each non-terminal turn logs all three actions. A faster finisher
+        // needs only one record. Both possible finishers require the weapon.
+        int records = result.replay.position - n.records;
+        if (n.changes + bare(n.p[0]) >= result.equipmentChanges) --records;
+        const Player& p = n.p[0];
+        const int turns = (records + 2) / 3 - carriedRest(p);
+        if (turns <= 0 || (turns < static_cast<int>(damage.size()) &&
+            n.p[1].hp > damage[turns][p.AtkBuffLevel > 0][p.TensionLevel])) return 0;
+        return turns;
     }
     // Layered beam with exact-state transpositions. Only surviving nodes acquire
     // parent links: action histories are not copied into every generated node.
@@ -289,15 +338,16 @@ public:
             next.clear(); std::fill(seen.begin(), seen.end(), NoPath);
             for (const Node& parent : current) {
                 if (!room(parent)) continue;
-                if (result.victory && parent.records >= result.replay.position) continue;
-                if ((result.nodes & 255) == 0 && expired()) return false;
+                const int turns = remaining(parent);
+                if (!turns) continue;
                 std::array<int, 24> options;
-                const int count = candidates(parent, options);
+                const int count = candidates(parent, options, turns);
                 for (int i = 0; i < count; ++i) {
+                    if ((result.nodes & 255) == 0 && expired()) return false;
                     Node n;
                     if (!expand(parent, options[i], n)) continue;
                     if (n.p[1].hp == 0) { accept(n, links); continue; }
-                    if (result.victory && n.records >= result.replay.position) continue;
+                    if (!remaining(n)) continue;
                     n.hash = hashNode(n);
                     size_t slot = (n.hash ^ (n.hash >> 32)) & (seen.size() - 1);
                     bool duplicate = false;
@@ -314,7 +364,6 @@ public:
                         seen[slot] = static_cast<uint32_t>(next.size());
                         next.push_back(n);
                     }
-                    if ((result.nodes & 255) == 0 && expired()) return false;
                 }
             }
             if (next.empty()) return !clipped;
