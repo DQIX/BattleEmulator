@@ -963,7 +963,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             players[attacker].mp -= 4;
             (*position) += 2;
             (*position)++; //0x021ec6f8 不明
-            if (lcg::getPercent(position, 0x2710) < DragonSlashKaisinnP) {
+            if (lcg::getPercent(position, 0x2710) < 100) {
                 kaisinn = true;
             }
             (*position)++; //回避
