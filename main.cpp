@@ -104,8 +104,13 @@ namespace {
     std::string dumpTable(BattleResult &result, const int32_t gene[350], int PastTurns);
 
     std::string dumpTable(BattleResult &result, const int32_t gene[350], int PastTurns) {
+        std::stringstream header;
+        printHeader(header);
+        auto labels = header.str();
+        labels.insert(labels.find("aAct"), "equip   ");
+        labels.insert(labels.find('\n') + 1, 8, '-');
         std::stringstream ss6;
-        printHeader(ss6);
+        ss6 << labels;
         int currentTurn = -1;
         int eDamage[2] = {-1, -1}, aDamage = -1;
         bool initiative_tmp = false;
@@ -159,6 +164,7 @@ namespace {
                         ss6
                                 << std::left << std::setw(6) << (currentTurn + 1)
                                 << std::setw(18) << sp
+                                << std::setw(8) << equipmentChange
                                 << std::setw(18) << aAction
                                 << std::setw(18) << eAction[0]
                                 << std::setw(6) << aDamage
@@ -172,7 +178,7 @@ namespace {
                                                         : "")
                                 << std::setw(6) << ((aAction == "Sleeping" || aAction == "Cure Sleeping") ? "yes" : "")
                                 << std::setw(6) << specialChargeTurn1
-                                << std::setw(11) << equipmentChange << "\n";
+                                << std::setw(11) << "" << "\n";
                     }
                 }
                 // ターンの初期化
@@ -227,6 +233,7 @@ namespace {
             ss6
                     << std::left << std::setw(6) << (currentTurn + 1)
                     << std::setw(18) << sp
+                    << std::setw(8) << equipmentChange
                     << std::setw(18) << aAction
                     << std::setw(18) << eAction[0]
                     << std::setw(6) << aDamage
@@ -238,7 +245,7 @@ namespace {
                     << std::setw(6) << ((aAction == "Paralysis" || aAction == "Cure Paralysis") ? "yes" : "")
                     << std::setw(6) << ((aAction == "Sleeping") ? "yes" : "")
                     << std::setw(6) << specialChargeTurn1
-                    << std::setw(11) << equipmentChange << "\n";
+                    << std::setw(11) << "" << "\n";
         }
 
         return ss6.str();
