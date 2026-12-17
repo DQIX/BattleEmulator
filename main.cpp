@@ -556,6 +556,7 @@ bool SearchRequest(const Player copiedPlayers[2], uint64_t seed, const int aActi
                   << " enemy_hp=" << search.genome.EnemyPlayer.hp
                   << " position=" << (search.victory ? search.replay.position : -1)
                   << " equipment_changes=" << search.equipmentChanges
+                  << " cursor_moves=" << search.cursorMoves
                   << " elapsed_ms=" << search.elapsedMs << " variant=" << search.variant
                   << " nodes=" << search.nodes << " replay_rejected=" << search.rejectedReplays << "\n";
         if(!search.victory) return false;

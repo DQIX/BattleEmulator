@@ -75,6 +75,36 @@ int changeCount(const BattleResult& r) {
     return c;
 }
 
+// Shortest paths using +/-1 and page forward. The last spell page has two rows.
+template<int Size> constexpr auto menuDistances() {
+    std::array<std::array<int, Size>, Size> d{};
+    for (int i = 0; i < Size; ++i) {
+        for (int j = 0; j < Size; ++j) d[i][j] = i < j ? j - i : i - j;
+        if (i / 4 < (Size - 1) / 4) d[i][std::min(i + 4, Size - 1)] = 1;
+    }
+    for (int k = 0; k < Size; ++k)
+        for (int i = 0; i < Size; ++i)
+            for (int j = 0; j < Size; ++j)
+                d[i][j] = std::min(d[i][j], d[i][k] + d[k][j]);
+    return d;
+}
+int menuMoves(const int* actions, int length) {
+    static constexpr auto skills = menuDistances<12>();
+    static constexpr auto spells = menuDistances<10>();
+    int skill = 0, spell = 0, moves = 0;
+    for (int i = 0; i < length; ++i) {
+        switch (actions[i] & BE::ACTION_ID_MASK) {
+        case BE::MULTITHRUST:    moves += skills[skill][6]; skill = 6; break;
+        case BE::PSYCHE_UP_ALLY: moves += skills[skill][9]; skill = 9; break;
+        case BE::DOUBLE_UP:      moves += skills[skill][11]; skill = 11; break;
+        case BE::HEAL:           moves += spells[spell][0]; spell = 0; break;
+        case BE::BUFF:           moves += spells[spell][3]; spell = 3; break;
+        case BE::MIDHEAL:        moves += spells[spell][6]; spell = 6; break;
+        }
+    }
+    return moves;
+}
+
 // Optimistic damage envelope for the remaining turns. Ignore incoming damage,
 // misses and buff expiry; allow four critical hits per volley.
 constexpr auto damageEnvelope() {
@@ -98,7 +128,7 @@ constexpr auto damageEnvelope() {
 constexpr auto damage = damageEnvelope();
 
 // Candidate conditions live here, not in BattleEmulator's hot path.
-int candidates(const Node& n, std::array<int, 24>& out, int turns) {
+int candidates(const Node& n, std::array<int, 24>& out, int turns, bool ties = false) {
     const Player& p = n.p[0];
     const int currentEquipment = bare(p) ? BE::ACTION_BARE_HANDS : 0;
     if (carriedRest(p)) {
@@ -123,8 +153,11 @@ int candidates(const Node& n, std::array<int, 24>& out, int turns) {
     if (chargeAvailable(p) && (p.DazzleLevel != 0 || p.hp < p.maxHp || p.BuffLevel < 0))
         add(BE::GOSPEL_SONG);
     if (p.MagicWaterCount > 0 && p.mp < p.maxMp) add(BE::MAGIC_WATER);
-    if (p.SpecialMedicineCount > 0 && p.hp < p.maxHp) add(BE::SPECIAL_MEDICINE);
-    if (p.mp >= 4 && p.hp < p.maxHp) add(BE::MIDHEAL);
+    if (ties || p.hp < p.maxHp) {
+        if (p.SpecialMedicineCount > 0) add(BE::SPECIAL_MEDICINE);
+        if (p.mp >= 4) add(BE::MIDHEAL);
+        if (ties && p.mp >= 2) add(BE::HEAL);
+    }
     if (p.mp >= 3 && p.BuffLevel < 2) add(BE::BUFF);
     add(BE::DEFENCE);
     add(BE::FLEE_ALLY);
@@ -271,6 +304,9 @@ public:
             }
             if (index != result.prefixLength) { ++result.rejectedReplays; return; }
         }
+        replayWin(n, full, -1);
+    }
+    void replayWin(const Node& n, const std::array<int, ActionCapacity>& full, int moves) {
         // Fresh initial world + unchanged full prefix + suffix, no old result.
         Player p[2] = {initial[0], initial[1]};
         int cursor = 1; uint64_t state = 0;
@@ -284,11 +320,12 @@ public:
         if (p[1].hp != 0 || replay.position != n.records || changes != n.changes ||
             cursor != n.cursor || state != n.state || fields(p[0]) != fields(n.p[0]) ||
             fields(p[1]) != fields(n.p[1])) { ++result.rejectedReplays; return; }
-        if (result.victory && (replay.position > result.replay.position ||
-            (replay.position == result.replay.position && changes >= result.equipmentChanges))) return;
+        if (result.victory && std::tie(replay.position, changes, moves) >=
+            std::tie(result.replay.position, result.equipmentChanges, result.cursorMoves)) return;
         result.victory = true;
         result.replay = replay;
         result.equipmentChanges = changes;
+        result.cursorMoves = moves;
         result.genome.AllyPlayer = p[0]; result.genome.EnemyPlayer = p[1];
         result.genome.state = state; result.genome.position = cursor;
         result.genome.turn = n.depth + 1; result.genome.processed = n.depth;
@@ -309,17 +346,45 @@ public:
         return child.p[0].hp > 0 && child.p[0].mp >= 0 &&
                (action != BE::ATTACK_ALLY || child.p[1].hp == 0);
     }
-    int remaining(const Node& n) const {
+    int remaining(const Node& n, bool ties = false) const {
         if (!result.victory) return ActionCapacity;
         // Each non-terminal turn logs all three actions. A faster finisher
         // needs only one record. Both possible finishers require the weapon.
         int records = result.replay.position - n.records;
-        if (n.changes + bare(n.p[0]) >= result.equipmentChanges) --records;
+        const int minChanges = n.changes + bare(n.p[0]);
+        if (ties && minChanges > result.equipmentChanges) return 0;
+        if (!ties && minChanges >= result.equipmentChanges) --records;
         const Player& p = n.p[0];
         const int turns = (records + 2) / 3 - carriedRest(p);
         if (turns <= 0 || (turns < static_cast<int>(damage.size()) &&
             n.p[1].hp > damage[turns][p.AtkBuffLevel > 0][p.TensionLevel])) return 0;
         return turns;
+    }
+    // Revisit tied histories without merging paths or storing menu state in
+    // the beam. Only score complete victories, with one shared action buffer.
+    void refine(const Node& parent) {
+        const int turns = remaining(parent, true);
+        const int changesLeft = result.equipmentChanges - parent.changes;
+        if (!turns || !room(parent) || changesLeft > turns) return;
+        const Player& p = parent.p[0];
+        std::array<int, 24> options;
+        const int count = candidates(parent, options, turns, true);
+        for (int i = 0; i < count; ++i) {
+            if (timedOut || ((result.nodes & 255) == 0 && expired())) return;
+            if (changesLeft < 2 && !bare(p) && (options[i] & BE::ACTION_BARE_HANDS)) continue;
+            Node n;
+            if (!expand(parent, options[i], n)) continue;
+            // At full HP only consider a heal if the enemy hit first.
+            const int action = options[i] & BE::ACTION_ID_MASK;
+            if (p.hp == p.maxHp && (action == BE::SPECIAL_MEDICINE || action == BE::MIDHEAL || action == BE::HEAL) &&
+                (step.initiative[0] || (!step.damages[0] && !step.damages[1]))) continue;
+            if (n.p[1].hp != 0) {
+                refine(n);
+            } else if (n.records == result.replay.position && n.changes == result.equipmentChanges) {
+                const int moves = menuMoves(work.data(), n.depth);
+                if (moves < result.cursorMoves) replayWin(n, work, moves);
+            }
+        }
     }
     // Layered beam with exact-state transpositions. Only surviving nodes acquire
     // parent links: action histories are not copied into every generated node.
@@ -429,6 +494,11 @@ public:
                 // identical wider replay. Otherwise keep improving the incumbent.
                 if (beam(width, ranking)) break;
             }
+        }
+        if (result.victory) {
+            result.cursorMoves = menuMoves(result.genome.actions, result.genome.processed);
+            work = prefix;
+            if (root.p[1].hp > 0 && !expired()) refine(root);
         }
         result.elapsedMs = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         lastNodes = result.nodes;
