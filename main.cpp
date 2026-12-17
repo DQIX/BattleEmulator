@@ -899,18 +899,15 @@ int main(int argc, char *argv[]) {
     //for (int i = 0; i < 10; ++i) {
     (*NowState) = 0;
     (*position1) = 1;
-    std::optional<BattleResult> dummy1;
-    dummy1 = BattleResult();
+    BattleResult dummy1;
     std::memcpy(players1, BasePlayers, sizeof(players1));
-    BattleEmulator::Main(position1, (counter == 0 ? 1000 : counter), gene1, players1, dummy1, time1, dummy, dummy, -1,
+    BattleEmulator::Main(position1, (counter == 0 ? 1000 : counter), gene1, players1, &dummy1, time1, dummy, dummy, -1,
                          NowState);
 
     std::stringstream ss1;
     ss1 << time1 << " ";
 
-    if (dummy1.has_value()) {
-        std::cout << dumpTable(dummy1.value(), gene1, -1) << std::endl;
-    }
+    std::cout << dumpTable(dummy1, gene1, -1) << std::endl;
     //}
     delete position1;
     delete NowState;
@@ -923,20 +920,7 @@ int main(int argc, char *argv[]) {
     uint64_t seed = 0x81a66014;
 
     int actions[350] = {BattleEmulator::ATTACK_ALLY, -1,};
-    // Optional single benchmark input: DEBUG3 executable seed action ...
-    // No arguments retain the existing seed and one-action fixed prefix.
-    if (argc > 1) {
-        try {
-            seed = std::stoull(argv[1], nullptr, 0);
-            if (seed == 0 || argc - 2 > 350) throw std::invalid_argument("seed/prefix");
-            std::fill(std::begin(actions), std::end(actions), -1);
-            for (int i = 2; i < argc; ++i) actions[i - 2] = std::stoi(argv[i]);
-        } catch (const std::exception&) {
-            std::cerr << "Usage: executable [nonzero-seed [fixed-action ...]]\n";
-            return 1;
-        }
-    }
-    const bool success = SearchRequest(BasePlayers, seed, actions, THREAD_COUNT);
+    bool success = SearchRequest(BasePlayers, seed, actions, THREAD_COUNT);
 
     std::cout << performanceLogger.rdbuf() << std::endl;
 
