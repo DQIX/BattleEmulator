@@ -83,22 +83,61 @@ bool safeCommand(const Player& p, int command) {
     const int a = command & B::ACTION_ID_MASK;
     const bool requestBare = (command & B::ACTION_BARE_HANDS) != 0;
     if (resting(p) && (a == B::FLEE_ALLY || requestBare != bare(p))) return false;
-    if (a == B::MULTITHRUST && (requestBare || p.mp < 4)) return false;
-    if (a == B::MIDHEAL && p.mp < 4) return false;
-    if (a == B::HEAL && p.mp < 2) return false;
-    if (a == B::BUFF && p.mp < 3) return false;
-    if (a == B::SPECIAL_MEDICINE && p.SpecialMedicineCount <= 0) return false;
-    if (a == B::MAGIC_WATER && p.MagicWaterCount <= 0) return false;
-    return true;
+    if (command & ~(B::ACTION_ID_MASK | B::ACTION_BARE_HANDS)) return false;
+    switch (a) {
+    case B::MULTITHRUST: return !requestBare && p.mp >= 4;
+    case B::ATTACK_ALLY: return !requestBare;
+    case B::MIDHEAL: return p.mp >= 4;
+    case B::HEAL: return p.mp >= 2;
+    case B::BUFF: return p.mp >= 3;
+    case B::SPECIAL_MEDICINE: return p.SpecialMedicineCount > 0;
+    case B::MAGIC_WATER: return p.MagicWaterCount > 0;
+    case B::GOSPEL_SONG: return p.specialCharge && !p.dirtySpecialCharge && p.specialChargeTurn > 0;
+    case B::INACTIVE_ALLY: return true; // Also possible after a faster War Cry; checked in advance.
+    case B::PSYCHE_UP_ALLY: case B::DOUBLE_UP: case B::DEFENCE: case B::FLEE_ALLY: return true;
+    default: return false;
+    }
 }
 
-int choices(const Node& n, std::array<Choice, 24>& out) {
+// +/-1 stays on the page. Page changes preserve the row except when
+// entering the last spell page, which has only Zaki.
+template<int Size> constexpr auto menuDistances() {
+    std::array<std::array<int, Size>, Size> d{};
+    for (int i = 0; i < Size; ++i) {
+        for (int j = 0; j < Size; ++j)
+            d[i][j] = i / 4 == j / 4 ? (i < j ? j - i : i - j) : Size;
+        if (i >= 4) d[i][i - 4] = 1;
+        if (i / 4 < (Size - 1) / 4) d[i][std::min(i + 4, Size - 1)] = 1;
+    }
+    for (int k = 0; k < Size; ++k)
+        for (int i = 0; i < Size; ++i)
+            for (int j = 0; j < Size; ++j)
+                d[i][j] = std::min(d[i][j], d[i][k] + d[k][j]);
+    return d;
+}
+int menuMoves(const int* actions, int length) {
+    static constexpr auto skills = menuDistances<12>();
+    static constexpr auto spells = menuDistances<9>();
+    int skill = 0, spell = 0, moves = 0;
+    for (int i = 0; i < length; ++i) {
+        switch (actions[i] & B::ACTION_ID_MASK) {
+        case B::MULTITHRUST:    moves += skills[skill][6]; skill = 6; break;
+        case B::PSYCHE_UP_ALLY: moves += skills[skill][9]; skill = 9; break;
+        case B::DOUBLE_UP:      moves += skills[skill][11]; skill = 11; break;
+        case B::HEAL:           moves += spells[spell][0]; spell = 0; break;
+        case B::BUFF:           moves += spells[spell][3]; spell = 3; break;
+        case B::MIDHEAL:        moves += spells[spell][6]; spell = 6; break;
+        }
+    }
+    return moves;
+}
+
+int choices(const Node& n, std::array<Choice, 24>& out, bool extended = false) {
     const auto& p = n.p[0];
     const bool held = bare(p);
-    // The next command is unavailable during a carried rest. Its normal attack
-    // placeholder must still run the actual status/RNG processing, not FLEE.
+    // A carried rest runs the normal status processing without a menu input.
     if (resting(p)) {
-        out[0].action = B::ATTACK_ALLY | (held ? B::ACTION_BARE_HANDS : 0);
+        out[0].action = B::INACTIVE_ALLY | (held ? B::ACTION_BARE_HANDS : 0);
         return 1;
     }
     int count = 0;
@@ -110,11 +149,13 @@ int choices(const Node& n, std::array<Choice, 24>& out) {
         }
     };
     if (p.TensionLevel < 4) add(B::PSYCHE_UP_ALLY);
-    if (p.AtkBuffLevel < 2) add(B::DOUBLE_UP);
+    if (p.AtkBuffLevel < 2 || (extended && p.BuffLevel > -2)) add(B::DOUBLE_UP);
     add(B::MULTITHRUST);
     add(B::ATTACK_ALLY);
     if (p.BuffLevel < 2) add(B::BUFF);
-    if (p.hp < p.maxHp) {
+    // A slower heal can recover damage taken this turn, even at full HP.
+    if (extended && p.specialCharge) add(B::GOSPEL_SONG);
+    if (extended || p.hp < p.maxHp) {
         add(B::SPECIAL_MEDICINE);
         add(B::MIDHEAL);
         add(B::HEAL);
@@ -166,33 +207,58 @@ class Search {
     Clock::time_point deadline;
     std::array<int, 350> scratch{};
     BattleResult oneTurn;
-    // Relaxed upper damage: four critical hits, no MP/survival restrictions,
-    // no buff expiration, free equipment selection. Used only to rule out
+    // Relaxed upper damage: no MP/survival restrictions, no buff
+    // expiration, free equipment selection. Used only to rule out
     // suffixes that cannot reach the required HP even under these advantages.
-    std::array<std::array<std::array<double, 5>, 5>, 350> upperDamage{};
+    using Damage = std::array<std::array<double, 5>, 5>;
+    Damage normal{}, volley{};
+    std::array<Damage, 350> upperDamage{};
 
     bool expired() const { return Clock::now() >= deadline; }
     bool bounded(const Node& n) const {
         return n.turn >= MaxTurns || n.events >= bestEvents;
     }
+    // In a volley the next critical roll is 9 draws later, plus at most
+    // one critical multiplier and two rage draws. Allow every such spacing
+    // and the larger 3-hit critical threshold throughout the cached stream.
+    int criticalLimit() const {
+        constexpr int end = 4997; // lcg::init(seed, true)
+        auto hits = [](auto&& self, int i, int left) -> int {
+            if (i > end) return 0;
+            int cursor = i;
+            int critical = lcg::getPercent(&cursor, 10000) < 83;
+            if (left == 1 || (left == 4 && !critical)) return critical;
+            int tail = 0;
+            for (int gap = 9; gap <= 12; ++gap)
+                tail = std::max(tail, self(self, i + gap, left - 1));
+            return critical + tail;
+        };
+        int limit = 0;
+        for (int i = root.rng; i <= end; ++i) limit = std::max(limit, hits(hits, i, 4));
+        return limit;
+    }
     void buildDamageBounds() {
+        const int criticals = criticalLimit();
         constexpr double tension[] = {1., 1.5, 2.5, 4., 6.};
         constexpr double scale[] = {.5, .75, 1., 1.25, 1.5};
         const double equipped = std::max(B::ANONN_EQUIPPED_ATK, initial[0].defaultATK);
+        for (int b = 0; b != 5; ++b) {
+            // A negative ATK buff is allowed to disappear for free.
+            const double atk = std::max<double>(initial[0].atk, equipped * scale[std::max(2, b)]);
+            double base = (2. * atk - root.p[1].def) * .25;
+            const double maxBase = std::floor(std::max(1., base > atk / 16. ? base * 17. / 16. + 1. : atk / 16.));
+            for (int t = 0; t != 5; ++t) {
+                normal[b][t] = std::max((maxBase * tension[t] + t * 3.) * 1.2, equipped * 1.05);
+                double hit = std::floor(maxBase * .5) * tension[t] + t * 3.;
+                volley[b][t] = (4 - criticals) * hit + criticals * std::max(hit * 1.2, maxBase);
+            }
+        }
         for (int turns = 1; turns <= MaxTurns; ++turns) {
+            const auto& rest = upperDamage[turns - 1];
             for (int b = 0; b != 5; ++b) {
-                // A negative ATK buff is allowed to disappear for free.
-                const double atk = std::max<double>(initial[0].atk, equipped * scale[std::max(2, b)]);
-                double base = (2. * atk - root.p[1].def) * .25;
-                const double maxBase = std::max(1., base > atk / 16. ? base * 17. / 16. + 1. : atk / 16.);
                 for (int t = 0; t != 5; ++t) {
-                    double normal = std::max((maxBase * tension[t] + t * 3.) * 1.2, equipped * 1.05);
-                    double multi = 4. * std::max((maxBase * .5 * tension[t] + t * 3.) * 1.2, maxBase);
-                    upperDamage[turns][b][t] = std::max({
-                        upperDamage[turns - 1][b][t],
-                        upperDamage[turns - 1][b][std::min(4, t + 1)],
-                        upperDamage[turns - 1][std::min(4, b + 2)][t],
-                        std::max(normal, multi) + upperDamage[turns - 1][b][0]});
+                    upperDamage[turns][b][t] = std::max({normal[b][t], volley[b][t] + rest[b][0],
+                        rest[b][t], rest[b][std::min(4, t + 1)], rest[std::min(4, b + 2)][t]});
                 }
             }
         }
@@ -206,15 +272,21 @@ class Search {
             nullptr, nullptr, -1, &child.state);
         ++child.turn;
         child.events += oneTurn.position;
+        ++stats.expanded;
+        const int action = command & B::ACTION_ID_MASK;
+        if (action == B::ATTACK_ALLY && child.p[1].hp != 0) return false;
+        if (parent.turn >= prefixLength && parent.p[0].hp == parent.p[0].maxHp &&
+            (action == B::HEAL || action == B::MIDHEAL || action == B::SPECIAL_MEDICINE || action == B::GOSPEL_SONG) &&
+            (oneTurn.initiative[0] || !oneTurn.damages[0])) return false;
         for (int i = 0; i < oneTurn.position; ++i) {
             if ((oneTurn.actions[i] & B::ACTION_EQUIPMENT_CHANGED) != 0) ++child.changes;
+            if ((oneTurn.actions[i] & B::ACTION_ID_MASK) == B::ATTACK_ALLY && action != B::ATTACK_ALLY) return false;
         }
-        ++stats.expanded;
-        return child.p[0].hp > 0 || child.p[1].hp == 0;
+        return child.p[0].hp > 0;
     }
     void saveVictory(const Node& candidate, uint32_t parent, int lastAction) {
         if (candidate.events > bestEvents ||
-            (candidate.events == bestEvents && candidate.changes >= bestChanges)) return;
+            (candidate.events == bestEvents && candidate.changes > bestChanges)) return;
         Genome replay{};
         std::copy(fixed.begin(), fixed.end(), replay.actions);
         int at = lastAction == -1 ? prefixLength - 1 : candidate.turn - 1;
@@ -226,6 +298,8 @@ class Search {
         // A prefix that has already won may contain unused commands after the
         // lethal turn. Keep them byte-for-byte; Main stops at the same victory.
         replay.actions[std::max(candidate.turn, prefixLength)] = -1;
+        const int moves = menuMoves(replay.actions, candidate.turn);
+        if (candidate.events == bestEvents && candidate.changes == bestChanges && moves >= stats.cursorMoves) return;
         Player p[2] = {initial[0], initial[1]};
         int rng = 1;
         uint64_t state = 0;
@@ -240,7 +314,8 @@ class Search {
         Node verified = candidate;
         verified.p[0] = p[0]; verified.p[1] = p[1];
         verified.rng = rng; verified.state = state;
-        if (p[1].hp != 0 || log.position != candidate.events || changed != candidate.changes ||
+        if (p[0].hp <= 0 || p[1].hp != 0 || log.turn + 1 != candidate.turn ||
+            log.position != candidate.events || changed != candidate.changes ||
             !sameState(candidate, verified)) {
             ++stats.replayRejected;
             return;
@@ -254,6 +329,7 @@ class Search {
         stats.victory = true;
         stats.exactPosition = bestEvents;
         stats.equipmentChanges = changed;
+        stats.cursorMoves = moves;
     }
 public:
     Search(const Player p[2], uint64_t s, Clock::time_point end) : initial(p), seed(s), deadline(end) {
@@ -277,7 +353,7 @@ public:
             if (root.p[0].hp == 0 || t >= MaxTurns) return false;
             if (!safeCommand(root.p[0], fixed[t])) return false;
             Node next;
-            advance(root, fixed[t], next);
+            if (!advance(root, fixed[t], next) && next.p[0].hp > 0) return false;
             root = next;
         }
         stats.inputValid = true;
@@ -350,7 +426,7 @@ public:
             open.pop();
             if (bounded(parent)) continue;
             std::array<Choice, 24> menu{};
-            int count = choices(parent, menu);
+            int count = choices(parent, menu, true);
             for (int k = 0; k < count; ++k) {
                 if ((stats.expanded & 127) == 0 && (expired() || Clock::now() >= phaseEnd)) return;
                 Node child;
@@ -375,66 +451,61 @@ public:
             }
         }
     }
-    void boundedDepthFirst(Clock::time_point phaseEnd) {
-        if (bestEvents == std::numeric_limits<int>::max()) return;
+    void boundedDepthFirst(Clock::time_point phaseEnd, bool extended = false) {
+        if (!hasVictory() || expired()) return;
         paths.clear();
-        struct Slot { Node node; int epoch = 0; };
-        std::vector<Slot> seen(65536);
-        int epoch = 0;
+        // Each live turn logs two events. Try both finish orders in one pass
+        // per horizon. Do not merge tied histories: menu cost is path dependent.
+        // Establish a verified equipment budget before trying extra support
+        // moves. Don't add swaps for a saving of just one or two records.
+        const int referenceEvents = bestEvents, referenceChanges = bestChanges;
         bool stop = false;
-        auto visit = [&](auto&& self, const Node& parent, int eventLimit) -> void {
-            if (stop || bounded(parent)) return;
-            if ((stats.expanded & 127) == 0 && (expired() || Clock::now() >= phaseEnd)) {
-                stop = true; return;
-            }
-            eventLimit = std::min(eventLimit, bestEvents);
-            if (eventLimit == bestEvents && parent.changes >= bestChanges) --eventLimit;
-            int available = (eventLimit - parent.events + 1) / 2;
-            // Only isStunned is guaranteed to consume this turn in Main.
-            // Sleep may be removed by an earlier enemy hit; do not subtract
-            // a turn from an upper bound on that state's possible damage.
-            if (parent.p[0].isStunned) --available;
-            if (available <= 0 ||
-                upperDamage[std::min(available, MaxTurns)][parent.p[0].AtkBuffLevel + 2]
-                    [parent.p[0].TensionLevel] < parent.p[1].hp) return;
-            auto& slot = seen[hashNode(parent) & (seen.size() - 1)];
-            if (slot.epoch == epoch && sameState(parent, slot.node) && !betterCost(parent, slot.node)) return;
-            slot.node = parent; slot.epoch = epoch;
-            std::array<Choice, 24> menu{};
-            int count = choices(parent, menu);
-            struct Child { Node node; int action; };
-            std::array<Child, 24> children;
-            int live = 0;
-            for (int k = 0; k < count; ++k) {
+        auto visit = [&](auto&& self, const Node& parent, int turns) -> void {
+            const Player& p = parent.p[0];
+            const int b = p.AtkBuffLevel + 2, t = p.TensionLevel, hp = parent.p[1].hp;
+            if (upperDamage[turns - p.isStunned][b][t] < hp) return;
+            const int earliest = parent.events + 2 * turns - 1;
+            const auto& rest = upperDamage[turns - 1];
+            std::array<Choice, 24> menu;
+            int count = choices(parent, menu, extended);
+            for (int k = 0; k < count && !stop; ++k) {
+                const int cmd = menu[k].action;
+                const bool unarmed = cmd & B::ACTION_BARE_HANDS;
+                // Both finishers require the spear, including after a swap.
+                const int changes = parent.changes + (bare(p) != unarmed) + unarmed;
+                if (earliest == bestEvents && changes > bestChanges) continue;
+                if (extended && earliest + 1 > referenceEvents - 3 && changes > referenceChanges) continue;
+                if (changes >= 6 && changes > bestChanges && earliest + 1 >= bestEvents) continue;
+                // Apply the optimistic damage plan BEFORE simulating a command.
+                double bound = rest[b][t];
+                switch (cmd & B::ACTION_ID_MASK) {
+                case B::PSYCHE_UP_ALLY: bound = rest[b][t + 1]; break;
+                case B::DOUBLE_UP: bound = rest[std::min(4, b + 2)][t]; break;
+                case B::HEAL: case B::MIDHEAL: bound = rest[b][0]; break;
+                case B::ATTACK_ALLY:
+                    if (turns != 1) continue;
+                    bound = normal[b][t];
+                    break;
+                case B::MULTITHRUST: bound = volley[b][t] + rest[b][0]; break;
+                }
+                if (bound < hp) continue;
+                if ((stats.expanded & 255) == 0 && (expired() || Clock::now() >= phaseEnd)) {
+                    stop = true; return;
+                }
                 Node child;
-                if (!advance(parent, menu[k].action, child)) continue;
-                if (child.events > eventLimit) continue;
+                if (!advance(parent, cmd, child)) continue;
                 if (child.p[1].hp == 0) {
-                    saveVictory(child, parent.path, menu[k].action);
-                } else if (!bounded(child)) {
-                    child.priority = remaining(child, 2);
-                    children[live++] = {child, menu[k].action};
+                    saveVictory(child, parent.path, cmd);
+                } else if (turns > 1) {
+                    child.path = static_cast<uint32_t>(paths.size());
+                    paths.push_back({parent.path, cmd});
+                    self(self, child, turns - 1);
+                    paths.pop_back();
                 }
             }
-            std::sort(children.begin(), children.begin() + live, [](const Child& a, const Child& b) {
-                return rankedBefore(a.node, b.node);
-            });
-            for (int k = 0; k < live && !stop; ++k) {
-                auto& child = children[k];
-                child.node.path = static_cast<uint32_t>(paths.size());
-                paths.push_back({parent.path, child.action});
-                self(self, child.node, eventLimit);
-                paths.pop_back();
-            }
         };
-        // Increasing event limits, not a known tactical sequence. The fixed
-        // prefix and every generated action still pass through the real world.
-        for (int limit = root.events + 1; limit <= bestEvents && !stop; ++limit) {
-            if (expired() || Clock::now() >= phaseEnd) break;
-            if (limit == bestEvents && bestChanges == root.changes) break;
-            ++epoch;
-            visit(visit, root, limit);
-        }
+        for (int turns = 1; root.events + 2 * turns - 1 <= bestEvents && !stop; ++turns)
+            visit(visit, root, turns);
     }
     bool hasVictory() const { return stats.victory; }
     Genome finish() { return best; }
@@ -476,6 +547,7 @@ Genome Run(const Player initial[2], uint64_t seed, const int prefix[350], int bu
             }
             if (!search.hasVictory()) search.beam(4096, 2, deadline);
             search.boundedDepthFirst(deadline);
+            search.boundedDepthFirst(deadline, true);
             break;
         }
     }
