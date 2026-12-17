@@ -374,6 +374,9 @@ bool SearchRequest(const Player copiedPlayers2[2], uint64_t seed, const int aAct
 		ss << "[Erugiosu] victory=1 BattleResult.position=" << answer.replay.position
 		   << " equipment_changes=" << answer.finalState.equipmentChanges - answer.root.equipmentChanges
 		   << " total_equipment_changes=" << answer.finalState.equipmentChanges
+		   << " length=" << answer.length
+		   << " cursor_moves=" << answer.cursorMoves
+		   << " total_cursor_moves=" << answer.totalCursorMoves
 		   << " elapsed_ms=" << answer.elapsedMs
 		   << " first_victory_ms=" << answer.firstVictoryMs
 		   << " replay_verified=1\n";

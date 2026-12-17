@@ -47,6 +47,7 @@ set(SOURCES
         ActionOptimizer.h
         ErugiosuSearch.cpp
         ErugiosuSearch.h
+        MenuCursor.h
         Genome.h
         EnhancedCostCalculator.h
         EnhancedCostCalculator.cpp

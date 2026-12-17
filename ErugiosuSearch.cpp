@@ -1,8 +1,10 @@
 #include "ErugiosuSearch.h"
+#include "MenuCursor.h"
 #include "lcg.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <numeric>
 #include <tuple>
 #include <vector>
@@ -192,6 +194,9 @@ struct Context {
     Clock::time_point start, deadline, passDeadline;
     ErugiosuResult result{};
     std::vector<int32_t> bestSuffix;
+    // Keep only distinct, tied terminal suffixes, never additional frontier nodes.
+    static constexpr size_t MaxTies = 4096;
+    std::map<std::vector<int32_t>, ErugiosuState> ties;
     std::array<int32_t, 350> scratch{};
     BattleResult transitionLog{}, verificationLog{};
     int bestPosition = INT32_MAX;
@@ -228,6 +233,8 @@ struct Context {
         const auto candidate = std::make_pair(n.state.resultPosition,
             n.state.equipmentChanges - result.root.equipmentChanges);
         const auto incumbent = std::make_pair(bestPosition, bestChanges);
+        if (candidate == incumbent && ties.size() < MaxTies)
+            ties.try_emplace(materialize(n, links), n.state);
         auto &lane = equipment ? result.equipmentAware : result.zeroChange;
         if (candidate >= incumbent && lane.victory &&
             candidate >= std::make_pair(lane.position, lane.equipmentChanges)) return;
@@ -255,6 +262,7 @@ struct Context {
         if (changes == 0) updateLane(result.zeroChange);
         if (std::make_pair(verificationLog.position, changes) >= incumbent) return;
         if (!result.victory) result.firstVictoryMs = when;
+        ties.clear();
         bestPosition = exact.resultPosition; bestChanges = changes;
         bestSuffix = suffix;
         result.victory = result.replayVerified = true;
@@ -526,6 +534,35 @@ void sweep(Context &ctx, Policy policy, size_t width, int switchLimit = INT32_MA
     }
 }
 
+// Called once, after all search passes and repairs have finished. The original
+// replay-verified winner remains the fallback even if every tie is rejected.
+void selectShortestCursor(Context &ctx) {
+    auto &r = ctx.result;
+    const int prefixMoves = MenuCursor::count(r.actions.data(), r.prefixLength);
+    r.totalCursorMoves = MenuCursor::count(r.actions.data(), r.length);
+    for (const auto &[suffix, expected] : ctx.ties) {
+        const int length = r.prefixLength + int(suffix.size());
+        auto actions = r.actions;
+        std::copy(suffix.begin(), suffix.end(), actions.begin() + r.prefixLength);
+        const int moves = MenuCursor::count(actions.data(), length);
+        if (moves >= r.totalCursorMoves) continue;
+        std::fill(actions.begin() + length, actions.end(), -1);
+        ErugiosuState exact;
+        if (!ErugiosuSearch::Replay(ctx.initial, ctx.seed, actions.data(), length, exact,
+                ctx.verificationLog, r.prefixLength) || !ErugiosuSearch::SameState(exact, expected) ||
+            exact.resultPosition != r.finalState.resultPosition ||
+            exact.equipmentChanges != r.finalState.equipmentChanges) {
+            ++r.rejectedReplay;
+            continue;
+        }
+        r.actions = actions; r.length = length;
+        r.finalState = exact; r.replay = ctx.verificationLog;
+        r.totalCursorMoves = moves;
+        r.bestVictoryMs = ctx.elapsed(); ++r.updates;
+    }
+    r.cursorMoves = r.totalCursorMoves - prefixMoves;
+}
+
 } // namespace
 
 bool ErugiosuSearch::SamePlayer(const Player &a, const Player &b) { return fields(a) == fields(b); }
@@ -682,6 +719,7 @@ ErugiosuResult ErugiosuSearch::Run(const Player initial[2], uint64_t seed,
             }
         }
     }
+    if (ctx.result.victory) selectShortestCursor(ctx);
     ctx.result.elapsedMs = ctx.elapsed();
     return ctx.result;
 }

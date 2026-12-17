@@ -30,6 +30,8 @@ struct ErugiosuResult {
     std::array<int32_t, 350> actions{};
     int prefixLength = 0;
     int length = 0;
+    int cursorMoves = -1; // After the fixed prefix, retaining both menu positions.
+    int totalCursorMoves = -1;
     ErugiosuState root{}, finalState{};
     BattleResult replay{};
     ErugiosuLaneResult zeroChange{}, equipmentAware{};
