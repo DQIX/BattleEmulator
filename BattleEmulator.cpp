@@ -1098,30 +1098,44 @@ int BattleEmulator::callAttackFun(int32_t Id, int* position, Player* players, in
             players[attacker].mp -= 4;
             (*position) += 2;
             (*position)++; //0x021ec6f8 不明
-            if(lcg::getPercent(position, 0x2710) < DragonSlashKaisinnP){
+            if (lcg::getPercent(position, 0x2710) < 100) {
                 kaisinn = true;
             }
             (*position)++; //回避
 
             baseDamage = FUN_021e8458_typeD(position, 10, CalculateMidHealBase(players));
-            tmp = static_cast<double>(baseDamage);
-            if(kaisinn){
-                tmp *= lcg::floatRand(position, 1.5, 2.0); //TODO
+            if (kaisinn) {
+                tmp1 *= lcg::floatRand(position, 1.5, 2.0); //TODO
+            } else {
+                tmp1 = baseDamage;
             }
-            if(players[attacker].TensionLevel != 0){
+
+
+            if (players[attacker].TensionLevel != 0) {
                 //TODO ダメージが正しいか調べる 特殊県産式の引数も調べる https://dragonquest9.com/?%E3%83%80%E3%83%A1%E3%83%BC%E3%82%B8%E3%81%AB%E3%81%A4%E3%81%84%E3%81%A6#tension
-                tmp *= Ally_TensionTable[players[attacker].TensionLevel - 1];
+                tmp = baseDamage * Ally_TensionTable[players[attacker].TensionLevel - 1];
                 tmp += (players[attacker].TensionLevel * Ally_TensionLevel);
                 players[attacker].TensionLevel = 0;
+            } else {
+                tmp = baseDamage;
             }
-            baseDamage = static_cast<int>((tmp));
+
+            if (kaisinn) {
+                if (tmp * 1.2000 <= tmp1) {
+                    tmp = tmp1;
+                } else {
+                    tmp *= 1.2000;
+                }
+            }
+
+            baseDamage = static_cast<int>(floor(tmp));
 
             (*position)++; //不明
-            if(!players[attacker].specialCharge){
+            if (!players[attacker].specialCharge) {
                 (*position)++; //関係ない
             }
             //0x021eb8c8, randIntRange: 0x021eb8f0 怒り狂っている場合←の消費が発生しない。
-            if(!players[1].rage){
+            if (!players[1].rage) {
                 (*position)++;
             }
             (*position)++; //?
@@ -1140,8 +1154,8 @@ int BattleEmulator::callAttackFun(int32_t Id, int* position, Player* players, in
                     (*position)++; //会心時特殊処理　既に怒り狂ってる場合は1消費になる
                 }
             }
-            if(!players[0].paralysis){
-                if(!players[attacker].specialCharge && lcg::getPercent(position, 100) < 1){
+            if (!players[0].paralysis) {
+                if (!players[attacker].specialCharge && lcg::getPercent(position, 100) < 1) {
                     players[attacker].specialCharge = true;
                     players[attacker].specialChargeTurn = SpecialChargeTurns;
                 }
@@ -1754,21 +1768,40 @@ int BattleEmulator::callAttackFun(int32_t Id, int* position, Player* players, in
             players[attacker].mp -= 2;
             (*position) += 2;
             (*position)++; //関係ない
-            if(lcg::getPercent(position, 0x2710) < 100){
+            if (lcg::getPercent(position, 0x2710) < 100) {
                 kaisinn = true;
             }
             (*position)++; //回避
             baseDamage = FUN_021e8458_typeD(position, 5, 35);
-            if(kaisinn){
-                tmp = baseDamage * lcg::floatRand(position, 1.5, 2.0);
-                baseDamage = static_cast<int>((tmp));
+            if (kaisinn) {
+                tmp1 = baseDamage * lcg::floatRand(position, 1.5, 2.0); //TODO
+            } else {
+                tmp1 = baseDamage;
             }
+
+            if (players[attacker].TensionLevel != 0) {
+                //TODO ダメージが正しいか調べる 特殊県産式の引数も調べる https://dragonquest9.com/?%E3%83%80%E3%83%A1%E3%83%BC%E3%82%B8%E3%81%AB%E3%81%A4%E3%81%84%E3%81%A6#tension
+                tmp = baseDamage * Ally_TensionTable[players[attacker].TensionLevel - 1];
+                tmp += (players[attacker].TensionLevel * Ally_TensionLevel);
+                players[attacker].TensionLevel = 0;
+            } else {
+                tmp = baseDamage;
+            }
+
+            if (kaisinn) {
+                if (tmp * 1.2000 <= tmp1) {
+                    tmp = tmp1;
+                } else {
+                    tmp *= 1.2000;
+                }
+            }
+            baseDamage = static_cast<int>(floor(tmp));
             (*position)++; //不明
-            if(!players[attacker].specialCharge){
+            if (!players[attacker].specialCharge) {
                 (*position)++; //関係ない
             }
             //0x021eb8c8, randIntRange: 0x021eb8f0 怒り狂っている場合←の消費が発生しない。
-            if(!players[1].rage){
+            if (!players[1].rage) {
                 (*position)++;
             }
             (*position)++; //?
@@ -1787,8 +1820,8 @@ int BattleEmulator::callAttackFun(int32_t Id, int* position, Player* players, in
                     (*position)++; //会心時特殊処理　既に怒り狂ってる場合は1消費になる
                 }
             }
-            if(!players[0].paralysis && !players[0].sleeping && !players[0].isStunned){
-                if(!players[attacker].specialCharge && lcg::getPercent(position, 100) < 1){
+            if (!players[0].paralysis && !players[0].sleeping) {
+                if (!players[attacker].specialCharge && lcg::getPercent(position, 100) < 1) {
                     players[attacker].specialCharge = true;
                     players[attacker].specialChargeTurn = SpecialChargeTurns;
                 }
