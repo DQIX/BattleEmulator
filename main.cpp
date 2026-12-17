@@ -153,6 +153,7 @@ namespace {
     void printHeader(std::stringstream &ss) {
         ss << std::left << std::setw(6) << "turn"
                 << std::setw(18) << "sp"
+                << std::setw(8) << "equip"
                 << std::setw(18) << "aAct"
                 << std::setw(18) << "eAct1"
                 << std::setw(6) << "aD"
@@ -162,7 +163,7 @@ namespace {
                 << std::setw(6) << "amp"
                 << std::setw(6) << "ini"
                 << std::setw(6) << "Sct" << "\n";
-        ss << std::string(99, '-') << "\n"; // 区切り線を出力
+        ss << std::string(107, '-') << "\n"; // 区切り線を出力
     }
 
     std::string dumpTable(BattleResult &result, int32_t gene[350], int PastTurns);
@@ -173,13 +174,13 @@ namespace {
         int currentTurn = -1;
         int eDamage[2] = {-1, -1}, aDamage = -1;
         bool initiative_tmp = false;
-        std::string eAction[2], aAction, sp, tmpState, ATKTurn1, DEFTurn1, magicMirrorTurn1, specialChargeTurn1, amp1,
+        std::string eAction[2], aAction, equipmentChange, sp, tmpState, ATKTurn1, DEFTurn1, magicMirrorTurn1, specialChargeTurn1, amp1,
                 ahp2,
                 ehp2, amp2, poisonTurn1, SpeedTurn1;
         auto counter = 0;
         // データのループ
         for (int i = 0; i < result.position; ++i) {
-            auto action = result.actions[i];
+            auto action = result.actions[i] & BattleEmulator::ACTION_ID_MASK;
             auto damage = result.damages[i];
             auto turn = result.turns[i];
             auto initiative = result.initiative[i];
@@ -208,6 +209,7 @@ namespace {
                         ss6
                                 << std::left << std::setw(6) << (currentTurn + 1)
                                 << std::setw(18) << sp
+                                << std::setw(8) << equipmentChange
                                 << std::setw(18) << aAction
                                 << std::setw(18) << eAction[0]
                                 << std::setw(6) << aDamage
@@ -225,6 +227,7 @@ namespace {
                 eAction[0] = "";
                 eAction[1] = "";
                 aAction = "";
+                equipmentChange = "";
                 eDamage[0] = 0;
                 eDamage[1] = 0;
                 aDamage = 0;
@@ -238,6 +241,9 @@ namespace {
                 magicMirrorTurn1 = "";
                 specialChargeTurn1 = "";
             }
+
+            if (result.actions[i] & BattleEmulator::ACTION_EQUIPMENT_CHANGED)
+                equipmentChange = (result.actions[i] & BattleEmulator::ACTION_BARE_HANDS) ? "sude" : "on";
 
             // 敵か味方の行動を適切な変数に格納
             if (isEnemy) {
@@ -276,6 +282,7 @@ namespace {
             ss6
                     << std::left << std::setw(6) << (currentTurn + 1)
                     << std::setw(18) << sp
+                    << std::setw(8) << equipmentChange
                     << std::setw(18) << aAction
                     << std::setw(18) << eAction[0]
                     << std::setw(6) << aDamage
