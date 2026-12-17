@@ -191,6 +191,7 @@ namespace {
     void printHeader(std::stringstream &ss) {
         ss << std::left << std::setw(6) << "turn"
                 << std::setw(18) << "sp"
+                << std::setw(8) << "equip"
                 << std::setw(18) << "aAct"
                 << std::setw(18) << "eAct1"
                 << std::setw(18) << "eAct2"
@@ -210,9 +211,9 @@ namespace {
 #endif
         << "\n";
 #if defined(MINGW_BUILD)
-        ss << std::string(155, '-') << "\n"; // 区切り線を出力
+        ss << std::string(163, '-') << "\n"; // 区切り線を出力
 #else
-        ss << std::string(117, '-') << "\n"; // 区切り線を出力
+        ss << std::string(125, '-') << "\n"; // 区切り線を出力
 #endif
     }
 
@@ -229,6 +230,7 @@ namespace {
                 ehp2, amp2, poisonTurn1, SpeedTurn1;
         auto counter = 0;
         int equipmentChanges = 0;
+        std::string equipmentChange;
         // データのループ
         for (int i = 0; i < result.position; ++i) {
             auto action = result.actions[i] & ~BattleEmulator::ACTION_EQUIPMENT_CHANGED;
@@ -263,6 +265,7 @@ namespace {
                         ss6
                                 << std::left << std::setw(6) << (currentTurn + 1)
                                 << std::setw(18) << sp
+                                << std::setw(8) << equipmentChange
                                 << std::setw(18) << aAction
                                 << std::setw(18) << eAction[0]
                                 << std::setw(18) << eAction[1]
@@ -289,6 +292,7 @@ namespace {
                 eAction[0] = "";
                 eAction[1] = "";
                 aAction = "";
+                equipmentChange.clear();
                 eDamage[0] = 0;
                 eDamage[1] = 0;
                 aDamage = 0;
@@ -305,7 +309,7 @@ namespace {
 
             if (result.actions[i] & BattleEmulator::ACTION_EQUIPMENT_CHANGED) {
                 ++equipmentChanges;
-                sp = (special & BattleEmulator::ACTION_BARE_HANDS) ? "Bare hands" : "Equip weapon";
+                equipmentChange = (special & BattleEmulator::ACTION_BARE_HANDS) ? "sude" : "on";
             }
             // 敵か味方の行動を適切な変数に格納
             if (isEnemy) {
@@ -335,7 +339,7 @@ namespace {
                 amp1 = std::to_string(amp);
 
                 initiative_tmp = initiative;
-                if (sp.empty()) sp = specialAction;
+                sp = specialAction;
 
                 if (eAction[0] != "magic Burst" && eAction[1] != "magic Burst") {
                     if (!initiative && (action == BattleEmulator::TURN_SKIPPED || action == BattleEmulator::PARALYSIS ||
@@ -354,6 +358,7 @@ namespace {
             ss6
                     << std::left << std::setw(6) << (currentTurn + 1)
                     << std::setw(18) << sp
+                    << std::setw(8) << equipmentChange
                     << std::setw(18) << aAction
                     << std::setw(18) << eAction[0]
                     << std::setw(18) << eAction[1]
