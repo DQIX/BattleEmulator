@@ -92,6 +92,8 @@ public:
     static constexpr int MIRACLE_SLASH = 54; //ミラクルソード
     static constexpr int SPECIAL_ANTIDOTE = 55; //特毒消し草
     static constexpr int ACROBATIC_STAR = 56; //アクロバットスター
+    static constexpr int ACTION_BARE_HANDS = 1 << 16;
+    static constexpr int ACTION_EQUIPMENT_CHANGED = 1 << 17;
     static constexpr int CRACKLE = 57; //ヒャダルコ
     static constexpr int WOOSH_ALLY = 58; //バギ
     static constexpr int DRAGON_SLASH = 59; //ドラゴン切り

@@ -284,6 +284,22 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         if (genePosition != -1) {
             genePosition = counterJ - 1;
         }
+#if defined(lv16_sp22_hagane_atk106) || defined(lv16_sp22_tamahagane_atk123_def86)
+        int changeRow = -1;
+        if (genePosition >= 0 && !players[0].sleeping && !players[0].paralysis) {
+#if defined(lv16_sp22_hagane_atk106)
+            constexpr int weapon = 102;
+#else
+            constexpr int weapon = 119;
+#endif
+            const bool bare = Gene[genePosition] == (ACROBATIC_STAR | ACTION_BARE_HANDS);
+            const int attack = bare ? 47 : weapon;
+            if ((bare || players[0].defaultATK == 47) && players[0].defaultATK != attack) {
+                players[0].atk = players[0].defaultATK = attack;
+                if (mode == -1 && result) changeRow = result->position;
+            }
+        }
+#endif
         //現在ターンを保存
         (*NowState) &= ~0xFFFFF000;
         (*NowState) |= (counterJ << 12);
@@ -666,6 +682,11 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         if (Player::isPlayerAlive(players[0]) && Player::isPlayerAlive(players[1])) {
             (*position) += 1;
         }
+#if defined(lv16_sp22_hagane_atk106) || defined(lv16_sp22_tamahagane_atk123_def86)
+        // A counter can end the turn before an ally row exists.
+        if (changeRow >= 0 && changeRow < result->position)
+            result->actions[changeRow] |= ACTION_EQUIPMENT_CHANGED;
+#endif
         camera::Main(position, actions, NowState, player0_has_initiative, false);
 
 #if defined(DEBUG2)
@@ -1264,11 +1285,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
 
             baseDamage = static_cast<int>((tmp));
 
-            if (players[attacker].acrobaticStar && kaisinn) {
-                //nope
-            }else{
-                ProcessRage(position, baseDamage, players, kaisinn);
-            }
+            ProcessRage(position, baseDamage, players, kaisinn);
             (*position)++; //目を覚ました
             (*position)++; //不明
             if (kaisinn) {
