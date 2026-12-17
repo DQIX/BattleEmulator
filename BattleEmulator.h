@@ -116,6 +116,11 @@ public:
     static constexpr int MANAZASHI = 76;
     static constexpr int HP_HOOVER = 77;
 
+    static constexpr int ACTION_BARE_HANDS = 1 << 16;
+    static constexpr int ACTION_EQUIPMENT_CHANGED = 1 << 17; // BattleResult only
+    static constexpr int EQUIPPED_ATK = 61;
+    static constexpr int BARE_HANDS_ATK = 32;
+
     static void ResetTurnProcessed();
 
     static int getTurnProcessed();
