@@ -18,11 +18,13 @@ thread_local int preHP[3] = {0, 0, 0};
 thread_local bool isFlee = false;
 
 #if defined(lv17_sp22_tamahane_atk125_def93)
+constexpr int EquippedATK = 121;
 constexpr double mitoreP = 0.0020;
 constexpr double kaisinnP = 500;
 constexpr double ShieldGuardP = 1.0;
 constexpr int baseHP = 98;
 #elif defined(lv17_sp22_hagane_atk108_def93)
+constexpr int EquippedATK = 104;
 
 constexpr double mitoreP = 0.0020;
 constexpr double kaisinnP = 500;
@@ -286,6 +288,16 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         if (genePosition != -1) {
             genePosition = counterJ - 1;
         }
+        int equipmentFlags = 0;
+#if defined(lv17_sp22_tamahane_atk125_def93) || defined(lv17_sp22_hagane_atk108_def93)
+        if (genePosition >= 0 && Gene[genePosition] > 0 && !players[0].sleeping && !players[0].paralysis) {
+            const int bare = Gene[genePosition] & ACTION_BARE_HANDS;
+            if (bool(bare) != (players[0].defaultATK == BareHandsATK)) {
+                players[0].atk = players[0].defaultATK = bare ? BareHandsATK : EquippedATK;
+                equipmentFlags = ACTION_EQUIPMENT_CHANGED | bare;
+            }
+        }
+#endif
         //現在ターンを保存
         (*NowState) &= ~0xFFFFF000;
         (*NowState) |= (counterJ << 12);
@@ -349,7 +361,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
             //throw std::invalid_argument("GenePosition is invalid");
         }
         if (genePosition != -1 && Gene[genePosition] != 0 && Gene[genePosition] != -1) {
-            actionTable = Gene[genePosition];
+            actionTable = Gene[genePosition] & ACTION_ID_MASK;
             if (actionTable == TURN_SKIPPED || actionTable == SLEEPING || actionTable == CURE_SLEEPING || actionTable ==
                 CURE_PARALYSIS || actionTable == PARALYSIS) {
                 actionTable = ATTACK_ALLY;
@@ -405,7 +417,9 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                 actions[actionsPosition++] = c;
 
                 if (mode == -1) {
-                    BattleResult::add(result, c, basedamage, true,
+                    // A first strike or counter can end the turn before the ally event.
+                    const int flags = t == 0 && (players[1].hp == 0 || basedamage >= players[0].hp) ? equipmentFlags : 0;
+                    BattleResult::add(result, c | flags, basedamage, true,
                                       counterJ - 1,
                                       player0_has_initiative, ehp,
                                       ahp, tmpState, players[0].specialChargeTurn, players[0].mp);
@@ -501,7 +515,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                     actions[actionsPosition++] = action;
 
                     if (mode == -1) {
-                        BattleResult::add(result, action, basedamage, false, counterJ - 1, player0_has_initiative, ehp,
+                        BattleResult::add(result, action | equipmentFlags, basedamage, false, counterJ - 1, player0_has_initiative, ehp,
                                           ahp,
                                           tmpState, players[0].specialChargeTurn, players[0].mp);
                     }
@@ -551,7 +565,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                     }
                 } else {
                     if (mode == -1) {
-                        BattleResult::add(result, action, 0, false,
+                        BattleResult::add(result, action | equipmentFlags, 0, false,
                                           counterJ - 1,
                                           player0_has_initiative, ehp, ahp,
                                           tmpState, players[0].specialChargeTurn, players[0].mp);
