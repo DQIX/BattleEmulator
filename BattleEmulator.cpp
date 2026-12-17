@@ -496,6 +496,19 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
             actionTable = ATTACK_ALLY;
         }
 
+#if defined(BattleEmulatorLV15)
+        // Weapon requests precede both actors. A sleeping player keeps the old weapon.
+        const int weapon = actionTable & ACTION_BARE_HANDS;
+        actionTable &= ~ACTION_BARE_HANDS;
+        const int requestedATK = weapon ? 45 : 82;
+        auto &hero = players[0];
+        int changeAt = -1;
+        if (genePosition != -1 && !hero.sleeping && !hero.paralysis &&
+            (hero.defaultATK == 82 || hero.defaultATK == 45) && hero.defaultATK != requestedATK) {
+            hero.atk = hero.defaultATK = requestedATK;
+            if (mode == -1 && result) changeAt = result->position;
+        }
+#endif
         if (logicalTurnStart && genePosition != -1) {
             genePosition++;
         }
@@ -796,6 +809,11 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
             //--------end_FUN_021594bc-------
         }
 
+#if defined(BattleEmulatorLV15)
+        // Record once even if a counter ends the fight before the ally acts.
+        if (changeAt >= 0 && changeAt < result->position)
+            result->actions[changeAt] |= ACTION_EQUIPMENT_CHANGED | weapon;
+#endif
         // 0x0215bd64 毒のダメージ処理
         if (players[0].PoisonTurn != -1) {
             players[0].PoisonTurn++;
