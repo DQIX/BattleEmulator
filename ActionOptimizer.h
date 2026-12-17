@@ -19,6 +19,8 @@ public:
     static Genome RunAlgorithm(const Player players[2], uint64_t seed, int turns, int maxGenerations,
                                int actions[350], int seedOffset);
 
+    static int CursorMoves(const int actions[350], int length);
+
     // Helper function for compromise score updates
     static void updateCompromiseScore(Genome &genome);
 };

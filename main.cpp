@@ -228,9 +228,10 @@ namespace {
                 ahp2,
                 ehp2, amp2, poisonTurn1, SpeedTurn1;
         auto counter = 0;
+        int equipmentChanges = 0;
         // データのループ
         for (int i = 0; i < result.position; ++i) {
-            auto action = result.actions[i];
+            auto action = result.actions[i] & ~BattleEmulator::ACTION_EQUIPMENT_CHANGED;
             auto damage = result.damages[i];
             auto DEFTurn = result.BuffTurnss[i];
             auto turn = result.turns[i];
@@ -302,6 +303,10 @@ namespace {
                 specialChargeTurn1 = "";
             }
 
+            if (result.actions[i] & BattleEmulator::ACTION_EQUIPMENT_CHANGED) {
+                ++equipmentChanges;
+                sp = (special & BattleEmulator::ACTION_BARE_HANDS) ? "Bare hands" : "Equip weapon";
+            }
             // 敵か味方の行動を適切な変数に格納
             if (isEnemy) {
                 eAction[counter] = BattleEmulator::getActionName(action);
@@ -330,7 +335,7 @@ namespace {
                 amp1 = std::to_string(amp);
 
                 initiative_tmp = initiative;
-                sp = specialAction;
+                if (sp.empty()) sp = specialAction;
 
                 if (eAction[0] != "magic Burst" && eAction[1] != "magic Burst") {
                     if (!initiative && (action == BattleEmulator::TURN_SKIPPED || action == BattleEmulator::PARALYSIS ||
@@ -370,6 +375,9 @@ namespace {
             << "\n";
         }
 
+        if (PastTurns >= 0 && currentTurn >= 0)
+            ss6 << "equipment_changes=" << equipmentChanges << " cursor_moves="
+                << ActionOptimizer::CursorMoves(gene, currentTurn + 1) << '\n';
         return ss6.str();
     }
 
