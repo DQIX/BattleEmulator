@@ -344,6 +344,18 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
             }
         }
 
+        // Weapon requests take effect before either actor, unless control is locked.
+        int changeAt = -1;
+        auto &hero = players[0];
+        if (genePosition != -1 && Gene[genePosition] != -10 &&
+            !hero.paralysis && !hero.inactive && !hero.sleeping) {
+            const int attack = (Gene[genePosition] & ACTION_BARE_HANDS) ? BARE_HANDS_ATK : EQUIPPED_ATK;
+            if ((hero.defaultATK == EQUIPPED_ATK || hero.defaultATK == BARE_HANDS_ATK) && hero.defaultATK != attack) {
+                hero.atk = hero.defaultATK = attack;
+                if (mode == -1 && result) changeAt = result->position;
+            }
+        }
+
         if (genePosition != -1 && logicalTurnStart) {
             genePosition++;
         }
@@ -602,6 +614,11 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 
         if (Player::isPlayerAlive(players[0]) && Player::isPlayerAlive(players[1])) {
             (*position) += 1;
+        }
+        // A counter can finish the battle before the ally gets an action.
+        if (changeAt >= 0 && changeAt < result->position) {
+            result->actions[changeAt] |= ACTION_EQUIPMENT_CHANGED |
+                (hero.defaultATK == BARE_HANDS_ATK ? ACTION_BARE_HANDS : 0);
         }
         camera::Main(position, actions, NowState, player0_has_initiative, false);
 

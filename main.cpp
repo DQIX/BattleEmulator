@@ -11,10 +11,7 @@
 #include "debug.h"
 #include "Genome.h"
 #include "setting.h"
-#include "ActionSearch.h"
-#if defined(ACTION_SEARCH_USE_OPTIMIZED)
-#include "ActionSearchOptimized.h"
-#endif
+#include "Yo2Search.h"
 
 #ifdef DEBUG
 
@@ -116,9 +113,10 @@ namespace {
                 ahp2,
                 ehp2, amp2;
         auto counter = 0;
+        const char *equipmentChange = "";
         // データのループ
         for (int i = 0; i < result.position; ++i) {
-            auto action = result.actions[i];
+            auto action = result.actions[i] & 0x3ff;
             auto damage = result.damages[i];
             auto turn = result.turns[i];
             auto initiative = result.initiative[i];
@@ -174,11 +172,14 @@ namespace {
                                                         : "")
                                 << std::setw(6) << ((aAction == "Sleeping" || aAction == "Cure Sleeping") ? "yes" : "")
                                 << std::setw(6) << specialChargeTurn1
-                                << std::setw(11) << "" << "\n";
+                                << std::setw(11) << equipmentChange << "\n";
                     }
                 }
                 // ターンの初期化
                 currentTurn = turn;
+                equipmentChange = "";
+                if (result.actions[i] & BattleEmulator::ACTION_EQUIPMENT_CHANGED)
+                    equipmentChange = (result.actions[i] & BattleEmulator::ACTION_BARE_HANDS) ? "sude" : "on";
                 eAction[0] = "";
                 eAction[1] = "";
                 aAction = "";
@@ -237,7 +238,7 @@ namespace {
                     << std::setw(6) << ((aAction == "Paralysis" || aAction == "Cure Paralysis") ? "yes" : "")
                     << std::setw(6) << ((aAction == "Sleeping") ? "yes" : "")
                     << std::setw(6) << specialChargeTurn1
-                    << std::setw(11) << "" << "\n";
+                    << std::setw(11) << equipmentChange << "\n";
         }
 
         return ss6.str();
@@ -462,10 +463,8 @@ namespace {
         ss << "ver: " << version << ", seed: ";
         ss << "0x" << std::hex << seed << std::dec << ", actions: ";
 
-        for (auto i = 0; i < 100; ++i) {
-            if (genome.actions[i] == 0 || genome.actions[i] == -1) {
-                break;
-            }
+        // An implicit prefix turn can place a sentinel before the searched suffix.
+        for (int i = 0; i < genome.turn; ++i) {
             ss << genome.actions[i] << ", ";
         }
         ss << std::endl;
@@ -523,28 +522,9 @@ namespace {
             return;
         }
 
-        // SearchRequest owns construction of the authoritative search-start state:
-        // replay the observed prefix once through BattleEmulator, then search only
-        // by applying BattleEmulator transitions to copies of that state.
-        lcg::init(seed, true);
-        ActionSearchState start{};
-        start.players[0] = copiedPlayers[0];
-        start.players[1] = copiedPlayers[1];
-        start.position = 1;
-        start.nowState = 0;
-
-        BattleEmulator::Main(&start.position, turns, gene, start.players, nullptr, seed,
-                             nullptr, nullptr, -2, &start.nowState);
-
         constexpr int SEARCH_TIME_BUDGET_MS = 1500;
-        const int maxSuffixTurns = 349 - turns;
-#if defined(ACTION_SEARCH_USE_OPTIMIZED)
-        ActionSearchMetrics optimizedMetrics;
-        auto searchResult = ActionSearchOptimized::Run(start, seed, maxSuffixTurns,
-                                                     SEARCH_TIME_BUDGET_MS, &optimizedMetrics);
-#else
-        auto searchResult = ActionSearch::Run(start, seed, maxSuffixTurns, SEARCH_TIME_BUDGET_MS);
-#endif
+        BattleResult result1;
+        auto searchResult = Yo2Search(copiedPlayers, seed, gene, turns, result1, SEARCH_TIME_BUDGET_MS).run();
 
         Genome genome{};
         for (int i = 0; i < turns; ++i) {
@@ -557,40 +537,8 @@ namespace {
         genome.actions[genome.turn] = -1;
 
         if (genome.turn > 0) {
-            lcg::init(seed, true);
-            BattleResult result1;
-            Player replayPlayers[2] = {copiedPlayers[0], copiedPlayers[1]};
-            int replayPosition = 1;
-            uint64_t replayState = 0;
 #if defined(ACTION_SEARCH_USE_OPTIMIZED)
-            // `turns` is the actual battle turn synchronized by the brute-force
-            // match (BattleEmulator::getStartTurn()).  The observed action list
-            // can be shorter than that when a turn is completed implicitly, so
-            // replay the fixed prefix first and then apply the searched suffix
-            // with logical-turn indexing, exactly as the optimizer did.
-            BattleEmulator::Main(&replayPosition, turns, gene, replayPlayers,
-                                 &result1, seed, nullptr, nullptr, -1, &replayState);
-            if (searchResult.length > 0) {
-                BattleEmulator::Main(&replayPosition, searchResult.length, searchResult.actions.data(),
-                                     replayPlayers, &result1, seed, nullptr, nullptr, -1,
-                                     &replayState, true);
-            }
-#else
-            BattleEmulator::Main(&replayPosition, genome.turn, genome.actions, replayPlayers,
-                                 &result1, seed, nullptr, nullptr, -1, &replayState);
-#endif
-
-#if defined(ACTION_SEARCH_USE_OPTIMIZED)
-            ActionSearchState replayEnd{};
-            replayEnd.players[0] = replayPlayers[0]; replayEnd.players[1] = replayPlayers[1];
-            replayEnd.position = replayPosition; replayEnd.nowState = replayState;
-            if (!ActionSearchOptimized::SameState(replayEnd, optimizedMetrics.finalState) ||
-                searchResult.victory != (replayPlayers[1].hp == 0 && replayPlayers[0].hp != 0)) {
-                ss << "ActionSearchOptimized: exact replay mismatch; result rejected" << std::endl;
-                return;
-            }
-
-            if (searchResult.length <= 10) {
+            if (!searchResult.victory && searchResult.length <= 10) {
                 Player Player2[2] = {copiedPlayers[0], copiedPlayers[1]};
                 int position = 1;
                 uint64_t nowstate = 0;
@@ -600,24 +548,23 @@ namespace {
                 dumpTableMain(result, gene, seed, 0, ss);
                 return;
             }
-
-
 #endif
-
-
-
             dumpTableMain(result1, genome, seed, turns, ss);
             ss << "BattleResult.position=" << result1.position
-                      << ", RNG.position=" << replayPosition << std::endl;
+                      << ", RNG.position=" << searchResult.rngPosition << std::endl;
+            if (searchResult.victory) {
+                ss << "equipment changes=" << searchResult.changes << ", criticals=" << searchResult.criticals
+                   << ", cursor moves=" << searchResult.moves << std::endl;
+            }
         }
         ss << "Search: " << (searchResult.victory ? "victory" : "best partial")
                   << ", suffix turns=" << searchResult.length
                   << ", expanded=" << searchResult.expanded
                   << ", beam=" << searchResult.completedBeamWidth << std::endl;
 #if defined(ACTION_SEARCH_USE_OPTIMIZED)
-        ss << "first victory ms=" << optimizedMetrics.firstVictoryMs
-                  << ", best victory ms=" << optimizedMetrics.bestVictoryMs
-                  << ", search elapsed ms=" << optimizedMetrics.elapsedMs << std::endl;
+        ss << "first victory ms=" << searchResult.firstVictoryMs
+                  << ", best victory ms=" << searchResult.bestVictoryMs
+                  << ", search elapsed ms=" << searchResult.elapsedMs << std::endl;
 #endif
 #ifdef DEBUG
         auto turnProcessed = BattleEmulator::getTurnProcessed();
