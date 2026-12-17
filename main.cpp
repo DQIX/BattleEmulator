@@ -60,7 +60,7 @@ namespace {
 
     void dumpTableMain(BattleResult &result1, Genome &genome, uint64_t seed, int turns);
 
-    void printHeader(std::stringstream &ss, bool showEquipment);
+    void printHeader(std::stringstream &ss);
 
     std::pair<char, int> toABCint(const char *str);
 
@@ -155,10 +155,10 @@ namespace {
      *
      * @param ss 出力先の文字列ストリームオブジェクト
      */
-    void printHeader(std::stringstream &ss, bool showEquipment) {
+    void printHeader(std::stringstream &ss) {
         ss << std::left << std::setw(6) << "turn"
                 << std::setw(18) << "sp"
-                << std::setw(showEquipment ? 8 : 0) << (showEquipment ? "equip" : "")
+                << std::setw(8) << "equip"
                 << std::setw(18) << "aAct"
                 << std::setw(18) << "eAct1"
                 << std::setw(18) << "eAct2"
@@ -178,9 +178,9 @@ namespace {
 #endif
                 << "\n";
 #if defined(MINGW_BUILD)
-        ss << std::string(showEquipment ? 161 : 153, '-') << "\n"; // 区切り線を出力
+        ss << std::string(161, '-') << "\n"; // 区切り線を出力
 #else
-        ss << std::string(showEquipment ? 125 : 117, '-') << "\n"; // 区切り線を出力
+        ss << std::string(125, '-') << "\n"; // 区切り線を出力
 #endif
     }
 
@@ -197,9 +197,7 @@ namespace {
      */
     std::string dumpTable(const BattleResult& result, const int32_t gene[350], int PastTurns){
         std::stringstream ss6;
-        const bool showEquipment = std::any_of(result.actions, result.actions + result.position,
-            [](int a) { return (a & BattleEmulator::ACTION_EQUIPMENT_CHANGED) != 0; });
-        printHeader(ss6, showEquipment);
+        printHeader(ss6);
         const char *equipmentChange = "";
         int currentTurn = -1;
         int eDamage[2] = {-1, -1}, aDamage = -1;
@@ -244,7 +242,7 @@ namespace {
                         ss6
                                 << std::left << std::setw(6) << (currentTurn + 1)
                                 << std::setw(18) << sp
-                                << std::setw(showEquipment ? 8 : 0) << equipmentChange
+                                << std::setw(8) << equipmentChange
                                 << std::setw(18) << aAction
                                 << std::setw(18) << eAction[0]
                                 << std::setw(18) << eAction[1]
@@ -341,7 +339,7 @@ namespace {
             ss6
                     << std::left << std::setw(6) << (currentTurn + 1)
                     << std::setw(18) << sp
-                    << std::setw(showEquipment ? 8 : 0) << equipmentChange
+                    << std::setw(8) << equipmentChange
                     << std::setw(18) << aAction
                     << std::setw(18) << eAction[0]
                     << std::setw(18) << eAction[1]
