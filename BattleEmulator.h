@@ -57,6 +57,8 @@ public:
     static constexpr int ATTACK_ALLY = 25;
     static constexpr int HEAL = 26;
     static constexpr int DEFENCE = 27;
+    static constexpr int ACTION_BARE_HANDS = 1 << 16;
+    static constexpr int ACTION_EQUIPMENT_CHANGED = 1 << 17; // BattleResult only
     static constexpr int CURE_PARALYSIS = 28;
 
 
