@@ -24,7 +24,13 @@
 #define DEBUG_COUT1(x)
 #endif
 
-#define DEBUG2 1
+// ゲルニック：両方コメントアウトで DEBUG3 探索。DEBUG2 はどちらか一方を有効にする。
+//#define DEBUG2 1  // 手動指定（従来の time1 / gene1）
+//#define DEBUG2 2  // DEBUG3 が出力した分岐込みの ID を再生
+//#define DEBUG3 1
+#define DEBUG2 2
+//#define  DEBUG3 1
+#endif
 
 #ifdef DEBUG2
 #define DEBUG_COUT2(x) std::cout << x << std::endl
@@ -32,8 +38,6 @@
 #define DEBUG_COUT2(x)
 #endif
 
-
-//#define DEBUG3 1
 
 #ifdef DEBUG3
 #define DEBUG_COUT3(x) std::cout << x << std::endl
@@ -59,5 +63,3 @@ class debug {
 
 };
 
-
-#endif //NEWDIRECTORY_DEBUG_H

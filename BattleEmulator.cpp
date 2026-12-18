@@ -2,6 +2,7 @@
 // Created by Owner on 2024/02/05.
 //
 
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
 #include <cmath>
@@ -480,6 +481,11 @@ void inline BattleEmulator::resetCombo(uint64_t *NowState) {
 }
 
 double BattleEmulator::processCombo(int32_t Id, double damage, uint64_t *NowState) {
+    // JPN 0x021e83b8: コンボ補正前のダメージが1未満なら連続攻撃をリセット。
+    if (damage < 1.0) {
+        resetCombo(NowState);
+        return 0.0;
+    }
     auto previousAttack = ((*NowState) >> 32) & 0xff;
     auto comboCounter = ((*NowState) >> 40) & 0xf;
     if (previousAttack != 0) {
@@ -757,12 +763,14 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 
         tmpState = (*NowState);
 
-#ifdef DEBUG2
-        DEBUG_COUT2((*position));
-        DEBUG_COUT2(counterJ);
-        //THIS DEBUG CODE!
-        if ((*position) == 81) { //THIS DEBUG CODE!
-            std::cout << "!!" << std::endl;
+#if defined(DEBUG2) && !defined(DEBUG3) && !defined(__EMSCRIPTEN__)
+        // Keep DEBUG2 replay diagnostics out of turn expansion and seed matching.
+        if (result != nullptr && mode == -1) {
+            DEBUG_COUT2((*position));
+            DEBUG_COUT2(counterJ);
+            if (*position == 340) {
+                std::cout << "!!" << std::endl;
+            }
         }
 #endif
         #if defined(gerunikku)
@@ -933,9 +941,9 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         };
 
         auto isGuardableHeroAction = [](const int action) noexcept {
+            // MULTITHRUST resolves 03A1 separately for each randomly selected hit.
             switch (action) {
                 case ATTACK_ALLY:
-                case MULTITHRUST:
                 case MERCURIAL_THRUST:
                 case THUNDER_THRUST:
                 case BEAST_THRUST:
@@ -959,7 +967,10 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                              const int resolvedSlot = -1) {
             // Same record-producing calls as a full BattleResult, without its
             // 1000-row zero-fill and column writes on every search transition.
-            if (continuation != nullptr) ++continuation->records;
+            if (continuation != nullptr) {
+                assert(continuation->records < int(continuation->events.size()));
+                continuation->events[continuation->records++] = {action, damage, isEnemy};
+            }
             if (mode != -1) return;
             int atkTurn = players[0].AtkBuffTurn > 0 ? players[0].AtkBuffTurn
                 : (players[0].AtkBuffLevel != 0 ? 0 : -1);
@@ -1005,6 +1016,14 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         };
 
         // return: -1=mismatch, 0=continue, 1=request matched through sentinel.
+        auto validateDamage = [&](const int damage) noexcept {
+            if (damages[exCounter] != -1) return damages[exCounter++] == damage ? 0 : -1;
+            // The damage log can end before the observed enemy action sequence.
+            if (eActions[exCounter1] != -1) return 0;
+            startTurn = counterJ - 1;
+            if (observationCursor != nullptr) observationCursor->matched = true;
+            return 1;
+        };
         auto validateEnemy = [&](const int action, const int damage) noexcept {
             if (mode == -1 || mode == -2) return 0;
             const int need = eActions[exCounter1++];
@@ -1014,15 +1033,21 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                 return 1;
             }
             if (need != action) return -1;
-            if (enemyDamageIsTracked(action)) {
-                if (damages[exCounter] == -1) {
-                    startTurn = counterJ - 1;
-                    if (observationCursor != nullptr) observationCursor->matched = true;
-                    return 1;
-                }
-                if (damages[exCounter++] != damage) return -1;
+            return enemyDamageIsTracked(action) ? validateDamage(damage) : 0;
+        };
+
+        // FUN_02159d0c checks the acting combatant before FUN_0215b174 ticks
+        // durations. Our combined counter reaches 0 on the first recovery roll.
+        auto postStatBuff = [&](int actor, int &level, int &turns, std::uint16_t child) {
+            if (level == 0 || --turns > 0) return;
+            // Strict table value > RandInt(100)/100: .625, .75, .875, 1.
+            constexpr int thresholds[] = {63, 75, 88, 100};
+            const int threshold = thresholds[std::min(-turns, 3)];
+            if (lcg::getPercent(position, 100) < threshold) {
+                level = 0;
+                RecalculateBuff(players, actor);
+                AppendLastActionPresentationChildSlot1(child);
             }
-            return 0;
         };
 
         auto postEnemyAction = [&](const int actor) {
@@ -1050,6 +1075,10 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                         );
                     }
                 }
+                // Kabuff expires on the recipient's own actions (LR 0215a8a8),
+                // including Whipping Boy and a failed cast due to insufficient MP.
+                postStatBuff(actor, players[actor].BuffLevel, players[actor].BuffTurns,
+                             dq9::freecam::fast::metadata::kDefenseRecoveryPresentationChildActionId);
             }
             if (players[actor].rage) {
                 --players[actor].rageTurns;
@@ -1183,23 +1212,15 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                     Player::reduceHp(players[enemy], multithrustDamageByTarget[enemy]);
                                 }
                                 if (mode != -1 && mode != -2) {
-                                    if (damages[exCounter] == -1) {
-                                        startTurn = counterJ - 1;
-                                        if (observationCursor != nullptr) observationCursor->matched = true;
-                                        return true;
-                                    }
-                                    if (damages[exCounter++] != basedamage) return false;
+                                    const int validation = validateDamage(basedamage);
+                                    if (validation != 0) return validation > 0;
                                 }
                             } else if (target >= 1 && target <= 3) {
                                 Player::reduceHp(players[target], basedamage);
                                 if (mode != -1 && mode != -2 &&
                                     (action == ATTACK_ALLY || action == MERCURIAL_THRUST)) {
-                                    if (damages[exCounter] == -1) {
-                                        startTurn = counterJ - 1;
-                                        if (observationCursor != nullptr) observationCursor->matched = true;
-                                        return true;
-                                    }
-                                    if (damages[exCounter++] != basedamage) return false;
+                                    const int validation = validateDamage(basedamage);
+                                    if (validation != 0) return validation > 0;
                                 }
                             }
 
@@ -1242,27 +1263,10 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                     }
                                 }
 
-                                --players[0].AtkBuffTurn;
-                                if (players[0].AtkBuffLevel != 0 && players[0].AtkBuffTurn <= 0) {
-                                    constexpr int probability[4] = {62, 75, 87, 100};
-                                    const int probability1 = probability[std::abs(players[0].AtkBuffTurn)];
-                                    const int probability2 = lcg::getPercent(position, 100); // lr: 0x0215a804
-                                    if (probability1 >= probability2 + (probability1 == 75 ? 1 : 0)) {
-                                        players[0].AtkBuffLevel = 0;
-                                        RecalculateBuff(players, 0);
-                                    }
-                                }
-
-                                --players[0].BuffTurns;
-                                if (players[0].BuffLevel != 0 && players[0].BuffTurns <= 0) {
-                                    constexpr int probability[4] = {62, 75, 87, 100};
-                                    const int probability1 = probability[std::abs(players[0].BuffTurns)];
-                                    const int probability2 = lcg::getPercent(position, 100); // lr: 0x0215a8a8
-                                    if (probability1 >= probability2 + (probability1 == 75 ? 1 : 0)) {
-                                        players[0].BuffLevel = 0;
-                                        RecalculateBuff(players, 0);
-                                    }
-                                }
+                                postStatBuff(0, players[0].AtkBuffLevel, players[0].AtkBuffTurn,
+                                             dq9::freecam::fast::metadata::kAttackRecoveryPresentationChildActionId);
+                                postStatBuff(0, players[0].BuffLevel, players[0].BuffTurns,
+                                             dq9::freecam::fast::metadata::kDefenseRecoveryPresentationChildActionId);
 
                                 if (players[0].magicResistanceLevel != 0) {
                                     --players[0].magicResistanceTurns;
@@ -1818,9 +1822,12 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
             const int thunderSelectorRoll = lcg::getPercent(position, 2); // lr: 0x021d9f48
             const bool thunderSelectorSucceeded = thunderSelectorRoll == 0;
             if (thunderSelectorSucceeded) {
-                tmp = OffensivePower * lcg::floatRand(position, 0.95, 1.05);
-                // Selector 45's success-side float RNG is consumed even when the hit was
-                // already blocked. Weapon-element resistance is not applied to this direct result.
+                // JPN 021d9f14 returns an integer *before* the tension multiplier.
+                // NextRandomFloatBetween still runs on a blocked selector success.
+                const auto top = static_cast<std::uint32_t>(lcg::getTop32(position));
+                const float unit = static_cast<float>(top / 4294967295.0);
+                const float factor = (1.05f - 0.95f) * unit + 0.95f;
+                tmp = static_cast<int>(OffensivePower * factor);
                 if (players[attacker].TensionLevel != 0) {
                     tmp *= Ally_TensionTable[players[attacker].TensionLevel - 1];
                     tmp += players[attacker].TensionLevel * Ally_TensionLevel;
@@ -1830,9 +1837,12 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
                 kaihi = true;
             }
 
-            // Tension is consumed by the attempted physical action even when its selector
-            // or the ordinary physical avoidance path makes the final damage zero.
-            players[attacker].TensionLevel = 0;
+            // Tension is consumed even on a miss. 021edd0c queues its slot-1 result.
+            if (players[attacker].TensionLevel != 0) {
+                AppendLastActionPresentationChildSlot1(
+                    dq9::freecam::fast::metadata::kTensionReleasePresentationChildActionId);
+                players[attacker].TensionLevel = 0;
+            }
 
             if (kaihi) {
                 baseDamage = 0;
@@ -1866,55 +1876,49 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
             resetCombo(NowState);
             break;
         }
-        case BattleEmulator::ZAKI: {
-            players[attacker].mp -= 5;
-            (*position)++; // RandIntRange(3,4), lr: 0x0216139c
-            (*position)++; // RandIntRange(6,8), lr: 0x021613b0
-            (*position)++; // max:100, lr: 0x021ec6f8
-            if (targetWasGuardRedirect) {
-                (*position)++; // planned 03A1 target redirect, max:1, lr: 0x021ea6bc
-            }
-            (*position)++; // critical RandInt(10000), threshold 100, lr: 0x02158584
-
-            const int zakiDeathResistance = TargetDeathResistancePercent(defender);
-            const int zakiDeathRoll = lcg::getPercent(position, 100); // lr: 0x02157f58; Death 0でも消費
-            if (zakiDeathResistance > 0 && zakiDeathRoll < 30) {
-                // 成功時だけgeneric physical baseを通す。内部damage値であり、
-                // 武器Lightning倍率は掛からない。
-                baseDamage = FUN_0207564c(position, players[attacker].atk, players[defender].def);
-                (*position)++; // max:100, lr: 0x021e54fc
-                (*position)++; // max:100, lr: 0x021edaf4
-                // 内部damageとは別の死亡side effect。
-                players[defender].hp = 0;
-            } else {
-                baseDamage = 0;
-                (*position)++; // max:100, lr: 0x021edaf4
-            }
-            resetCombo(NowState);
-            break;
-        }
+        case BattleEmulator::ZAKI:
         case BattleEmulator::ZARAKI: {
-            players[attacker].mp -= 10;
+            const bool zaraki = (Id & 0xffff) == ZARAKI;
+            players[attacker].mp -= zaraki ? 10 : 5;
             (*position)++; // RandIntRange(3,4), lr: 0x0216139c
             (*position)++; // RandIntRange(6,8), lr: 0x021613b0
-            (*position)++; // critical RandInt(10000), threshold 100, lr: 0x02158584
+
+            // ザラキは対象処理の前、ザキはかばう処理の後に暴走判定。
+            const auto rollCritical = [position] {
+                return lcg::getPercent(position, 10000) < 100; // lr: 0x02158584
+            };
+            if (zaraki) kaisinn = rollCritical();
             (*position)++; // max:100, lr: 0x021ec6f8
             if (targetWasGuardRedirect) {
                 (*position)++; // planned 03A1 target redirect, max:1, lr: 0x021ea6bc
             }
+            if (!zaraki) kaisinn = rollCritical();
 
-            // Base status value 57 with Death 050 becomes round(28.5)=29.
-            const int zarakiDeathResistance = TargetDeathResistancePercent(defender);
-            const int zarakiDeathRoll = lcg::getPercent(position, 100); // lr: 0x02157f58; Death 0でも消費
-            if (zarakiDeathResistance > 0 && zarakiDeathRoll < 29) {
+            // 暴走でも命中乱数は消費する。完全耐性には効かない。
+            const int deathRoll = lcg::getPercent(position, 100); // lr: 0x02157f58
+            const int threshold = zaraki ? 29 : 30; // てっこうまじん Death 050
+            if (TargetDeathResistancePercent(defender) > 0 && (kaisinn || deathRoll < threshold)) {
                 baseDamage = FUN_0207564c(position, players[attacker].atk, players[defender].def);
+                if (kaisinn) {
+                    const float multiplier = static_cast<float>(lcg::floatRand(position, 1.5, 2.0)); // lr: 0x02075a10
+                    baseDamage = static_cast<int>(baseDamage * multiplier);
+                }
                 (*position)++; // max:100, lr: 0x021e54fc
-                (*position)++; // max:100, lr: 0x021edaf4
                 players[defender].hp = 0;
-            } else {
-                baseDamage = 0;
-                (*position)++; // max:100, lr: 0x021edaf4
             }
+            if (kaisinn) {
+                // 暴走後の怒り判定は即死処理後に残った敵だけが対象。
+                for (int enemy = 1; enemy <= 3; ++enemy) {
+                    const Player& target = players[enemy];
+                    if (!Player::isPlayerAlive(target)) continue;
+                    (*position)++; // max:100, lr: 0x021eb8c8
+                    if (!target.rage && !target.sleeping && !target.paralysis &&
+                        !target.inactive && !target.confused) {
+                        (*position)++; // 怒りの継続ターン, lr: 0x021eb8f0
+                    }
+                }
+            }
+            (*position)++; // max:100, lr: 0x021edaf4
             resetCombo(NowState);
             break;
         }
@@ -2220,10 +2224,21 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
                 }
             hasKaisinn = false;
             for (int i = 0; i < attackCount; ++i) {
-                const int hitDefender = hitTargets[i];
+                int hitDefender = hitTargets[i];
                 kaihi = false;
                 kaisinn = false;
-                (*position)++; //0x021ec6f8 不明
+                (*position)++; // max:100, lr: 0x021ec6f8
+                // Earlier hits can kill a preselected target, including the guard.
+                // Re-select from survivors before checking ゲルニックかばう.
+                if (preHP[hitDefender] == 0) {
+                    hitDefender = aliveTargets[lcg::getPercent(position, aliveTargetCount)]; // lr: 0x02156694
+                }
+                const int guard = players[2].guardedBy;
+                if (hitDefender == 2 && (guard == 1 || guard == 3) && preHP[guard] > 0 &&
+                    !players[guard].sleeping && !players[guard].paralysis && !players[guard].inactive) {
+                    (*position)++; // 03A1: max:1, lr: 0x021ea6bc
+                    hitDefender = guard;
+                }
                 if (attackCount == 4) {
                     if (lcg::getPercent(position, 0x2710) < multithrust4KaisinnP) {
                         kaisinn = true;
@@ -2275,8 +2290,11 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
                 preHP[hitDefender] = std::max(0, preHP[hitDefender] - baseDamage);
                 multithrustDamageByTarget[hitDefender] += baseDamage;
                 totalDamage += baseDamage;
-                if (preHP[1] <= 0 && preHP[2] <= 0 && preHP[3] <= 0) {
-                    return totalDamage;
+                if (preHP[hitDefender] == 0) {
+                    // Preserve enemy order for any subsequent target rolls.
+                    const auto end = std::remove(aliveTargets, aliveTargets + aliveTargetCount, hitDefender);
+                    aliveTargetCount = static_cast<int>(end - aliveTargets);
+                    if (aliveTargetCount == 0) return totalDamage;
                 }
             }
             if (hasKaisinn) {
@@ -3034,6 +3052,8 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
             resetCombo(NowState);
             break;
         case BattleEmulator::GERUNIKKU_MERAMI:
+            // 同一ターンにメラミは再選択されず、直前の物理攻撃のコンボは切れる。
+            resetCombo(NowState);
             (*position) += 2;
             (*position)++; // 0x021ec6f8
             (*position)++; // 0x02158584
@@ -3059,6 +3079,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
             process7A8(position, baseDamage, players, defender);
             break;
         case BattleEmulator::GERUNIKKU_BAGIMA:
+            resetCombo(NowState);
             (*position) += 2;
             (*position)++; // 0x02158584
             (*position)++; // 0x021ec6f8
@@ -3077,6 +3098,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
             process7A8(position, baseDamage, players, defender);
             break;
         case BattleEmulator::GERUNIKKU_BAGIMA_STRONG:
+            resetCombo(NowState);
             (*position) += 2;
             (*position)++; // 0x021ec6f8
             (*position)++; // 0x02157f58
@@ -3114,20 +3136,8 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
 
             baseDamage = FUN_0207564c(position, players[attacker].atk, players[defender].def);
 
-            if (kaihi) {
-                //                if (baseDamage == 0) {
-                //                    (*position)++;//0x021e81a0
-                //                }
-
-                if (!players[0].paralysis && !players[0].sleeping && !players[0].specialCharge && !players[0].inactive) {
-                    (*position)++; //0x021ed7a8
-                }
-                baseDamage = 0;
-            } else if (tate) {
-                //                if (baseDamage == 0) {
-                //                    (*position)++;//0x021e81a0
-                //                }
-
+            if (kaihi || tate) {
+                resetCombo(NowState); // みかわし・盾ガード (JPN 0x021ecff4)
                 if (!players[0].paralysis && !players[0].sleeping && !players[0].specialCharge && !players[0].inactive) {
                     (*position)++; //0x021ed7a8
                 }
@@ -3168,14 +3178,17 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
                     (*position)++; // 0x021e34e8??
                 }
 
-                if (baseDamage != 0) {
-                    tmp = static_cast<double>(baseDamage);
-                    tmp = processCombo(Id & 0xffff, tmp, NowState);
-                    baseDamage = static_cast<int>((tmp));
-
-                    if ((Id & 0xffff) == UPWARD_SLICE && !players[defender].inactive) {
-                        players[defender].inactive = true;
-                    }
+                // JPN 0x021ead50: 別行動なら敵グループではなく技IDと対象で連続判定。
+                int comboId = Id & 0xffff;
+#if defined(gerunikku)
+                // ゲルニックの通常攻撃は全スロット不可時の代替技。表示・カメラ用の共通IDは変えない。
+                constexpr int kFallbackAttackId = 2;
+                if (attacker == 2 && comboId == ATTACK_ENEMY) comboId = kFallbackAttackId;
+#endif
+                // 0/1再抽選で0になった場合もコンボ判定を通す。
+                baseDamage = static_cast<int>(processCombo(comboId, baseDamage, NowState));
+                if (baseDamage != 0 && (Id & 0xffff) == UPWARD_SLICE && !players[defender].inactive) {
+                    players[defender].inactive = true;
                 }
 
                 if (players[defender].TensionLevel == 4) {
@@ -3664,12 +3677,10 @@ void BattleEmulator::ProcessRage(int *position, int baseDamage, Player players[4
     int hp_after  = preHP[defender] - baseDamage;
     int maxHp     = players[defender].maxHp;
 
-    if (hp_after < 0) {
-        hp_after = 0;
-    }
+    // ApplyDamage's KO result bypasses both threshold checks (JPN 021db77c).
+    // Critical-hit checks on the surviving enemies are handled by the caller.
+    if (hp_after <= 0) return;
 
-    //    if (percent1 < 0.5) {
-    //        if (percent >= 0.5) {
     if (hp_after * 2 < maxHp) {
         if (hp_before * 2 >= maxHp) {
             if (!players[defender].rage) {

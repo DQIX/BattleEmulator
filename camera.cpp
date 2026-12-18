@@ -2,6 +2,7 @@
 // Created by Owner on 2024/02/06.
 //
 
+#include <algorithm>
 #include <cassert>
 #include <array>
 #include <span>
@@ -21,6 +22,8 @@ thread_local int gCameraCandidateActor = -1;
 thread_local bool gCameraCandidateParam5 = false;
 thread_local bool gUsedCameraCandidate = false;
 thread_local bool gUncertainCameraAction = false;
+static_assert(dq9::freecam::detail::kMaxPresentationActors * 2 <= 32);
+thread_local std::uint32_t gEquivalentChoices = 0;
 
 #if defined(gerunikku)
 thread_local bool gCameraDebugCapture = false;
@@ -185,6 +188,30 @@ inline void AssertCameraMapping(const int action) noexcept {
         return PlanCurrentActionRoutes(actionIndex);
     }
 
+    // Rebuild the search constraints per setup, not per turn: a single C2
+    // can take both branches on either side of the hero's action.
+    if (camera::ScopedRow4Search::enabled()) {
+        auto& state = ThreadContext();
+        state.rosterField4Known.fill(false);
+        state.rosterField4Assumed.fill(false);
+#if defined(gerunikku)
+        // Solo Gerunikku: panel state 0x64 skips the HUD update (02174C4C)
+        // until 021DCF78 changes it to 0x66 at hero action completion. In
+        // the measured four-row layout the 3D pass leaves C2 zero before
+        // then. Do not infer nonzero afterwards: target menus need not draw
+        // a page counter. 021E2904 below can still overwrite this zero.
+        constexpr std::size_t c2Row = 3;
+        if (state.presentationActorCount == 4 && state.presentationActors[c2Row].actorId == 0xc2) {
+            const auto first = state.turnActionActors.begin();
+            const auto end = first + state.currentTurnActionCount;
+            const auto hero = std::find(first, end, 0);
+            if (hero != end && first + actionIndex <= hero) {
+                (void)SetRosterField4SlotNonzero(c2Row, false);
+            }
+        }
+#endif
+    }
+
     // overlay_d_25:021E0BB4..021E0C68 performs the current-action 9..11
     // battle-world proximity conflict pass before 021E2850 movement
     // eligibility. In particular, a flag-0x80 actor can deliberately write
@@ -223,9 +250,7 @@ inline void AssertCameraMapping(const int action) noexcept {
             continue;
         }
 
-        // Every live setup has a concrete stack-scratch value here. Production
-        // lifecycle code must therefore keep this slot known; reaching unknown
-        // means the compatibility state was lost earlier and is a hard bug.
+        // Only an eligible participant actually consumes the scratch word.
         if (!RosterField4IsKnown(actorSlot)) {
             bool nonzero{};
             if (!camera::ResolveExternalChoice(actionIndex, static_cast<int>(actorSlot), &nonzero)) return false;
@@ -406,6 +431,7 @@ void camera::SetBranchChoice(const int actorSlot, const bool param5) noexcept {
     gCameraCandidateParam5 = param5;
     gUsedCameraCandidate = false;
     gUnresolvedCamera = false;
+    gEquivalentChoices = UINT32_MAX;
 }
 
 bool camera::BranchPending() noexcept {
@@ -413,6 +439,13 @@ bool camera::BranchPending() noexcept {
 }
 
 bool camera::UsedBranchChoice() noexcept { return gUsedCameraCandidate; }
+
+std::uint32_t camera::EquivalentBranchChoices() noexcept {
+#if defined(gerunikku)
+    if (gCameraDebugCapture) return 0; // Preserve per-replay diagnostics.
+#endif
+    return gEquivalentChoices;
+}
 
 bool camera::ResolveExternalChoice(const int actionIndex, const int actorSlot, bool* value) noexcept {
     (void)actionIndex;
@@ -424,6 +457,15 @@ bool camera::ResolveExternalChoice(const int actionIndex, const int actorSlot, b
     // Finite participant/selector hypotheses, not a fixed renderer mask. Known
     // physical rows never enter this path. Each hypothesis keeps its routes.
     *value = actorSlot == gCameraCandidateActor ? gCameraCandidateParam5 : !gCameraCandidateParam5;
+    // All actors except this row return !param5 (even bits); this row
+    // returns param5. Intersect the answers for every read, not just the
+    // first one: later setups can consult different physical rows.
+    if (static_cast<unsigned>(actorSlot) < dq9::freecam::detail::kMaxPresentationActors) {
+        const auto nonzero = UINT32_C(0x55555555) ^ (UINT32_C(3) << (2 * actorSlot));
+        gEquivalentChoices &= *value ? nonzero : ~nonzero;
+    } else {
+        gEquivalentChoices = 0;
+    }
     gUsedCameraCandidate = true;
     gUncertainCameraAction = true;
     return true;
@@ -610,9 +652,17 @@ void camera::Main(int *position, const int32_t *actions, const BattleActorRef *a
                     hasRuntimeDecision = true;
                     // Unknown residue exposes two selector outcomes only when
                     // Decide actually calls free-camera; no extra reset/no-call branch.
-                    if (gUncertainCameraAction && runtimeDecision.callFreeCamera
-                        && FindPresentationActorIndex(runtimeActorId) == static_cast<std::size_t>(gCameraCandidateActor)) {
-                        runtimeDecision.param5 = gCameraCandidateParam5;
+                    if (gUncertainCameraAction && runtimeDecision.callFreeCamera) {
+                        const auto slot = FindPresentationActorIndex(runtimeActorId);
+                        const bool defaultParam5 = runtimeDecision.param5;
+                        if (slot == static_cast<std::size_t>(gCameraCandidateActor))
+                            runtimeDecision.param5 = gCameraCandidateParam5;
+                        // The selector is the only other hypothesis read. Exactly
+                        // one choice can flip the unmodified selector result.
+                        if (slot < presentationState.presentationActorCount) {
+                            const auto flip = UINT32_C(1) << (2 * slot + !defaultParam5);
+                            gEquivalentChoices &= runtimeDecision.param5 == defaultParam5 ? ~flip : flip;
+                        }
                     }
                 }
             }
@@ -662,7 +712,7 @@ void camera::Main(int *position, const int32_t *actions, const BattleActorRef *a
                     : metadata::kInvalidActionId,
                 .presentationType = actionMetadata != nullptr
                     ? actionMetadata->presentationType
-                    : UINT8_C(0xff),
+                    : std::uint8_t{0xff},
                 .actorId = runtimeActorId,
                 .targetId = runtimeTargetId,
                 .actorRouteCount = actorRouteCount,
@@ -778,7 +828,7 @@ void camera::Main(int *position, const int32_t *actions, const BattleActorRef *a
             }
             if (hasPresentationSetup && actionMetadata != nullptr) {
                 (void)ApplyBactOpcode4fPostTrackingEffects(
-                    trackingCameraDecision.bactOpcode4fModeMask
+                    trackingCameraDecision, actionMetadata->targetScope, runtimeTargetId
                 );
             }
             (void)CompleteActionPresentation(runtimeActorId, i, runtimeDecision);
@@ -823,7 +873,7 @@ void camera::Main(int *position, const int32_t *actions, const BattleActorRef *a
         }
         if (hasPresentationSetup && actionMetadata != nullptr) {
             (void)ApplyBactOpcode4fPostTrackingEffects(
-                trackingCameraDecision.bactOpcode4fModeMask
+                trackingCameraDecision, actionMetadata->targetScope, runtimeTargetId
             );
         }
         if (after != BattleEmulator::ATTACK_ALLY) {//味方の攻撃→上空だとフリーカメラが特異点の挙動する
@@ -842,21 +892,18 @@ void camera::Main(int *position, const int32_t *actions, const BattleActorRef *a
             );
         }
         if (hasPresentationSetup && actionMetadata != nullptr) {
-            (void)CompleteActionPresentation(
-                runtimeActorId,
-                i,
-                hasRuntimeDecision ? runtimeDecision : TriggerDecision{}
-            );
-            // DQ9 929 is presentation type 0, but seed-0x13 live-ROM tracing
-            // proves that the independent battle-HUD renderer executes while
-            // it is active:
-            //   020515EC -> 02051880 -> 02050678 -> 02050BD0 -> 0204F284.
-            // Apply that renderer's ROM-mined ABI footprint directly instead
-            // of pretending the residue is a presentation-type-15 property.
             if (after == BattleEmulator::WHIPPING_BOY) {
+                // DQ9 929 (type 0) runs the HUD renderer but does not move the
+                // guard along a provisional route from the preceding action.
+                // geru3 T2: B stays at 50 until Helm Splitter resets the formation.
                 const bool applied = ApplyBattleHudRendererResidueCompatibility();
                 assert(applied && "battle HUD renderer residue compatibility failed");
             } else {
+                (void)CompleteActionPresentation(
+                    runtimeActorId,
+                    i,
+                    hasRuntimeDecision ? runtimeDecision : TriggerDecision{}
+                );
                 (void)ApplyKnownRosterField4PostActionCompatibility(
                     actionMetadata->dq9ActionId,
                     actionMetadata->presentationType

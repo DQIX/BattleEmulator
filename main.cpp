@@ -106,7 +106,7 @@ void printHeader(std::stringstream& ss){
 		<< std::setw(6) << "eD3"
 		<< std::setw(6) << "eD4"
 		<< std::setw(6) << "ahp"
-#if defined(gerunikku) && defined(DEBUG2)
+#if defined(gerunikku) && (defined(DEBUG2) || defined(DEBUG3))
 		<< std::setw(6) << "AHP"
 		<< std::setw(8) << "GeruHP"
 		<< std::setw(6) << "BHP"
@@ -130,11 +130,9 @@ void printHeader(std::stringstream& ss){
 
 }
 
-std::string dumpTable(const BattleResult& result,const int32_t gene[350], int PastTurns);
-
-std::string dumpTable(const BattleResult& result, const int32_t gene[350], int PastTurns){
+static std::string dumpRows(const BattleResult& result, const int32_t gene[350], int PastTurns,
+                            int turnLimit){
 	stringstream ss6;
-	printHeader(ss6);
 	auto appendHeroTargetColumn = [&](const int turn) {
 		const int packed = turn >= 0 ? gene[turn] : -1;
 		const int target = packed != 0 && packed != -1 ? BattleEmulator::HeroTargetId(packed) : -1;
@@ -155,7 +153,7 @@ std::string dumpTable(const BattleResult& result, const int32_t gene[350], int P
 	auto counter = 0;
 	// データのループ
 	for(int i = 0; i < result.position; ++i){
-		if (result.publicTurnLimit >= 0 && result.turns[i] >= result.publicTurnLimit) break;
+		if (turnLimit >= 0 && result.turns[i] >= turnLimit) break;
 		auto action = result.actions[i];
 		auto damage = result.damages[i];
 		auto ATKTurn = result.AtkBuffTurns[i];
@@ -187,7 +185,7 @@ std::string dumpTable(const BattleResult& result, const int32_t gene[350], int P
 		if(turn != currentTurn) {
 			if(currentTurn != -1){
 				// 前のターンの出力
-				if(turn > PastTurns){
+				if(currentTurn >= PastTurns){
 					ss6
 						<< std::left << std::setw(6) << (currentTurn + 1)
 #if defined(gerunikku)
@@ -206,7 +204,7 @@ std::string dumpTable(const BattleResult& result, const int32_t gene[350], int P
 						<< std::setw(6) << eDamage[2]
 						<< std::setw(6) << eDamage[3]
 						<< std::setw(6) << ahp2
-#if defined(gerunikku) && defined(DEBUG2)
+#if defined(gerunikku) && (defined(DEBUG2) || defined(DEBUG3))
 						<< std::setw(6) << enemyHpA2
 						<< std::setw(8) << ehp2
 						<< std::setw(6) << enemyHpB2
@@ -308,7 +306,7 @@ std::string dumpTable(const BattleResult& result, const int32_t gene[350], int P
 	}
 
 	// 最後のターンのデータを出力
-	if(currentTurn != -1){
+	if(currentTurn != -1 && currentTurn >= PastTurns){
 		ss6
 			<< std::left << std::setw(6) << (currentTurn + 1)
 #if defined(gerunikku)
@@ -327,7 +325,7 @@ std::string dumpTable(const BattleResult& result, const int32_t gene[350], int P
 			<< std::setw(6) << eDamage[2]
 			<< std::setw(6) << eDamage[3]
 			<< std::setw(6) << ahp2
-#if defined(gerunikku) && defined(DEBUG2)
+#if defined(gerunikku) && (defined(DEBUG2) || defined(DEBUG3))
 			<< std::setw(6) << enemyHpA2
 			<< std::setw(8) << ehp2
 			<< std::setw(6) << enemyHpB2
@@ -350,6 +348,136 @@ std::string dumpTable(const BattleResult& result, const int32_t gene[350], int P
 	}
 
 	return ss6.str();
+}
+
+std::string dumpTable(const BattleResult& result, const int32_t gene[350], int pastTurns) {
+	stringstream table;
+	printHeader(table);
+	table << dumpRows(result, gene, pastTurns, result.publicTurnLimit);
+	return table.str();
+}
+
+#ifdef DEBUG3
+static void PerformanceDebug(int turns, double elapsedMs) {
+	const double speed = elapsedMs > 0 ? turns / (10.0 * elapsedMs) : 0.0;
+	std::cout << "Searcher: Turn Consumed: " << turns << " (" << turns / 10000.0
+	          << " mann), elapsed time: " << std::fixed << std::setprecision(3) << elapsedMs
+	          << " ms, Performance: " << std::setprecision(2) << speed << " mann turns/s\n";
+}
+
+static void printDebug2Replay(uint64_t seed, const gerunikku_search::Result& plan) {
+	if (!plan.verified || plan.totalTurns == 0) return;
+	// Unlike the public commands, the replay must retain ALL camera choices.
+	std::cout << "\n// DEBUG2 探索候補の再生用（実測前の仮説を含む）\n"
+	          << "constexpr uint64_t time1 = 0x" << std::hex << seed << std::dec << ";\n"
+	          << "constexpr int32_t gene1[350] = {";
+	for (int i = 0; i < plan.totalTurns; ++i) std::cout << plan.gene[i] << ", ";
+	std::cout << "-1};\n// turns=" << plan.totalTurns << " rngPosition=" << plan.finalState.position
+	          << " HP=" << plan.finalState.players[0].hp << " win=" << plan.won << '\n';
+}
+
+#endif
+
+struct VisibleOutcome {
+	std::string row;
+	std::vector<std::vector<int32_t>> paths;
+};
+
+static std::string dumpTable(const gerunikku_search::Result& plan, int pastTurns, std::vector<VisibleOutcome>& groups) {
+	if (!plan.verified) return "Search failed: " + plan.error + "\n";
+	stringstream table;
+	const int turn = plan.firstUnconfirmedTurn;
+	const bool split = turn >= 0 && !plan.branchPreviews.empty();
+	// T itself is common: the first uncertain camera runs AFTER its battle.
+	const auto rows = dumpRows(plan.battle, plan.gene.data(), pastTurns, plan.publishedTurns + int(split));
+	if (!rows.empty()) {
+		printHeader(table);
+		table << rows;
+	}
+	if (!split) {
+		if (!plan.error.empty()) table << plan.error << '\n';
+		else if (turn >= 0) table << "STOP: unresolved history; no verified camera preview.\n";
+		else if (!plan.won) table << "勝利経路が見つかりませんでした。\n";
+		return table.str();
+	}
+	const int input = plan.commonInput;
+	if (input <= 0) return table.str() + "BRANCH: no verified common move.\n";
+	table << "T" << turn + 2 << " 共通手: "
+	      << BattleEmulator::getActionName(BattleEmulator::HeroActionId(input));
+	const int target = BattleEmulator::HeroTargetId(input);
+	if (target > 0) table << " -> " << (target == 1 ? "A" : target == 2 ? "Geru" : "B");
+	table << (BattleEmulator::HeroBareHands(input) ? " (sude)" : " (on)") << '\n';
+	// The player selects a battle result, never a camera actor or RNG index.
+	for (const auto& preview : plan.branchPreviews) {
+		std::ostringstream visible;
+		for (const auto& event : preview.events) {
+			if (visible.tellp() > 0) visible << " - ";
+			if (!event.enemy) visible << "自:";
+			visible << BattleEmulator::getActionName(event.action);
+			if (event.damage) visible << '(' << event.damage << ')';
+		}
+		visible << "  HP=" << preview.hpAfter;
+		const auto row = visible.str();
+		auto group = std::find_if(groups.begin(), groups.end(), [&](const auto& g) { return g.row == row; });
+		if (group == groups.end()) groups.push_back({row, {preview.path}});
+		else group->paths.push_back(preview.path);
+	}
+	for (std::size_t i = 0; i < groups.size(); ++i) {
+		table << (i + 1 == groups.size() ? "└── " : "├── ")
+		      << '[' << i + 1 << "] " << groups[i].row << '\n';
+	}
+	return table.str();
+}
+
+static bool runObservedSearch(const Player players[4], uint64_t seed, std::vector<int32_t> prefix,
+                              std::span<const int> observations, gerunikku_search::Limits searchLimits,
+                              std::ostream& out, bool debugOutput = false) {
+	int historyTurns = int(prefix.size());
+	// The final supplied battle is known, but its camera may still be unresolved.
+	searchLimits.foundTurn = std::max(0, historyTurns - 1);
+	searchLimits.debugFixedBranches = true;
+	searchLimits.debugPasses = 4;
+	std::size_t index = 0;
+	out << "\nseed=0x" << std::hex << seed << std::dec << '\n';
+	// Count actual battle turns across all replans, not camera-only replays.
+	BattleEmulator::ResetTurnProcessed();
+	double searchMs = 0;
+	for (;;) {
+		const auto plan = gerunikku_search::search(players, seed, prefix, searchLimits);
+		searchMs += plan.stats.elapsedMs;
+		std::vector<VisibleOutcome> groups;
+		// Automatic lookahead extends the search prefix, not the measured history.
+		const auto table = dumpTable(plan, historyTurns, groups);
+		const int choice = groups.size() == 1 ? 1 : (index < observations.size() ? observations[index] : 0);
+		if (choice < 1 || choice > int(groups.size())) {
+			out << table;
+#ifdef DEBUG3
+			if (debugOutput) {
+				if (!groups.empty())
+					out << (choice == 0 ? "実測結果" : "番号が範囲外です")
+					    << ": observations[" << index << "] = 1.." << groups.size() << '\n';
+				printDebug2Replay(seed, plan);
+				PerformanceDebug(BattleEmulator::getTurnProcessed(), searchMs);
+			}
+#endif
+			return plan.validInput && plan.verified && plan.won;
+		}
+		// Preserve every hidden route with the selected visible result.
+		searchLimits.observedPaths = std::move(groups[choice - 1].paths);
+		searchLimits.foundTurn = plan.firstUnconfirmedTurn + 1;
+		prefix.assign(plan.gene.begin(), plan.gene.begin() + searchLimits.foundTurn);
+		for (auto& command : prefix) command &= ~BattleEmulator::HERO_CAMERA_BITS;
+		prefix.push_back(plan.commonInput);
+		// Replanning must not lose a shorter win if the forecast was observed.
+		// A different observed row invalidates the entire speculative suffix.
+		searchLimits.incumbentSuffix.clear();
+		if (choice == 1 && plan.won)
+			searchLimits.incumbentSuffix.assign(plan.gene.begin() + prefix.size(), plan.gene.begin() + plan.totalTurns);
+		if (groups.size() > 1) {
+			++index;
+			historyTurns = int(prefix.size());
+		}
+	}
 }
 
 const std::string version = "v1.0.17e";
@@ -480,6 +608,7 @@ public:
     }
 
     bool match(const uint64_t seed) {
+        const camera::ScopedRow4Search row4Search;
         BE::resetStartTurn();
         lcg::init(seed);
         deferred.clear();
@@ -804,10 +933,11 @@ namespace {
     		std::cerr << "Error: failed to read aActions." << std::endl;
     		return false;
     	}
-    	if(!std::getline(ss2, damagesStr, '-')){
-    		std::cerr << "Error: failed to read damages." << std::endl;
-    		return false;
-    	}
+        if (ss2.eof()) {
+            std::cerr << "Error: failed to read damages." << std::endl;
+            return false;
+        }
+        std::getline(ss2, damagesStr, '-'); // Empty after the second '-' means actions only.
 
     	// 各アクション配列に値を代入
     	parseActions(eActionsStr, eActions5);
@@ -827,7 +957,14 @@ namespace {
 
     	std::stringstream ss;
         (void)numThreads;
+#if defined(gerunikku) && !defined(OPTIMIZE_MODE)
+        std::vector<int32_t> prefix;
+        for (int i = 0; i < MAX - 1 && aActions5[i] > 0; ++i)
+            prefix.push_back(aActions5[i] & ~BattleEmulator::HERO_CAMERA_BITS);
+        if (!runObservedSearch(copiedPlayers, seed, std::move(prefix), {}, wasmSearchLimits, ss)) {
+#else
         if (!SearchRequest(copiedPlayers, seed, aActions5, dropbug, ss, wasmSearchLimits)) {
+#endif
             // No unchecked fallback Main/dump: an incomplete timed search does
             // not prove defeat and cannot publish an unobserved camera suffix.
             ss << "SEARCH_STATUS no_verified_win_within_budget\n";
@@ -899,7 +1036,9 @@ int main(int argc, char* argv[]){
 		|| std::string_view(argv[1]) == "--debug2" || std::string_view(argv[1]) == "--debug3"))
 		return gerunikku_search::runCli(argc, argv, copiedPlayers);
 #endif
+#ifndef DEBUG3
 	showHeader();
+#endif
 
 	//https://zenn.dev/reputeless/books/standard-cpp-for-competitive-programming/viewer/library-ios-iomanip#3.1-c-%E8%A8%80%E8%AA%9E%E3%81%AE%E5%85%A5%E5%87%BA%E5%8A%9B%E3%82%B9%E3%83%88%E3%83%AA%E3%83%BC%E3%83%A0%E3%81%A8%E3%81%AE%E5%90%8C%E6%9C%9F%E3%82%92%E7%84%A1%E5%8A%B9%E3%81%AB%E3%81%99%E3%82%8B
 	//std::cin.tie(0)->sync_with_stdio(0);
@@ -2025,11 +2164,11 @@ int main(int argc, char* argv[]){
 
 #endif
 
-#ifdef DEBUG2
-	//THIS DEBUG CODE!
-	//THIS DEBUG CODE
-	//0x3f1b3c6c: 30, 62, 33, 37, 49, 62, 62, 62, 37, 33, 34,
-	//0x3c98d058: 30, 62, 62, 62, 37, 62, 37, 33, 34,
+#if defined(DEBUG2) && !defined(DEBUG3)
+#if DEBUG2 == 1
+	// 手動指定。探索用の row+4 仮説は有効にせず、従来のカメラ処理で実行する。
+	// 0x3f1b3c6c: 30, 62, 33, 37, 49, 62, 62, 62, 37, 33, 34,
+	// 0x3c98d058: 30, 62, 62, 62, 37, 62, 37, 33, 34,
 	constexpr int bad_karmour_A = 1;
 	constexpr int Hootingham_Gore = 2;
 	constexpr int bad_karmour_B = 3;
@@ -2037,10 +2176,9 @@ int main(int argc, char* argv[]){
 	static_assert(Hootingham_Gore >= 1 && Hootingham_Gore <= BattleEmulator::HERO_TARGET_MASK);
 	static_assert(bad_karmour_B >= 1 && bad_karmour_B <= BattleEmulator::HERO_TARGET_MASK);
 	uint64_t time1 = 0x4d45051e;
-
 	int dummy[100];
 	lcg::init(time1);
-	int* position1 = new int(1);
+	int position1 = 1;
 
 	/*
 	    *NowStateの各ビットの使用状況は下記の通りである。
@@ -2055,11 +2193,9 @@ int main(int argc, char* argv[]){
 	    +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 	                                 合計 6Byte
 	*/
-	auto* NowState = new uint64_t(0); //エミュレーターの内部ステートを表すint
-
+	uint64_t NowState = BattleEmulator::TYPE_2A;
 	Player players1[4];
 	int32_t gene1[350] = {31, 24646, 8264, 62, 33, 62, 62, 16418};
-	// //THIS DEBUG CODE!
 	// int32_t gene1[350] = {
 	// 	(Hootingham_Gore << BattleEmulator::HERO_TARGET_SHIFT) | BattleEmulator::MAGIC_MIRROR,
 	// 	(Hootingham_Gore << BattleEmulator::HERO_TARGET_SHIFT) | BattleEmulator::BUFF,
@@ -2077,73 +2213,59 @@ int main(int argc, char* argv[]){
 	// };
 	//gene1[19-1] = BattleEmulator::DEFENCE;
 	int counter = 0;
-
 	//gene1[counter++] = BattleEmulator::BUFF;
-
-	for (int i = 0; i < 20; ++i) {
-		if (gene1[i] == 0) {
-			gene1[i] = -1;
-			break;
-		}
-		counter++;
-	}
-	(*NowState) = BattleEmulator::TYPE_2A;
-	(*position1) = 1;
+	while (counter < 349 && gene1[counter] > 0) ++counter;
+	gene1[counter] = -1;
 	BattleResult dummy1;
 	std::memcpy(players1, copiedPlayers, sizeof(players1));
-	BattleEmulator::Main(position1, counter, gene1, players1, &dummy1, time1, dummy, dummy, -1, NowState);
-
-	std::stringstream ss1;
-	ss1 << time1 << " ";
+	BattleEmulator::Main(&position1, counter, gene1, players1, &dummy1, time1, dummy, dummy, -1, &NowState);
 	std::cout << dumpTable(dummy1, gene1, -1) << std::endl;
-	//}
-	delete position1;
-	delete NowState;
+#elif DEBUG2 == 2
+	// DEBUG3 が出力した time1 と gene1 をこの2行に貼り付ける。
+	constexpr uint64_t time1 = 0x76397e2;
+	constexpr int32_t gene1[350] = {65567, 131134, 131134, 1138759, 8263, 62, 62, 16429, -1};
 
+	using BE = BattleEmulator;
+	const camera::ScopedRow4Search row4Search;
+	lcg::init(time1, true);
+	BE::SearchState state;
+	if (!BE::InitializeSearchState(&state, copiedPlayers)) return 1;
+	BattleResult battle;
+	int turns = 0;
+	for (; turns < 350 && gene1[turns] != -1 && gene1[turns] != 0; ++turns) {
+		const int id = gene1[turns];
+		const int actor = BE::HeroCameraActor(id);
+		if (BE::HeroActionId(id) <= 0 || actor >= state.cameraRuntime.presentationActorCount
+		    || (actor < 0 && BE::HeroCameraParam5(id)) || state.position >= 6400 || battle.position > 990
+		    || state.players[0].hp <= 0 || gerunikku_search::allEnemiesDead(state)) {
+			std::cerr << "DEBUG2: invalid replay at T" << turns + 1 << " id=" << id << '\n';
+			return 1;
+		}
+		// Run exactly the supplied branch. Never search or guess a missing ID.
+		BE::Main(&state.position, 1, gene1, state.players, &battle, time1, nullptr, nullptr,
+		         -1, &state.nowState, -1, false, -1, false);
+		if (camera::BranchPending() || camera::UsedBranchChoice() != (actor >= 0)) {
+			std::cerr << "DEBUG2: missing or unused camera choice at T" << turns + 1 << " id=" << id << '\n';
+			return 1;
+		}
+	}
+	// All camera choices above were explicitly supplied and consumed.
+	battle.publicTurnLimit = turns;
+	std::cout << dumpTable(battle, gene1, -1)
+	          << "DEBUG2 turns=" << turns << " rngPosition=" << state.position
+	          << " HP=" << state.players[0].hp << " win="
+	          << (state.players[0].hp > 0 && gerunikku_search::allEnemiesDead(state)) << '\n';
+#endif
 	return 0;
 #endif
 
 #ifdef DEBUG3
-	uint64_t time1 = 0x4d4504d8;
-
-	auto counter = 0;
-	int actions[350] = {0};
-	actions[counter++] = BattleEmulator::MAGIC_MIRROR;
-	//actions[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
-	actions[counter] = -1;
-
-	gerunikku_search::Limits searchLimits;
-	searchLimits.milliseconds = 1500.0;
-	searchLimits.initialPosition = 1;
-	searchLimits.maxBeamWidth = 96;
-	searchLimits.maxSuffixTurns = 64;
-	searchLimits.variant = 0;
-
-	std::stringstream ss;
-	SearchRequest(copiedPlayers, time1, actions, false, ss, searchLimits);
-
-	if(true){
-		SearchRequest(copiedPlayers, time1+1, actions, false, ss, searchLimits);
-		ss << std::endl;
-
-		SearchRequest(copiedPlayers, time1+2, actions, false, ss, searchLimits);
-		ss << std::endl;
-
-		SearchRequest(copiedPlayers, time1+6, actions, false, ss, searchLimits);
-		ss << std::endl;
-
-		SearchRequest(copiedPlayers, time1+10, actions, false, ss, searchLimits);
-		ss << std::endl;
-
-
-		SearchRequest(copiedPlayers, time1+40, actions, false, ss, searchLimits);
-		ss << std::endl;
-
-		SearchRequest(copiedPlayers, time1+70, actions, false, ss, searchLimits);
-		ss << std::endl;
-	}
-
-	std::cout << ss.str();
+	constexpr uint64_t time1 = 0x077248ed;
+	constexpr int32_t actions[] = {BattleEmulator::MAGIC_MIRROR, -1};
+	// 共通手の実測結果を順番に記入。例: {2, 1, 0}。0 は次の選択待ち。
+	constexpr int observations[] = {0};
+	std::vector<int32_t> prefix(actions, std::find(std::begin(actions), std::end(actions), -1));
+	runObservedSearch(copiedPlayers, time1, std::move(prefix), observations, {}, std::cout, true);
 	return 0;
 #endif
 

@@ -205,6 +205,10 @@ static_assert(CameraPlacementSequence(UINT16_C(24)) == UINT8_C(0x09));
 // - 944 / 0x03B0: stored at overlay_d_25:0215DB54 by FUN_0215DA50 when
 //   actorSnapshot[0x27] (slot-1 child count) is nonzero.
 inline constexpr std::uint16_t kMagicMirrorRecoveryPresentationChildActionId = UINT16_C(451);
+// Slot-1 message IDs, not battle commands: JPN 0215a858, 0215a8fc, 021edcb0.
+inline constexpr std::uint16_t kAttackRecoveryPresentationChildActionId = UINT16_C(0x1ce);
+inline constexpr std::uint16_t kDefenseRecoveryPresentationChildActionId = UINT16_C(0x1cf);
+inline constexpr std::uint16_t kTensionReleasePresentationChildActionId = UINT16_C(0x1f1);
 inline constexpr std::uint16_t kSlot1CleanupPresentationActionId = UINT16_C(944);
 
 static_assert(PresentationType(kMagicMirrorRecoveryPresentationChildActionId) == 2);
@@ -1289,7 +1293,7 @@ inline constexpr std::uint32_t kBattleHudRendererProducerSp = UINT32_C(0x027e335
     auto& state = ThreadContext();
     if (!state.presentationGoalSetupActive
         || state.presentationActorCount > state.presentationActors.size()) return false;
-    state.presentationOccupancy = detail::BuildPresentationOccupancy(
+    detail::RebuildPresentationOccupancyMap(
         std::span<const detail::PresentationActorState>(
             state.presentationActors.data(),
             state.presentationActorCount
@@ -1797,8 +1801,13 @@ inline constexpr std::int32_t kCameraActorWorldBound = INT32_C(0x6000);
         currentActorRoute != nullptr && currentActorRoute->count != 0;
     const bool ordinaryAttackCompletesNonActorRoutes =
         state.hasPreviousAction && state.previousAction.dq9ActionId == UINT16_C(1);
+    // 021DC658..021DC6C0 also starts participant routes when the caster
+    // stays put: successful goal setup (controller +0x5B41 bit 2), quiet
+    // selector and no suppression. 021DC5F0 clears that bit on forced shots.
+    const bool startsParticipantRoutes = currentActorHasRoute
+        || (state.presentationGoalSetupActive && !triggerDecision.param5);
     const bool completesNonActorOneHopRoutes =
-        (triggerDecision.source == TriggerSource::action_bact && currentActorHasRoute)
+        (triggerDecision.source == TriggerSource::action_bact && startsParticipantRoutes)
         || ordinaryAttackCompletesNonActorRoutes;
     if (triggerDecision.callFreeCamera
         && completesNonActorOneHopRoutes
@@ -1841,7 +1850,11 @@ inline constexpr std::int32_t kCameraActorWorldBound = INT32_C(0x6000);
     // that action completion copies the current target presentation X/Z to
     // battle actor +0x44/+0x4C before action 2 setup. Keep Y untouched here:
     // the camera nearest-node consumer reads only +0x44/+0x4C.
-    if (ordinaryAttackCompletesNonActorRoutes) {
+    // A suppressed selector does not place the target. In particular, the
+    // stationary caster's fallback attack shares common ID 1 but leaves the
+    // hero near the base transform. Copying the cell here changes the next
+    // 021E1E50 conflict pivot even though no movement took place.
+    if (ordinaryAttackCompletesNonActorRoutes && triggerDecision.callFreeCamera) {
         const std::size_t targetIndex = FindPresentationActorIndex(state.previousAction.targetId);
         if (targetIndex < state.presentationActorCount) {
             auto& target = state.presentationActors[targetIndex];
@@ -1867,8 +1880,11 @@ inline constexpr std::int32_t kCameraActorWorldBound = INT32_C(0x6000);
 // point rather than folding it into CompleteActionPresentation, because
 // 0216964C invalidates the in-flight presentation routes.
 [[nodiscard]] inline bool ApplyBactOpcode4fPostTrackingEffects(
-    const std::uint8_t modeMask
+    const TrackingCameraDecision& tracking,
+    const TargetScope targetScope,
+    const std::uint16_t targetId
 ) noexcept {
+    const std::uint8_t modeMask = tracking.bactOpcode4fModeMask;
     // The executed 0x4F instruction belongs to the presentation program that
     // was actually selected for this actor/action occurrence. Direct actor
     // membership, action BACT, and fallback membership can contain different
@@ -1880,6 +1896,27 @@ inline constexpr std::int32_t kCameraActorWorldBound = INT32_C(0x6000);
     }
     if ((modeMask & UINT8_C(0x0c)) != 0) {
         if (!ResetAllPresentationActorsForCameraPlacement()) return false;
+    }
+
+    // Mode 3 is not just a formation reset: 021E7398 -> 021DF874 centers
+    // the selected group in battle space. The direct group spell in solo
+    // combat selects the party (selectors 1, 0x33). With one member both
+    // bounding-box midpoints are the member's own X/Z. Do not move the
+    // presentation cell, or infer a selector for membership/mixed programs.
+    if (modeMask == UINT8_C(0x08) && tracking.source == TriggerSource::action_bact
+        && targetScope == TargetScope::group && targetId < 4) {
+        auto& state = ThreadContext();
+        for (std::size_t i = 0; i < state.presentationActorCount; ++i) {
+            const auto id = state.presentationActors[i].actorId;
+            if (id < 4 && id != targetId) return true;
+        }
+        const auto index = FindPresentationActorIndex(targetId);
+        if (index >= state.presentationActorCount) return false;
+        auto& target = state.presentationActors[index];
+        target.battleWorldX = 0;
+        target.battleWorldZ = 0;
+        target.battleWorldKnown = true;
+        state.nearestNodeCache[index] = {};
     }
     return true;
 }

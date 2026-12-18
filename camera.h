@@ -87,9 +87,25 @@ class camera {
 public:
     using RuntimeSnapshot = dq9::freecam::fast::RuntimeState;
 
+    // Search, observation matching and their replays must use the same policy.
+    // Ordinary battle traces keep the renderer compatibility defaults.
+    class ScopedRow4Search {
+        inline static thread_local bool active = false;
+        const bool previous = active;
+    public:
+        ScopedRow4Search() noexcept { active = true; }
+        ~ScopedRow4Search() { active = previous; }
+        ScopedRow4Search(const ScopedRow4Search&) = delete;
+        ScopedRow4Search& operator=(const ScopedRow4Search&) = delete;
+        static bool enabled() noexcept { return active; }
+    };
+
     static void SetBranchChoice(int actorSlot, bool param5) noexcept;
     static bool BranchPending() noexcept;
     static bool UsedBranchChoice() noexcept;
+    // Bit (2 * actor + param5): same answers to every hypothesis read on
+    // the completed path. Only valid for the exact same camera input.
+    static std::uint32_t EquivalentBranchChoices() noexcept;
     static bool ResolveExternalChoice(int actionIndex, int actorSlot, bool* value) noexcept;
 
     static bool ResetBattle(const CameraPresentationActor *actors, std::size_t actorCount);

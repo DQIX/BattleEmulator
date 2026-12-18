@@ -47,8 +47,8 @@ std::int32_t parsePackedCommand(const std::string_view token) {
 }
 }
 
-void printResult(const Result& r, std::uint64_t seed, std::ostream& os) {
-    os << dumpTable(r.battle, r.gene.data(), r.pastTurns - 1);
+void printResult(const Result& r, std::uint64_t seed, std::ostream& os, bool showPrefix) {
+    os << dumpTable(r.battle, r.gene.data(), showPrefix ? -1 : r.pastTurns - 1);
     os << std::fixed << std::setprecision(3)
        << "GERUNIKKU_SEARCH seed=0x" << std::hex << seed << std::dec
        << " win=" << r.won << " verified=" << r.verified
@@ -115,7 +115,7 @@ Result runRequest(const Player players[4], const std::uint64_t seed,
                   const std::span<const std::int32_t> prefix, const Limits& limits,
                   std::ostream& os) {
     Result result = search(players, seed, prefix, limits);
-    printResult(result, seed, os);
+    printResult(result, seed, os, limits.debugFixedBranches);
     return result;
 }
 
@@ -129,6 +129,7 @@ int runCli(int argc, char* argv[], const Player players[4]) {
         Limits limits;
         limits.milliseconds = debug2 ? 0.0 : std::stod(argv[3]);
         limits.debugCameraCandidates = debug2 || debug3;
+        limits.debugFixedBranches = debug3;
         std::vector<std::int32_t> prefix;
         for (int i = debug2 ? 3 : 4; i < argc; ++i) {
             const std::string_view token(argv[i]);
@@ -141,7 +142,8 @@ int runCli(int argc, char* argv[], const Player players[4]) {
             }
         }
         const Result result = runRequest(players, seed, prefix, limits, std::cout);
-        return !result.validInput || !result.verified ? 1 : debug2 || result.won ? 0 : 2;
+        if (!result.validInput || !result.verified) return 1;
+        return debug2 || (debug3 && limits.milliseconds == 0) || result.won ? 0 : 2;
     } catch (const std::exception& ex) {
         std::cerr << "SEARCH_ERROR " << ex.what() << '\n';
         return 1;
