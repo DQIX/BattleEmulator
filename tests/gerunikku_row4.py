@@ -41,6 +41,11 @@ if len(sys.argv) > 2:
     assert len(re.findall(r'^\d+ +\S', direct, re.MULTILINE)) == len(commands)
     assert 'Searcher:' not in direct and 'observations[' not in direct
 
+# Turn 2: the middle attack rolls zero at RNG 145, breaking the combo.
+# The last attack at RNG 157 deals 9, with no 1.2x bonus.
+broken_combo = run('--debug3', '0x76397e2', '0', '65567', '131134')
+assert any('rngPosition=168 hp=246,402,1854,402 ' in line for line in broken_combo), broken_combo
+
 # Two independent scratch consumers, but only one user check this turn.
 mirror = run('--debug2', '0x3ebb94', '31')
 assert sum(line.startswith('DEBUG_CAMERA_CANDIDATE ') for line in mirror) == 4

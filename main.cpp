@@ -2159,8 +2159,8 @@ int main(int argc, char* argv[]){
 	std::cout << dumpTable(dummy1, gene1, -1) << std::endl;
 #elif DEBUG2 == 2
 	// DEBUG3 が出力した time1 と gene1 をこの2行に貼り付ける。
-	constexpr uint64_t time1 = 0x4d4504d8;
-	constexpr int32_t gene1[350] = {1310751, 1196066, 1138759, 8263, 62, 62, 33, 62, 16418, -1};
+	constexpr uint64_t time1 = 0x76397e2;
+	constexpr int32_t gene1[350] = {65567, 131134, 131134, 1138759, 8263, 62, 62, 16429, -1};
 
 	using BE = BattleEmulator;
 	const camera::ScopedRow4Search row4Search;
@@ -2197,10 +2197,10 @@ int main(int argc, char* argv[]){
 #endif
 
 #ifdef DEBUG3
-	constexpr uint64_t time1 = 0x4d4504d8;
+	constexpr uint64_t time1 = 0x077248ed;
 	constexpr int32_t actions[] = {BattleEmulator::MAGIC_MIRROR, -1};
 	// 共通手の実測結果を順番に記入。例: {2, 1, 0}。0 は次の選択待ち。
-	constexpr int observations[] = {0};
+	constexpr int observations[] = {1, 1, 3, 1x};
 	std::vector<int32_t> prefix(actions, std::find(std::begin(actions), std::end(actions), -1));
 	gerunikku_search::Limits searchLimits;
 	searchLimits.debugFixedBranches = true;

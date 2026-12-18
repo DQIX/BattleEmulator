@@ -27,11 +27,9 @@
 // ゲルニック：両方コメントアウトで DEBUG3 探索。DEBUG2 はどちらか一方を有効にする。
 //#define DEBUG2 1  // 手動指定（従来の time1 / gene1）
 //#define DEBUG2 2  // DEBUG3 が出力した分岐込みの ID を再生
-#if defined(gerunikku) && !defined(OPTIMIZE_MODE) && !defined(DEBUG2)
-#define DEBUG3 1
-#endif
-#if !defined(DEBUG3) && !defined(DEBUG2)
-#define DEBUG2 1
+//#define DEBUG3 1
+//#define DEBUG2 2
+#define  DEBUG3 1
 #endif
 
 #ifdef DEBUG2
@@ -65,5 +63,3 @@ class debug {
 
 };
 
-
-#endif //NEWDIRECTORY_DEBUG_H

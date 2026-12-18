@@ -2,6 +2,7 @@
 // Created by Owner on 2024/02/05.
 //
 
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
 #include <cmath>
@@ -480,6 +481,11 @@ void inline BattleEmulator::resetCombo(uint64_t *NowState) {
 }
 
 double BattleEmulator::processCombo(int32_t Id, double damage, uint64_t *NowState) {
+    // JPN 0x021e83b8: コンボ補正前のダメージが1未満なら連続攻撃をリセット。
+    if (damage < 1.0) {
+        resetCombo(NowState);
+        return 0.0;
+    }
     auto previousAttack = ((*NowState) >> 32) & 0xff;
     auto comboCounter = ((*NowState) >> 40) & 0xf;
     if (previousAttack != 0) {
@@ -761,7 +767,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         DEBUG_COUT2((*position));
         DEBUG_COUT2(counterJ);
         //THIS DEBUG CODE!
-        if ((*position) == 81) { //THIS DEBUG CODE!
+        if ((*position) == 78) { //THIS DEBUG CODE!
             std::cout << "!!" << std::endl;
         }
 #endif
@@ -933,9 +939,9 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         };
 
         auto isGuardableHeroAction = [](const int action) noexcept {
+            // MULTITHRUST resolves 03A1 separately for each randomly selected hit.
             switch (action) {
                 case ATTACK_ALLY:
-                case MULTITHRUST:
                 case MERCURIAL_THRUST:
                 case THUNDER_THRUST:
                 case BEAST_THRUST:
@@ -2220,10 +2226,21 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
                 }
             hasKaisinn = false;
             for (int i = 0; i < attackCount; ++i) {
-                const int hitDefender = hitTargets[i];
+                int hitDefender = hitTargets[i];
                 kaihi = false;
                 kaisinn = false;
-                (*position)++; //0x021ec6f8 不明
+                (*position)++; // max:100, lr: 0x021ec6f8
+                // Earlier hits can kill a preselected target, including the guard.
+                // Re-select from survivors before checking ゲルニックかばう.
+                if (preHP[hitDefender] == 0) {
+                    hitDefender = aliveTargets[lcg::getPercent(position, aliveTargetCount)]; // lr: 0x02156694
+                }
+                const int guard = players[2].guardedBy;
+                if (hitDefender == 2 && (guard == 1 || guard == 3) && preHP[guard] > 0 &&
+                    !players[guard].sleeping && !players[guard].paralysis && !players[guard].inactive) {
+                    (*position)++; // 03A1: max:1, lr: 0x021ea6bc
+                    hitDefender = guard;
+                }
                 if (attackCount == 4) {
                     if (lcg::getPercent(position, 0x2710) < multithrust4KaisinnP) {
                         kaisinn = true;
@@ -2275,8 +2292,11 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
                 preHP[hitDefender] = std::max(0, preHP[hitDefender] - baseDamage);
                 multithrustDamageByTarget[hitDefender] += baseDamage;
                 totalDamage += baseDamage;
-                if (preHP[1] <= 0 && preHP[2] <= 0 && preHP[3] <= 0) {
-                    return totalDamage;
+                if (preHP[hitDefender] == 0) {
+                    // Preserve enemy order for any subsequent target rolls.
+                    const auto end = std::remove(aliveTargets, aliveTargets + aliveTargetCount, hitDefender);
+                    aliveTargetCount = static_cast<int>(end - aliveTargets);
+                    if (aliveTargetCount == 0) return totalDamage;
                 }
             }
             if (hasKaisinn) {
@@ -3114,20 +3134,8 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
 
             baseDamage = FUN_0207564c(position, players[attacker].atk, players[defender].def);
 
-            if (kaihi) {
-                //                if (baseDamage == 0) {
-                //                    (*position)++;//0x021e81a0
-                //                }
-
-                if (!players[0].paralysis && !players[0].sleeping && !players[0].specialCharge && !players[0].inactive) {
-                    (*position)++; //0x021ed7a8
-                }
-                baseDamage = 0;
-            } else if (tate) {
-                //                if (baseDamage == 0) {
-                //                    (*position)++;//0x021e81a0
-                //                }
-
+            if (kaihi || tate) {
+                resetCombo(NowState); // みかわし・盾ガード (JPN 0x021ecff4)
                 if (!players[0].paralysis && !players[0].sleeping && !players[0].specialCharge && !players[0].inactive) {
                     (*position)++; //0x021ed7a8
                 }
@@ -3168,14 +3176,10 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
                     (*position)++; // 0x021e34e8??
                 }
 
-                if (baseDamage != 0) {
-                    tmp = static_cast<double>(baseDamage);
-                    tmp = processCombo(Id & 0xffff, tmp, NowState);
-                    baseDamage = static_cast<int>((tmp));
-
-                    if ((Id & 0xffff) == UPWARD_SLICE && !players[defender].inactive) {
-                        players[defender].inactive = true;
-                    }
+                // 0/1再抽選で0になった場合もコンボ判定を通す。
+                baseDamage = static_cast<int>(processCombo(Id & 0xffff, baseDamage, NowState));
+                if (baseDamage != 0 && (Id & 0xffff) == UPWARD_SLICE && !players[defender].inactive) {
+                    players[defender].inactive = true;
                 }
 
                 if (players[defender].TensionLevel == 4) {
