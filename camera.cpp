@@ -185,6 +185,14 @@ inline void AssertCameraMapping(const int action) noexcept {
         return PlanCurrentActionRoutes(actionIndex);
     }
 
+    // The entry/HUD stack footprints are not observations of this setup.
+    // In search, leave the scratch rows unknown until actually read. Keep
+    // compatibility active so 021E2904 can still mark explicit writes known.
+    if (camera::ScopedRow4Search::enabled()) {
+        ThreadContext().rosterField4Known.fill(false);
+        ThreadContext().rosterField4Assumed.fill(false);
+    }
+
     // overlay_d_25:021E0BB4..021E0C68 performs the current-action 9..11
     // battle-world proximity conflict pass before 021E2850 movement
     // eligibility. In particular, a flag-0x80 actor can deliberately write
@@ -223,9 +231,7 @@ inline void AssertCameraMapping(const int action) noexcept {
             continue;
         }
 
-        // Every live setup has a concrete stack-scratch value here. Production
-        // lifecycle code must therefore keep this slot known; reaching unknown
-        // means the compatibility state was lost earlier and is a hard bug.
+        // Only an eligible participant actually consumes the scratch word.
         if (!RosterField4IsKnown(actorSlot)) {
             bool nonzero{};
             if (!camera::ResolveExternalChoice(actionIndex, static_cast<int>(actorSlot), &nonzero)) return false;

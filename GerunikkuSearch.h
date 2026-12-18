@@ -22,6 +22,10 @@ struct Limits {
     std::vector<int> observedActions;
     std::vector<int> observedDamages;
     bool debugCameraCandidates = false;
+    bool debugFixedBranches = false; // DEBUG3 only: pin explicit packed prefix choices.
+    int debugPasses = 0; // Fixed beam passes keep DEBUG3 observations reproducible.
+    // All histories compatible with the last visible numbered outcome.
+    std::vector<std::vector<std::int32_t>> observedPaths;
 };
 struct Statistics {
     std::uint64_t transitions = 0;
@@ -37,6 +41,12 @@ struct Statistics {
     double firstWinMs = -1.0;
     double elapsedMs = 0.0;
 };
+struct BranchPreview {
+    struct Event { int action; int damage; bool enemy; };
+    std::vector<std::int32_t> path; // Internal choices through T, not user inputs.
+    std::vector<Event> events; // Same T+1 command on each branch, before its camera.
+    int hpAfter = 0;
+};
 struct Result {
     std::array<std::int32_t, 350> gene{};
     BattleResult battle{}; // Always from a fresh whole-prefix + suffix Main replay.
@@ -47,6 +57,7 @@ struct Result {
     int pastTurns = 0;
     int totalTurns = 0;
     int firstUnconfirmedTurn = -1;
+    int commonInput = -1; // T+1, evaluated across every possible T camera.
     int publishedTurns = 0;
     int cameraTurns = 0;
     int riskyTurns = 0;
@@ -59,6 +70,7 @@ struct Result {
     bool capacityLimited = false;
     std::string error;
     std::vector<std::string> cameraDebugRows;
+    std::vector<BranchPreview> branchPreviews;
 };
 
 // The existing encounter profile, not all internal emulator action IDs.

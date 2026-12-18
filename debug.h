@@ -24,7 +24,14 @@
 #define DEBUG_COUT1(x)
 #endif
 
+// DEBUG3: run the Gerunikku search and display the camera branches in dumpTable.
+// Comment this out to return to the single DEBUG2 battle trace.
+#if defined(gerunikku) && !defined(OPTIMIZE_MODE)
+#define DEBUG3 1
+#endif
+#ifndef DEBUG3
 #define DEBUG2 1
+#endif
 
 #ifdef DEBUG2
 #define DEBUG_COUT2(x) std::cout << x << std::endl
@@ -32,8 +39,6 @@
 #define DEBUG_COUT2(x)
 #endif
 
-
-//#define DEBUG3 1
 
 #ifdef DEBUG3
 #define DEBUG_COUT3(x) std::cout << x << std::endl

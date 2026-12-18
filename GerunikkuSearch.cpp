@@ -87,18 +87,20 @@ struct Node {
     std::uint64_t hash = 0;
     std::shared_ptr<const std::vector<State>> alternatives;
     int firstUnconfirmedTurn = -1;
+    int commonInput = -1;
+    int commonPenalty = 0;
     int cameraTurns = 0;
     int observationRequests = 0;
     int riskyTurns = 0;
     int fatalOutcomes = 0;
     bool coverageComplete = true;
 
-    void recordCamera(int turn, int foundTurn, bool choice, bool unresolvedRoots = false) {
+    void recordCamera(int turn, bool choice, bool confirmed, bool unresolvedRoots = false) {
         cameraTurns += choice;
         // Count observation boundaries on this route, not hypotheses or camera
         // replays. An unresolved prefix already awaiting a check is one request.
         const bool needsCheck = choice || (unresolvedRoots && firstUnconfirmedTurn < 0);
-        if (turn < foundTurn || !needsCheck) return;
+        if (confirmed || !needsCheck) return;
         if (firstUnconfirmedTurn < 0) firstUnconfirmedTurn = turn;
         ++observationRequests;
     }
@@ -120,7 +122,8 @@ int safetyTier(const Node& n) noexcept {
     return n.fatalOutcomes != 0 ? 2 : (n.coverageComplete ? 0 : 1);
 }
 auto winningQuality(const Node& n) noexcept {
-    return std::tuple{safetyTier(n), n.observationRequests, n.records, n.equipmentChanges};
+    return std::tuple{safetyTier(n), n.observationRequests, n.records + n.commonPenalty,
+                      n.records, n.equipmentChanges};
 }
 auto queueQuality(const Node& n) noexcept {
     return std::tuple{safetyTier(n), n.observationRequests, n.score, n.records, n.equipmentChanges};
@@ -193,7 +196,6 @@ unsigned diversityClass(const State& s) noexcept {
 class Engine {
     const Player* initial;
     std::uint64_t seed;
-    int foundTurn = 0;
     std::span<const std::int32_t> prefix;
     Limits limits;
     Clock::time_point started = Clock::now();
@@ -227,17 +229,18 @@ class Engine {
         }
         return n.state.players[0].hp > 0 && !allEnemiesDead(n.state);
     }
-    bool candidates(const State& parent, const Command cmd, std::vector<Outcome>& outcomes) {
+    static bool candidates(const State& parent, const Command cmd, std::vector<Outcome>& outcomes,
+                           Statistics& stats) {
         outcomes.clear();
         const int packed = BE::PackHeroAction(cmd.action, cmd.target, cmd.bareHands);
         State prepared, child;
         BE::CameraContinuation continuation;
-        ++out.stats.battlePreparations;
+        ++stats.battlePreparations;
         if (!BE::PrepareSearchTurn(parent, cmd, &prepared, &continuation)) return false;
         const auto finish = [&](const int choice) {
             child = prepared;
-            ++out.stats.transitions;
-            out.stats.cameraReplays += continuation.ready;
+            ++stats.transitions;
+            stats.cameraReplays += continuation.ready;
             return BE::CompleteSearchCamera(&child, continuation, choice);
         };
         if (finish(packed)) {
@@ -258,6 +261,69 @@ class Engine {
             }
         }
         return complete && !outcomes.empty();
+    }
+    void debugBranches() {
+        // Read the verified replay, not a possibly rejected incumbent. The full
+        // conditional gene is for DEBUG3 reproduction only, never normal output.
+        std::ostringstream gene;
+        gene << "DEBUG3_GENE";
+        for (int turn = 0; turn < out.totalTurns; ++turn) {
+            const int packed = out.gene[turn];
+            gene << ' ' << packed;
+            if (BE::HeroCameraActor(packed) < 0) continue;
+            const bool fixed = turn < out.pastTurns && BE::HeroCameraActor(prefix[turn]) >= 0;
+            std::ostringstream row;
+            row << "DEBUG3_BRANCH turn=" << turn + 1 << " fixed=" << fixed
+                << " cameraActor=" << BE::HeroCameraActor(packed)
+                << " cameraParam5=" << BE::HeroCameraParam5(packed) << " packed=" << packed;
+            out.cameraDebugRows.push_back(row.str());
+        }
+        out.cameraDebugRows.push_back(gene.str());
+
+        // Replay just the boundary input without the chosen hypothesis. Use
+        // the search's own exact-state merging, not a separate mask sweep.
+        const int turn = out.firstUnconfirmedTurn;
+        if (turn < 0 || turn >= out.totalTurns || !out.cameraCoverageComplete) return;
+        auto battle = std::make_unique<BattleResult>();
+        const auto previewBranch = [&](const State& after, int packed, const auto& path) {
+            // The camera ran after T's battle records. Only the next battle
+            // can expose its effect. Never use a different input per branch,
+            // and stop before running the next camera (no Cartesian product).
+            auto& preview = out.branchPreviews.emplace_back();
+            preview.path.assign(path.begin(), path.begin() + turn + 1);
+            preview.path.back() = packed;
+            if (out.commonInput > 0 && after.position < 6400) {
+                const int next = out.commonInput;
+                State state = after;
+                BE::CameraContinuation beforeNextCamera;
+                battle->clear();
+                camera::BindRuntimeState(&state.cameraRuntime);
+                BE::Main(&state.position, 1, nullptr, state.players, battle.get(), 0,
+                         nullptr, nullptr, -1, &state.nowState, -1, false, next, false,
+                         nullptr, &beforeNextCamera);
+                camera::UnbindRuntimeState();
+                preview.hpAfter = state.players[0].hp;
+                for (int i = 0; i < battle->position; ++i)
+                    preview.events.push_back({battle->actions[i], battle->damages[i], battle->isEnemy[i] != 0});
+            }
+            std::ostringstream row;
+            row << "DEBUG3_OPTION turn=" << turn + 1 << " selected="
+                << std::equal(preview.path.begin(), preview.path.end(), out.gene.begin())
+                << " cameraActor=" << BE::HeroCameraActor(packed)
+                << " cameraParam5=" << BE::HeroCameraParam5(packed) << " packed=" << packed
+                << " rngPosition=" << after.position << " hp=" << after.players[0].hp;
+            out.cameraDebugRows.push_back(row.str());
+        };
+        if (turn + 1 == out.pastTurns) {
+            out.branchPreviews.reserve(roots.size());
+            for (const auto& n : roots) previewBranch(n.state, n.path[turn], n.path);
+        } else if (BE::HeroCameraActor(out.gene[turn]) >= 0) {
+            Statistics diagnosticStats;
+            const Command input = unpack(out.gene[turn] & ~BE::HERO_CAMERA_BITS);
+            if (!candidates(out.publicationState, input, variantScratch, diagnosticStats)) return;
+            out.branchPreviews.reserve(variantScratch.size());
+            for (const auto& v : variantScratch) previewBranch(v.state, v.packed, out.gene);
+        }
     }
     bool matchesObservation(const Node& n, int throughTurns = -1) {
         if (limits.observedActions.empty() && limits.observedDamages.empty()) return true;
@@ -316,6 +382,7 @@ class Engine {
             out.won = allEnemiesDead(checked) && checked.players[0].hp > 0;
             out.verified = true;
             out.firstUnconfirmedTurn = candidate.firstUnconfirmedTurn;
+            out.commonInput = candidate.commonInput;
             out.cameraTurns = candidate.cameraTurns;
             out.riskyTurns = candidate.riskyTurns;
             out.equipmentChanges = candidate.equipmentChanges;
@@ -337,7 +404,8 @@ class Engine {
         return true;
     }
     bool worse(const Node& a, const Node& b) const {
-        if (protectZero && safetyTier(a) == safetyTier(b) && a.observationRequests == b.observationRequests) {
+        if (protectZero && safetyTier(a) == safetyTier(b) && a.observationRequests == b.observationRequests
+            && a.commonPenalty == b.commonPenalty) {
             if (!b.equipmentChanges && a.equipmentChanges >= 2) return a.records + 3 > b.records;
             if (!a.equipmentChanges && b.equipmentChanges >= 2) return b.records + 3 <= a.records;
         }
@@ -382,8 +450,7 @@ class Engine {
                     && n.alternatives == c.alternatives
                     && safetyTier(n) <= safetyTier(c)
                     && (!c.coverageComplete || n.coverageComplete)
-                    && std::tie(n.observationRequests, n.records, n.equipmentChanges)
-                        <= std::tie(c.observationRequests, c.records, c.equipmentChanges)
+                    && winningQuality(n) <= winningQuality(c)
                     && n.firstUnconfirmedTurn == c.firstUnconfirmedTurn) {
                     ++out.stats.exactDuplicates;
                     return false;
@@ -424,24 +491,36 @@ class Engine {
 
     bool expandCommand(const Node& parent, const Command cmd, const int mode,
                        std::vector<Node>& destination) {
-        bool complete = candidates(parent.state, cmd, variantScratch);
+        bool complete = candidates(parent.state, cmd, variantScratch, out.stats);
         int deaths = 0;
-        const auto countDeaths = [&](const std::vector<Outcome>& outcomes) {
-            for (const auto& v : outcomes) deaths += v.state.players[0].hp <= 0;
+        // The player cannot see the previous camera. Score the SAME move on
+        // every surviving route, with no probabilities assigned to the routes.
+        double worst = 0;
+        const auto assess = [&](const std::vector<Outcome>& outcomes) {
+            for (const auto& v : outcomes) {
+                deaths += v.state.players[0].hp <= 0;
+                if (parent.alternatives)
+                    worst = std::max(worst, estimate(v.state, v.records, 0));
+            }
         };
-        countDeaths(variantScratch);
-        // Unresolved observed roots form the current information set. Check
-        // the next actual input against every root, not just the nominal one.
+        assess(variantScratch);
         if (parent.alternatives) for (const auto& possible : *parent.alternatives) {
-            if (expired()) { complete = false; break; }
+            if (expired() || possible.position >= 6400) { complete = false; break; }
             if (sameState(possible, parent.state)) continue;
             if (possible.players[0].hp <= 0) { ++deaths; continue; }
             if (allEnemiesDead(possible)) continue;
             if (!canSearchCommand(possible, cmd)) { complete = false; continue; }
-            complete = candidates(possible, cmd, alternativeScratch) && complete;
-            countDeaths(alternativeScratch);
+            complete = candidates(possible, cmd, alternativeScratch, out.stats) && complete;
+            assess(alternativeScratch);
         }
         const bool safe = deaths == 0 && complete && parent.coverageComplete;
+        if (parent.alternatives && !safe) return false;
+        std::shared_ptr<std::vector<State>> siblings;
+        if (parent.firstUnconfirmedTurn < 0 && !parent.alternatives && variantScratch.size() > 1) {
+            siblings = std::make_shared<std::vector<State>>();
+            siblings->reserve(variantScratch.size());
+            for (const auto& v : variantScratch) siblings->push_back(v.state);
+        }
         const auto begin = destination.size();
         for (const auto& v : variantScratch) {
             if (v.state.players[0].hp <= 0) continue;
@@ -454,15 +533,20 @@ class Engine {
             child.coverageComplete = parent.coverageComplete && complete;
             child.riskyTurns += !safe;
             child.fatalOutcomes += deaths;
-            child.recordCamera(int(prefix.size()) + parent.depth, foundTurn, v.cameraChoice,
-                               parent.alternatives != nullptr);
-            // Each camera outcome is a new observation/replanning boundary.
-            // Suffix inputs are conditional on observing this child's COMPLETE
-            // state. Do not carry sibling hypotheses through a future fixed
-            // input sequence; the normal dump cannot issue that suffix.
-            child.alternatives.reset();
+            const int turn = int(prefix.size()) + parent.depth;
+            child.recordCamera(turn, v.cameraChoice, false, parent.alternatives != nullptr);
+            if (parent.firstUnconfirmedTurn >= 0 && turn == parent.firstUnconfirmedTurn + 1 && safe) {
+                child.commonInput = v.packed & ~BE::HERO_CAMERA_BITS;
+                // Charge the disadvantage of the worst branch even if the
+                // nominal route subsequently wins very quickly.
+                if (parent.alternatives)
+                    child.commonPenalty = int(std::ceil(worst - estimate(v.state, v.records, 0)));
+            }
+            // Only one common move is issued. Beyond it the plan is conditional
+            // on a new battle observation, not on knowing the hidden camera.
+            child.alternatives = siblings;
             child.hash = bucketHash(child.state);
-            child.score = estimate(child.state, child.records, mode);
+            child.score = estimate(child.state, child.records, mode) + child.commonPenalty;
             if (noiseScale != 0) {
                 std::uint64_t x = child.hash + noiseSalt;
                 x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
@@ -567,7 +651,7 @@ class Engine {
         const int guards = sides * (sides + 1) / 2;
         const int remaining = !turns ? guards : std::min(3 * (turns + sides) - 2 + (sides == 2),
             (3 + sides) * turns - 2 + guards);
-        return n.records + remaining + n.equipmentChanges * .45 + std::max(0, 100 - h.hp) * .018
+        return n.records + n.commonPenalty + remaining + n.equipmentChanges * .45 + std::max(0, 100 - h.hp) * .018
             + (h.confused || h.paralysis ? 4 : 0) - (h.hasMagicMirror ? .5 : 0)
             - n.depth * .04 + p[2].hp * .00015;
     }
@@ -634,11 +718,11 @@ class Engine {
 public:
     Engine(const Player* p, std::uint64_t s, std::span<const std::int32_t> past, Limits l)
         : initial(p), seed(s), prefix(past), limits(l) {
-        foundTurn = std::max(0, l.foundTurn);
         const double budget = std::isfinite(l.milliseconds) && l.milliseconds >= 0
             ? std::min(l.milliseconds, 86400000.0) : 0.0;
         const double reserve = std::min(2.0, std::max(.05, budget * .02));
-        deadline = started + std::chrono::duration_cast<Clock::duration>(
+        deadline = limits.debugPasses > 0 ? Clock::time_point::max()
+            : started + std::chrono::duration_cast<Clock::duration>(
             std::chrono::duration<double, std::milli>(std::max(0.0, budget - reserve)));
         out.gene.fill(-1);
         out.pastTurns = int(prefix.size());
@@ -714,16 +798,30 @@ public:
                 continue;
             }
             if (allEnemiesDead(parent.state) || parent.state.players[0].hp <= 0) continue;
-            const bool complete = candidates(parent.state, unpack(prefix[i]), prefixOutcomes);
+            const bool fixed = limits.debugFixedBranches && (prefix[i] & BE::HERO_CAMERA_BITS) != 0;
+            const int actor = BE::HeroCameraActor(prefix[i]);
+            if (fixed && (actor < 0 || actor >= parent.state.cameraRuntime.presentationActorCount)) {
+                out.validInput = false;
+                out.error = "invalid DEBUG3 camera actor at turn " + std::to_string(i + 1);
+                return std::move(out);
+            }
+            const bool complete = candidates(parent.state, unpack(prefix[i]), prefixOutcomes, out.stats);
             rootCoverageComplete = rootCoverageComplete && complete;
             for (auto it = prefixOutcomes.rbegin(); it != prefixOutcomes.rend(); ++it) {
                 const auto& v = *it;
+                // A pasted choice must be consumed on this specific path.
+                if (fixed && !v.cameraChoice) continue;
                 Node n = parent;
                 n.state = v.state;
                 n.records += v.records;
                 n.equipmentChanges += v.equipmentChanges;
                 n.path[i] = v.packed;
-                n.recordCamera(i, foundTurn, v.cameraChoice);
+                if (!limits.observedPaths.empty() && std::none_of(limits.observedPaths.begin(),
+                        limits.observedPaths.end(), [&](const auto& path) {
+                            return std::equal(path.begin(), path.begin() + std::min(path.size(), std::size_t(i + 1)),
+                                              n.path.begin());
+                        })) continue;
+                n.recordCamera(i, v.cameraChoice, fixed || i < limits.foundTurn);
                 // Prune against the measured history before adding more camera
                 // decisions. No future Cartesian product is ever constructed.
                 if (matchesObservation(n, i + 1)) deferred.push_back({std::move(n), i + 1});
@@ -746,8 +844,10 @@ public:
         for (auto& n : roots) {
             n.rootIndex = int(&n - roots.data());
             n.alternatives = possibilities;
-            // Prefix is observed, but only subsequent observations disambiguate
-            // camera state. Surviving roots remain separate possibilities.
+            // A numbered observation can leave multiple indistinguishable
+            // histories. Keep all of them for another common move.
+            if (possibilities && !limits.observedPaths.empty() && n.firstUnconfirmedTurn < 0)
+                n.recordCamera(int(prefix.size()) - 1, false, false, true);
         }
         if (limits.debugCameraCandidates) {
             for (std::size_t index = 0; index < roots.size(); ++index) {
@@ -757,6 +857,7 @@ public:
                     << " hp=" << n.state.players[0].hp << " row4=";
                 for (int actor = 0; actor < n.state.cameraRuntime.presentationActorCount; ++actor)
                     row << (n.state.cameraRuntime.rosterField4Known[actor]
+                        && !n.state.cameraRuntime.rosterField4Assumed[actor]
                         ? (n.state.cameraRuntime.rosterField4Nonzero[actor] ? '1' : '0') : '?');
                 row << " packed";
                 for (std::size_t i = 0; i < prefix.size(); ++i) row << ' ' << n.path[i];
@@ -786,13 +887,13 @@ public:
             int width = std::min(6, limits.maxBeamWidth);
             int round = 0;
             int repair = 0;
-            while (!expired()) {
+            while (!expired() && (limits.debugPasses <= 0 || round < limits.debugPasses)) {
                 // Start with a small, deep search to secure an incumbent, then
                 // widen and alternate value estimates. Later suffix repair keeps
                 // useful discovered setup but never locks it across root passes.
                 Node start = root;
 
-                if (limits.variant == 0 && !refining
+                if (limits.debugPasses <= 0 && limits.variant == 0 && !refining
                     && (round == 12 || elapsed() >= limits.milliseconds * .3)) {
                     // Preserve a verified zero-swap beam solution unless a
                     // new equipment round trip saves a full boss turn.
@@ -819,8 +920,11 @@ public:
             // The last verified incumbent is deliberately retained on mismatch.
             out.error = "candidate mismatch; retained the last verified incumbent";
         }
-        if (limits.debugCameraCandidates && limits.milliseconds > 0 && out.won) {
+        if (limits.debugFixedBranches && out.verified) {
+            debugBranches();
             out.cameraDebugRows.push_back("observationRequests=" + std::to_string(best.observationRequests));
+        }
+        if (limits.debugCameraCandidates && limits.milliseconds > 0 && out.won) {
             out.cameraDebugRows.push_back("cursorMoves=" + std::to_string(
                 cursorMoves({out.gene.data(), std::size_t(out.totalTurns)})));
         }
@@ -857,6 +961,7 @@ bool sameState(const State& a, const State& b) noexcept {
 }
 Result search(const Player initial[4], std::uint64_t seed,
               std::span<const std::int32_t> prefix, const Limits& limits) {
+    const camera::ScopedRow4Search row4Search;
     return Engine(initial, seed, prefix, limits).run();
 }
 } // namespace gerunikku_search
