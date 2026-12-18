@@ -768,7 +768,9 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         if (result != nullptr && mode == -1) {
             DEBUG_COUT2((*position));
             DEBUG_COUT2(counterJ);
-            if (*position == 78) std::cout << "!!" << std::endl;
+            if (*position == 340) {
+                std::cout << "!!" << std::endl;
+            }
         }
 #endif
         #if defined(gerunikku)
