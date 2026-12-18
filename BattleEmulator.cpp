@@ -1874,55 +1874,49 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
             resetCombo(NowState);
             break;
         }
-        case BattleEmulator::ZAKI: {
-            players[attacker].mp -= 5;
-            (*position)++; // RandIntRange(3,4), lr: 0x0216139c
-            (*position)++; // RandIntRange(6,8), lr: 0x021613b0
-            (*position)++; // max:100, lr: 0x021ec6f8
-            if (targetWasGuardRedirect) {
-                (*position)++; // planned 03A1 target redirect, max:1, lr: 0x021ea6bc
-            }
-            (*position)++; // critical RandInt(10000), threshold 100, lr: 0x02158584
-
-            const int zakiDeathResistance = TargetDeathResistancePercent(defender);
-            const int zakiDeathRoll = lcg::getPercent(position, 100); // lr: 0x02157f58; Death 0でも消費
-            if (zakiDeathResistance > 0 && zakiDeathRoll < 30) {
-                // 成功時だけgeneric physical baseを通す。内部damage値であり、
-                // 武器Lightning倍率は掛からない。
-                baseDamage = FUN_0207564c(position, players[attacker].atk, players[defender].def);
-                (*position)++; // max:100, lr: 0x021e54fc
-                (*position)++; // max:100, lr: 0x021edaf4
-                // 内部damageとは別の死亡side effect。
-                players[defender].hp = 0;
-            } else {
-                baseDamage = 0;
-                (*position)++; // max:100, lr: 0x021edaf4
-            }
-            resetCombo(NowState);
-            break;
-        }
+        case BattleEmulator::ZAKI:
         case BattleEmulator::ZARAKI: {
-            players[attacker].mp -= 10;
+            const bool zaraki = (Id & 0xffff) == ZARAKI;
+            players[attacker].mp -= zaraki ? 10 : 5;
             (*position)++; // RandIntRange(3,4), lr: 0x0216139c
             (*position)++; // RandIntRange(6,8), lr: 0x021613b0
-            (*position)++; // critical RandInt(10000), threshold 100, lr: 0x02158584
+
+            // ザラキは対象処理の前、ザキはかばう処理の後に暴走判定。
+            const auto rollCritical = [position] {
+                return lcg::getPercent(position, 10000) < 100; // lr: 0x02158584
+            };
+            if (zaraki) kaisinn = rollCritical();
             (*position)++; // max:100, lr: 0x021ec6f8
             if (targetWasGuardRedirect) {
                 (*position)++; // planned 03A1 target redirect, max:1, lr: 0x021ea6bc
             }
+            if (!zaraki) kaisinn = rollCritical();
 
-            // Base status value 57 with Death 050 becomes round(28.5)=29.
-            const int zarakiDeathResistance = TargetDeathResistancePercent(defender);
-            const int zarakiDeathRoll = lcg::getPercent(position, 100); // lr: 0x02157f58; Death 0でも消費
-            if (zarakiDeathResistance > 0 && zarakiDeathRoll < 29) {
+            // 暴走でも命中乱数は消費する。完全耐性には効かない。
+            const int deathRoll = lcg::getPercent(position, 100); // lr: 0x02157f58
+            const int threshold = zaraki ? 29 : 30; // てっこうまじん Death 050
+            if (TargetDeathResistancePercent(defender) > 0 && (kaisinn || deathRoll < threshold)) {
                 baseDamage = FUN_0207564c(position, players[attacker].atk, players[defender].def);
+                if (kaisinn) {
+                    const float multiplier = static_cast<float>(lcg::floatRand(position, 1.5, 2.0)); // lr: 0x02075a10
+                    baseDamage = static_cast<int>(baseDamage * multiplier);
+                }
                 (*position)++; // max:100, lr: 0x021e54fc
-                (*position)++; // max:100, lr: 0x021edaf4
                 players[defender].hp = 0;
-            } else {
-                baseDamage = 0;
-                (*position)++; // max:100, lr: 0x021edaf4
             }
+            if (kaisinn) {
+                // 暴走後の怒り判定は即死処理後に残った敵だけが対象。
+                for (int enemy = 1; enemy <= 3; ++enemy) {
+                    const Player& target = players[enemy];
+                    if (!Player::isPlayerAlive(target)) continue;
+                    (*position)++; // max:100, lr: 0x021eb8c8
+                    if (!target.rage && !target.sleeping && !target.paralysis &&
+                        !target.inactive && !target.confused) {
+                        (*position)++; // 怒りの継続ターン, lr: 0x021eb8f0
+                    }
+                }
+            }
+            (*position)++; // max:100, lr: 0x021edaf4
             resetCombo(NowState);
             break;
         }
