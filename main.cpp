@@ -468,6 +468,11 @@ static bool runObservedSearch(const Player players[4], uint64_t seed, std::vecto
 		prefix.assign(plan.gene.begin(), plan.gene.begin() + searchLimits.foundTurn);
 		for (auto& command : prefix) command &= ~BattleEmulator::HERO_CAMERA_BITS;
 		prefix.push_back(plan.commonInput);
+		// Replanning must not lose a shorter win if the forecast was observed.
+		// A different observed row invalidates the entire speculative suffix.
+		searchLimits.incumbentSuffix.clear();
+		if (choice == 1 && plan.won)
+			searchLimits.incumbentSuffix.assign(plan.gene.begin() + prefix.size(), plan.gene.begin() + plan.totalTurns);
 		if (groups.size() > 1) {
 			++index;
 			historyTurns = int(prefix.size());
@@ -2258,7 +2263,7 @@ int main(int argc, char* argv[]){
 	constexpr uint64_t time1 = 0x077248ed;
 	constexpr int32_t actions[] = {BattleEmulator::MAGIC_MIRROR, -1};
 	// 共通手の実測結果を順番に記入。例: {2, 1, 0}。0 は次の選択待ち。
-	constexpr int observations[] = {1, 1, 3, 1};
+	constexpr int observations[] = {0};
 	std::vector<int32_t> prefix(actions, std::find(std::begin(actions), std::end(actions), -1));
 	runObservedSearch(copiedPlayers, time1, std::move(prefix), observations, {}, std::cout, true);
 	return 0;

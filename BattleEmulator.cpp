@@ -965,7 +965,10 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                              const int resolvedSlot = -1) {
             // Same record-producing calls as a full BattleResult, without its
             // 1000-row zero-fill and column writes on every search transition.
-            if (continuation != nullptr) ++continuation->records;
+            if (continuation != nullptr) {
+                assert(continuation->records < int(continuation->events.size()));
+                continuation->events[continuation->records++] = {action, damage, isEnemy};
+            }
             if (mode != -1) return;
             int atkTurn = players[0].AtkBuffTurn > 0 ? players[0].AtkBuffTurn
                 : (players[0].AtkBuffLevel != 0 ? 0 : -1);

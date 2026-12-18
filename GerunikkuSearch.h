@@ -26,6 +26,8 @@ struct Limits {
     int debugPasses = 0; // Fixed beam passes keep DEBUG3 observations reproducible.
     // All histories compatible with the last visible numbered outcome.
     std::vector<std::vector<std::int32_t>> observedPaths;
+    // Previous [1] plan, rechecked from the observed state, never a fixed input.
+    std::vector<std::int32_t> incumbentSuffix;
 };
 struct Statistics {
     std::uint64_t transitions = 0;
@@ -42,7 +44,7 @@ struct Statistics {
     double elapsedMs = 0.0;
 };
 struct BranchPreview {
-    struct Event { int action; int damage; bool enemy; };
+    using Event = BattleEmulator::CameraContinuation::Event;
     std::vector<std::int32_t> path; // Internal choices through T, not user inputs.
     std::vector<Event> events; // Same T+1 command on each branch, before its camera.
     int hpAfter = 0;

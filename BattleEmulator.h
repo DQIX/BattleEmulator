@@ -213,6 +213,9 @@ public:
         std::array<std::uint8_t, actionCapacity> childCounts{};
         std::array<std::uint16_t, actionCapacity> lastChildActionIds{};
         int actionCount = 0;
+        // Battle records visible before this camera, including terminal turns.
+        struct Event { int action; int damage; bool enemy; };
+        std::array<Event, actionCapacity> events{};
         int records = 0;
         int equipmentChanges = 0;
         bool ready = false;
