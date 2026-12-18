@@ -3046,6 +3046,8 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
             resetCombo(NowState);
             break;
         case BattleEmulator::GERUNIKKU_MERAMI:
+            // 同一ターンにメラミは再選択されず、直前の物理攻撃のコンボは切れる。
+            resetCombo(NowState);
             (*position) += 2;
             (*position)++; // 0x021ec6f8
             (*position)++; // 0x02158584
@@ -3071,6 +3073,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
             process7A8(position, baseDamage, players, defender);
             break;
         case BattleEmulator::GERUNIKKU_BAGIMA:
+            resetCombo(NowState);
             (*position) += 2;
             (*position)++; // 0x02158584
             (*position)++; // 0x021ec6f8
@@ -3089,6 +3092,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
             process7A8(position, baseDamage, players, defender);
             break;
         case BattleEmulator::GERUNIKKU_BAGIMA_STRONG:
+            resetCombo(NowState);
             (*position) += 2;
             (*position)++; // 0x021ec6f8
             (*position)++; // 0x02157f58
@@ -3168,8 +3172,15 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
                     (*position)++; // 0x021e34e8??
                 }
 
+                // JPN 0x021ead50: 別行動なら敵グループではなく技IDと対象で連続判定。
+                int comboId = Id & 0xffff;
+#if defined(gerunikku)
+                // ゲルニックの通常攻撃は全スロット不可時の代替技。表示・カメラ用の共通IDは変えない。
+                constexpr int kFallbackAttackId = 2;
+                if (attacker == 2 && comboId == ATTACK_ENEMY) comboId = kFallbackAttackId;
+#endif
                 // 0/1再抽選で0になった場合もコンボ判定を通す。
-                baseDamage = static_cast<int>(processCombo(Id & 0xffff, baseDamage, NowState));
+                baseDamage = static_cast<int>(processCombo(comboId, baseDamage, NowState));
                 if (baseDamage != 0 && (Id & 0xffff) == UPWARD_SLICE && !players[defender].inactive) {
                     players[defender].inactive = true;
                 }
