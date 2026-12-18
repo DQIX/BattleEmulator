@@ -5,6 +5,8 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include <memory>
@@ -18,9 +20,7 @@ using BE = BattleEmulator;
 using State = BE::SearchState;
 using Command = BE::SearchCommand;
 using Clock = std::chrono::steady_clock;
-// Kept identical to the existing gerunikku kScenarioCommands. The FLEE entry
-// remains in the profile, but its known-bad transition is never searched.
-constexpr std::array<Command, 36> profile{{
+constexpr std::array<Command, 34> profile{{
     {BE::MAGIC_MIRROR, -1}, {BE::BUFF, -1}, {BE::PSYCHE_UP_ALLY, -1},
     {BE::DOUBLE_UP, -1}, {BE::MULTITHRUST, 2},
     {BE::ZAKI, 1}, {BE::ZAKI, 3}, {BE::ZARAKI, 1}, {BE::ZARAKI, 3},
@@ -29,11 +29,64 @@ constexpr std::array<Command, 36> profile{{
     {BE::BEAST_THRUST, 1}, {BE::BEAST_THRUST, 2}, {BE::BEAST_THRUST, 3},
     {BE::VITAL_POINT_THRUST, 1}, {BE::VITAL_POINT_THRUST, 2}, {BE::VITAL_POINT_THRUST, 3},
     {BE::MERCURIAL_THRUST, 1}, {BE::MERCURIAL_THRUST, 2}, {BE::MERCURIAL_THRUST, 3},
-    {BE::FLEE_ALLY, -1}, {BE::MIDHEAL, -1}, {BE::MORE_HEAL, -1},
-    {BE::FULLHEAL, -1}, {BE::SPECIAL_MEDICINE, -1}, {BE::MAGIC_WATER, -1},
+    {BE::FLEE_ALLY, -1}, {BE::MIDHEAL, -1}, {BE::HEAL, -1},
+    {BE::SPECIAL_MEDICINE, -1}, {BE::MAGIC_WATER, -1},
     {BE::SAGE_ELIXIR, -1}, {BE::ELFIN_ELIXIR, -1}, {BE::DEFENCE, -1},
-    {BE::DEFENDING_CHAMPION, -1}, {BE::INSULATE, -1}, {BE::GOSPEL_SONG, -1}
+    {BE::DEFENDING_CHAMPION, -1}, {BE::INSULATE, -1}
 }};
+
+bool physical(int action) noexcept {
+    return action == BE::ATTACK_ALLY || action == BE::MULTITHRUST || action == BE::THUNDER_THRUST
+        || action == BE::BEAST_THRUST || action == BE::VITAL_POINT_THRUST || action == BE::MERCURIAL_THRUST;
+}
+
+bool legalSideKills(const State& before, const State& after, Command cmd) noexcept {
+    for (int side : {1, 3}) {
+        if (!before.players[side].hp || after.players[side].hp) continue;
+        if (cmd.action != BE::ZAKI && cmd.action != BE::ZARAKI
+            && cmd.action != BE::THUNDER_THRUST && cmd.action != BE::VITAL_POINT_THRUST) return false;
+        if (cmd.target != side && !(cmd.target == 2 && after.players[2].guardedBy == side)) return false;
+        if (after.players[0].mp >= before.players[0].mp) return false;
+    }
+    return true;
+}
+
+// Score only complete routes. Each menu remembers its own page and row.
+int cursorMoves(std::span<const std::int32_t> path) noexcept {
+    int skill = 0, spell = 0, moves = 0;
+    auto move = [&](int& from, int to) {
+        const int pages = std::abs(from / 4 - to / 4);
+        int row = from % 4;
+        if (pages && &from == &spell && to / 4 == 3) row = 2;
+        if (pages && &from == &skill && to / 4 == 4) row = std::min(row, 2);
+        moves += pages + std::abs(row - to % 4);
+        from = to;
+    };
+    for (int packed : path) {
+        switch (BE::HeroActionId(packed)) {
+            case BE::MERCURIAL_THRUST: move(skill, 2); break;
+            case BE::BEAST_THRUST: move(skill, 3); break;
+            case BE::VITAL_POINT_THRUST: move(skill, 4); break;
+            case BE::THUNDER_THRUST: move(skill, 5); break;
+            case BE::MULTITHRUST: move(skill, 6); break;
+            case BE::DEFENDING_CHAMPION: move(skill, 8); break;
+            case BE::MAGIC_MIRROR: move(skill, 10); break;
+            case BE::PSYCHE_UP_ALLY: move(skill, 16); break;
+            case BE::DOUBLE_UP: move(skill, 18); break;
+            case BE::HEAL: move(spell, 0); break;
+            case BE::BUFF: move(spell, 3); break;
+            case BE::INSULATE: move(spell, 5); break;
+            case BE::MIDHEAL: move(spell, 6); break;
+            case BE::ZAKI: move(spell, 8); break;
+            case BE::ZARAKI: move(spell, 11); break;
+            // Past commands can include spells unavailable to the suffix.
+            case BE::MORE_HEAL: move(spell, 10); break;
+            case BE::FULLHEAL: move(spell, 14); break;
+        }
+    }
+    return moves;
+}
+
 struct Node {
     State state{};
     std::array<std::int32_t, 349> path{};
@@ -150,6 +203,8 @@ class Engine {
     Node root;
     Node best;
     bool haveWin = false;
+    bool refining = false;
+    bool protectZero = false;
     std::vector<Outcome> variantScratch;
     std::vector<Outcome> alternativeScratch;
     std::vector<Node> current;
@@ -246,6 +301,26 @@ class Engine {
             ++out.stats.replayFailures;
             return false;
         }
+        // A status can block re-equipping, then clear before the hero acts.
+        // Check the actual attack and equipment events, not just command bits.
+        bool bare = false;
+        int heroTurn = -1;
+        for (int i = 0; i < result.position; ++i) {
+            if (result.equipmentChange[i]) bare = result.equipmentChange[i] == 2;
+            if (result.turns[i] < int(prefix.size())) continue;
+            if (!result.isEnemy[i]) {
+                heroTurn = result.turns[i];
+                if (bare && physical(result.actions[i])) return false;
+            } else if (result.actions[i] == BE::DOUBLE_EDGED_SLASH && result.damages[i] >= 4) {
+                // Recoil is not a legal finisher, even on a turn with a thrust.
+                const auto& hp = result.actorIndex[i] == 1 ? result.enemyHpA : result.enemyHpB;
+                if (result.damages[i] / 4 >= hp[i]) return false;
+                if (heroTurn != result.turns[i]) continue;
+                int next = i + 1;
+                while (next < result.position && result.turns[next] == heroTurn) ++next;
+                if ((next == result.position ? checked.players[result.actorIndex[i]].hp : hp[next]) == 0) return false;
+            }
+        }
         if (keep) {
             out.gene = gene;
             out.battle = result;
@@ -274,11 +349,21 @@ class Engine {
         }
         return true;
     }
+    bool worse(const Node& a, const Node& b) const {
+        if (protectZero && safetyTier(a) == safetyTier(b)) {
+            if (!b.equipmentChanges && a.equipmentChanges >= 2) return a.records + 3 > b.records;
+            if (!a.equipmentChanges && b.equipmentChanges >= 2) return b.records + 3 <= a.records;
+        }
+        return winningQuality(a) > winningQuality(b);
+    }
     void consider(const Node& n) {
         const bool win = allEnemiesDead(n.state);
         if (win) {
             if (n.state.players[0].hp <= 0) return;
-            if (haveWin && winningQuality(n) >= winningQuality(best)) return;
+            if (haveWin && worse(n, best)) return;
+            if (haveWin && winningQuality(n) == winningQuality(best)
+                && cursorMoves({n.path.data(), prefix.size() + n.depth})
+                    >= cursorMoves({out.gene.data(), std::size_t(out.totalTurns)})) return;
             if (!replay(n, true)) return;
             if (!haveWin) out.stats.firstWinMs = elapsed();
             haveWin = true;
@@ -345,9 +430,8 @@ class Engine {
     }
     bool costBound(const Node& n) const {
         if (!haveWin) return false;
-        if (safetyTier(n) != safetyTier(best)) return safetyTier(n) > safetyTier(best);
-        // Record/equipment costs are monotone. Turn count is NOT a bound.
-        return std::tie(n.records, n.equipmentChanges) >= std::tie(best.records, best.equipmentChanges);
+        // A nonterminal path still needs at least one more battle record.
+        return worse(n, best) || winningQuality(n) == winningQuality(best);
     }
 
     bool expandCommand(const Node& parent, const Command cmd, const int mode,
@@ -370,8 +454,9 @@ class Engine {
             countDeaths(alternativeScratch);
         }
         const bool safe = deaths == 0 && complete && parent.coverageComplete;
+        const auto begin = destination.size();
         for (const auto& v : variantScratch) {
-            if (v.state.players[0].hp <= 0) continue;
+            if (v.state.players[0].hp <= 0 || !legalSideKills(parent.state, v.state, cmd)) continue;
             Node child = parent;
             child.state = v.state;
             child.path[prefix.size() + parent.depth] = v.packed;
@@ -401,7 +486,35 @@ class Engine {
             }
             destination.push_back(std::move(child));
         }
-        return safe && !variantScratch.empty();
+        return safe && destination.size() != begin;
+    }
+
+    bool expand(const Node& parent, int mode) {
+        ++out.stats.expanded;
+        const std::size_t begin = children.size();
+        bool haveSafeCommand = false;
+        bool sweepComplete = true;
+        const auto& p = parent.state.players;
+        const bool unarmed = p[0].defaultATK != initial[0].defaultATK;
+        for (Command cmd : profile) {
+            if (expired()) { sweepComplete = false; break; }
+            if (!canSearchCommand(parent.state, cmd)) continue;
+            haveSafeCommand = expandCommand(parent, cmd, mode, children) || haveSafeCommand;
+            // A defence buff can change RNG use in the self/target damage
+            // helper. Allow at most one unequip/reequip pair in the suffix.
+            if (!unarmed && (parent.equipmentChanges >= 4
+                || parent.equipmentChanges != roots[parent.rootIndex].equipmentChanges
+                || (refining && p[0].BuffLevel <= 0 && (cmd.target < 1 || p[cmd.target].BuffLevel <= 0)))) continue;
+            cmd.bareHands = true;
+            if (canSearchCommand(parent.state, cmd))
+                haveSafeCommand = expandCommand(parent, cmd, mode, children) || haveSafeCommand;
+        }
+        // An unsafe fallback is admissible only after all other inputs were checked.
+        if (haveSafeCommand || !sweepComplete)
+            children.erase(std::remove_if(children.begin() + begin, children.end(),
+                [&](const Node& n) { return n.riskyTurns > parent.riskyTurns; }), children.end());
+        for (std::size_t i = begin; i < children.size(); ++i) consider(children[i]);
+        return sweepComplete;
     }
 
     void beam(const Node& start, int width, int mode, bool diverse, bool allRoots = true) {
@@ -414,27 +527,7 @@ class Engine {
             for (const Node& parent : current) {
                 if (!room(parent)) continue;
                 if (costBound(parent)) { ++out.stats.boundPruned; continue; }
-                ++out.stats.expanded;
-                const std::size_t begin = children.size();
-                bool haveSafeCommand = false;
-                bool sweepComplete = true;
-                for (const Command base : profile) {
-                    for (const bool bare : {false, true}) {
-                        if (expired()) { sweepComplete = false; break; }
-                        const Command cmd{base.action, base.target, bare};
-                        if (!canSearchCommand(parent.state, cmd)) continue;
-                        haveSafeCommand = expandCommand(parent, cmd, mode, children) || haveSafeCommand;
-                        if (expired()) { sweepComplete = false; break; }
-                    }
-                    if (!sweepComplete) break;
-                }
-                // An unsafe fallback is admissible only after all other inputs
-                // were checked. Keep completed SAFE work even on deadline.
-                if (haveSafeCommand || !sweepComplete)
-                    children.erase(std::remove_if(children.begin() + begin, children.end(),
-                        [&](const Node& n) { return n.riskyTurns > parent.riskyTurns; }), children.end());
-                for (std::size_t i = begin; i < children.size(); ++i) consider(children[i]);
-                if (!sweepComplete) return;
+                if (!expand(parent, mode)) return;
                 const std::size_t capacity = std::max(32, width * 4);
                 if (children.size() > capacity) {
                     std::nth_element(children.begin(), children.begin() + capacity, children.end(),
@@ -446,6 +539,73 @@ class Engine {
                 [&](const Node& n) { return !room(n) || costBound(n); }), children.end());
             if (children.empty()) return;
             select(width, diverse);
+        }
+    }
+
+    // Optimistic attack envelope: with t actions left, try attacking now,
+    // raising tension, or trading an action for Double Up. This is a queue
+    // ordering heuristic, not a damage bound (criticals and misses matter).
+    using Damage = std::array<std::array<int, 5>, 2>;
+    std::array<Damage, 8> damage{};
+    void planDamage() {
+        constexpr double power[] = {1, 1.5, 2.5, 4, 6};
+        const int weapon = initial[0].defaultATK;
+        for (int t = 1; t < int(damage.size()); ++t) {
+            const auto& prev = damage[t - 1];
+            for (int buff : {0, 1}) {
+                const double hit = (weapon * (buff ? .375 : .25) - initial[2].def * .125);
+                for (int level = 0; level <= 4; ++level) {
+                    const int thrust = int((hit * power[level] + 5 * level) * 4 * 1.25 * 1.025);
+                    const int thunder = int(weapon * power[level] + 5 * level);
+                    damage[t][buff][level] = std::max({prev[buff][0] + std::max(thrust, thunder),
+                        prev[buff][std::min(4, level + 1)], prev[1][level]});
+                }
+            }
+        }
+    }
+    double priority(const Node& n) const {
+        const auto& p = n.state.players;
+        const auto& h = p[0];
+        const int sides = (p[1].hp > 0) + (p[3].hp > 0);
+        int turns = 0;
+        while (turns < int(damage.size()) - 1
+               && damage[turns][h.AtkBuffLevel > 0][h.TensionLevel] < p[2].hp) ++turns;
+        // Each surviving guard adds a record per turn, the boss adds two.
+        // Compare clearing the guards first with finishing the boss first.
+        const int guards = sides * (sides + 1) / 2;
+        const int remaining = !turns ? guards : std::min(3 * (turns + sides) - 2 + (sides == 2),
+            (3 + sides) * turns - 2 + guards);
+        return n.records + remaining + n.equipmentChanges * .45 + std::max(0, 100 - h.hp) * .018
+            + (h.confused || h.paralysis ? 4 : 0) - (h.hasMagicMirror ? .5 : 0)
+            - n.depth * .04 + p[2].hp * .00015;
+    }
+    void bestFirst() {
+        ++out.stats.passes;
+        planDamage();
+        using Rank = std::pair<int, double>;
+        std::multimap<Rank, Node> pending;
+        std::unordered_set<std::uint64_t> visited;
+        const std::size_t capacity = std::min(4096, limits.maxBeamWidth * 32);
+        for (const Node& n : roots) pending.emplace(Rank{safetyTier(n), priority(n)}, n);
+        while (!pending.empty() && !expired()) {
+            auto entry = pending.extract(pending.begin());
+            const Node& parent = entry.mapped();
+            if (!room(parent) || costBound(parent)) continue;
+            // Approximate diversity filter for this pass only. The beam keeps
+            // full state equality, including every camera hypothesis.
+            if (parent.depth && !visited.insert(parent.hash ^ diversityClass(parent.state)).second) continue;
+            children.clear();
+            if (!expand(parent, 0)) return;
+            for (auto& n : children) {
+                if (!room(n) || costBound(n) || visited.contains(n.hash ^ diversityClass(n.state))) continue;
+                const Rank rank{safetyTier(n), priority(n)};
+                if (pending.size() == capacity) {
+                    auto last = std::prev(pending.end());
+                    if (last->first <= rank) continue;
+                    pending.erase(last);
+                }
+                pending.emplace(rank, std::move(n));
+            }
         }
     }
 
@@ -643,6 +803,14 @@ public:
                 // useful discovered setup but never locks it across root passes.
                 Node start = root;
 
+                if (limits.variant == 0 && !refining
+                    && (round == 12 || elapsed() >= limits.milliseconds * .3)) {
+                    // Preserve a verified zero-swap beam solution unless a
+                    // new equipment round trip saves a full boss turn.
+                    refining = true;
+                    protectZero = !haveWin || out.battle.equipmentChanges == 0;
+                    bestFirst();
+                }
                 if (limits.variant == 0 && round >= 6) {
                     noiseSalt = std::uint64_t(round + 1) * 0x9e3779b97f4a7c15ULL;
                     noiseScale = 2.0 + (round % 5);
@@ -662,6 +830,9 @@ public:
             // The last verified incumbent is deliberately retained on mismatch.
             out.error = "candidate mismatch; retained the last verified incumbent";
         }
+        if (limits.debugCameraCandidates && limits.milliseconds > 0 && out.won)
+            out.cameraDebugRows.push_back("cursorMoves=" + std::to_string(
+                cursorMoves({out.gene.data(), std::size_t(out.totalTurns)})));
         out.stats.elapsedMs = elapsed();
         if (!rootCoverageComplete)
             out.error = "root camera coverage incomplete; acquire more observations before selecting another input";
@@ -674,15 +845,14 @@ std::span<const Command> commandProfile() noexcept { return profile; }
 bool canSearchCommand(const State& s, Command c) noexcept {
     c.action = BE::HeroActionId(c.action);
     if (c.action == BE::FLEE_ALLY) return false; // Known unfaithful pre-action skip, NOT a legal-set edit.
-    if (c.bareHands && (c.action == BE::MULTITHRUST || c.action == BE::THUNDER_THRUST
-        || c.action == BE::BEAST_THRUST || c.action == BE::VITAL_POINT_THRUST
-        || c.action == BE::MERCURIAL_THRUST)) return false;
+    if (c.bareHands && physical(c.action)) return false;
     if ((s.players[0].confused || s.players[0].paralysis) && c.action != BE::ATTACK_ALLY) return false;
     bool member = false;
     for (Command p : profile) if (p.action == c.action && p.target == c.target) { member = true; break; }
     if (!member || !BE::IsHeroCommandSelectable(s, c)) return false;
     // The legacy selector's default=true omits these execution costs. Do not
     // exploit negative MP; no changes to the emulator or action ownership.
+    if (c.action == BE::HEAL && s.players[0].mp < 2) return false;
     if (c.action == BE::THUNDER_THRUST && s.players[0].mp < 8) return false;
     if (c.action == BE::DEFENDING_CHAMPION && s.players[0].mp < 3) return false;
     return true;

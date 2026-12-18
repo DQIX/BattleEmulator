@@ -2025,7 +2025,7 @@ int main(int argc, char* argv[]){
 
 #endif
 
-#ifdef DEBUG2
+#if defined(DEBUG2) && !defined(DEBUG3)
 	//THIS DEBUG CODE!
 	//THIS DEBUG CODE
 	//0x3f1b3c6c: 30, 62, 33, 37, 49, 62, 62, 62, 37, 33, 34,
@@ -2104,42 +2104,14 @@ int main(int argc, char* argv[]){
 #endif
 
 #ifdef DEBUG3
-	uint64_t time1 = 0x4d4504d8;
-
-	auto counter = 0;
-	int actions[350] = {0};
-	actions[counter++] = BattleEmulator::MAGIC_MIRROR;
-	//actions[counter++] = BattleEmulator::PSYCHE_UP_ALLY;
-	actions[counter] = -1;
-
+	constexpr uint64_t time1 = 0x4d4504d8;
+	// Paste a packed branch from --debug3 here, keeping the -1 terminator.
+	constexpr int actions[350] = {BattleEmulator::MAGIC_MIRROR, -1};
 	gerunikku_search::Limits searchLimits;
-	searchLimits.milliseconds = 1500.0;
-	searchLimits.initialPosition = 1;
-	searchLimits.maxBeamWidth = 96;
-	searchLimits.maxSuffixTurns = 64;
-	searchLimits.variant = 0;
-
+	searchLimits.debugCameraCandidates = true;
 	std::stringstream ss;
-	SearchRequest(copiedPlayers, time1, actions, false, ss, searchLimits);
-
-	if(true){
-		SearchRequest(copiedPlayers, time1+1, actions, false, ss, searchLimits);
-		ss << std::endl;
-
-		SearchRequest(copiedPlayers, time1+2, actions, false, ss, searchLimits);
-		ss << std::endl;
-
-		SearchRequest(copiedPlayers, time1+6, actions, false, ss, searchLimits);
-		ss << std::endl;
-
-		SearchRequest(copiedPlayers, time1+10, actions, false, ss, searchLimits);
-		ss << std::endl;
-
-
-		SearchRequest(copiedPlayers, time1+40, actions, false, ss, searchLimits);
-		ss << std::endl;
-
-		SearchRequest(copiedPlayers, time1+70, actions, false, ss, searchLimits);
+	for (int offset : {0, 1, 2, 6, 10, 40, 70}) {
+		SearchRequest(copiedPlayers, time1 + offset, actions, false, ss, searchLimits);
 		ss << std::endl;
 	}
 
