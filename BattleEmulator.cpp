@@ -1031,6 +1031,20 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
             return enemyDamageIsTracked(action) ? validateDamage(damage) : 0;
         };
 
+        // FUN_02159d0c checks the acting combatant before FUN_0215b174 ticks
+        // durations. Our combined counter reaches 0 on the first recovery roll.
+        auto postStatBuff = [&](int actor, int &level, int &turns, std::uint16_t child) {
+            if (level == 0 || --turns > 0) return;
+            // Strict table value > RandInt(100)/100: .625, .75, .875, 1.
+            constexpr int thresholds[] = {63, 75, 88, 100};
+            const int threshold = thresholds[std::min(-turns, 3)];
+            if (lcg::getPercent(position, 100) < threshold) {
+                level = 0;
+                RecalculateBuff(players, actor);
+                AppendLastActionPresentationChildSlot1(child);
+            }
+        };
+
         auto postEnemyAction = [&](const int actor) {
             const bool mirrorRecoveryWasActive = players[actor].hasMagicMirror &&
                                                  players[actor].MagicMirrorRecoveryTurn > 0;
@@ -1056,6 +1070,10 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                         );
                     }
                 }
+                // Kabuff expires on the recipient's own actions (LR 0215a8a8),
+                // including Whipping Boy and a failed cast due to insufficient MP.
+                postStatBuff(actor, players[actor].BuffLevel, players[actor].BuffTurns,
+                             dq9::freecam::fast::metadata::kDefenseRecoveryPresentationChildActionId);
             }
             if (players[actor].rage) {
                 --players[actor].rageTurns;
@@ -1240,27 +1258,10 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                     }
                                 }
 
-                                --players[0].AtkBuffTurn;
-                                if (players[0].AtkBuffLevel != 0 && players[0].AtkBuffTurn <= 0) {
-                                    constexpr int probability[4] = {62, 75, 87, 100};
-                                    const int probability1 = probability[std::abs(players[0].AtkBuffTurn)];
-                                    const int probability2 = lcg::getPercent(position, 100); // lr: 0x0215a804
-                                    if (probability1 >= probability2 + (probability1 == 75 ? 1 : 0)) {
-                                        players[0].AtkBuffLevel = 0;
-                                        RecalculateBuff(players, 0);
-                                    }
-                                }
-
-                                --players[0].BuffTurns;
-                                if (players[0].BuffLevel != 0 && players[0].BuffTurns <= 0) {
-                                    constexpr int probability[4] = {62, 75, 87, 100};
-                                    const int probability1 = probability[std::abs(players[0].BuffTurns)];
-                                    const int probability2 = lcg::getPercent(position, 100); // lr: 0x0215a8a8
-                                    if (probability1 >= probability2 + (probability1 == 75 ? 1 : 0)) {
-                                        players[0].BuffLevel = 0;
-                                        RecalculateBuff(players, 0);
-                                    }
-                                }
+                                postStatBuff(0, players[0].AtkBuffLevel, players[0].AtkBuffTurn,
+                                             dq9::freecam::fast::metadata::kAttackRecoveryPresentationChildActionId);
+                                postStatBuff(0, players[0].BuffLevel, players[0].BuffTurns,
+                                             dq9::freecam::fast::metadata::kDefenseRecoveryPresentationChildActionId);
 
                                 if (players[0].magicResistanceLevel != 0) {
                                     --players[0].magicResistanceTurns;
@@ -1816,9 +1817,12 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
             const int thunderSelectorRoll = lcg::getPercent(position, 2); // lr: 0x021d9f48
             const bool thunderSelectorSucceeded = thunderSelectorRoll == 0;
             if (thunderSelectorSucceeded) {
-                tmp = OffensivePower * lcg::floatRand(position, 0.95, 1.05);
-                // Selector 45's success-side float RNG is consumed even when the hit was
-                // already blocked. Weapon-element resistance is not applied to this direct result.
+                // JPN 021d9f14 returns an integer *before* the tension multiplier.
+                // NextRandomFloatBetween still runs on a blocked selector success.
+                const auto top = static_cast<std::uint32_t>(lcg::getTop32(position));
+                const float unit = static_cast<float>(top / 4294967295.0);
+                const float factor = (1.05f - 0.95f) * unit + 0.95f;
+                tmp = static_cast<int>(OffensivePower * factor);
                 if (players[attacker].TensionLevel != 0) {
                     tmp *= Ally_TensionTable[players[attacker].TensionLevel - 1];
                     tmp += players[attacker].TensionLevel * Ally_TensionLevel;
@@ -1828,9 +1832,12 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
                 kaihi = true;
             }
 
-            // Tension is consumed by the attempted physical action even when its selector
-            // or the ordinary physical avoidance path makes the final damage zero.
-            players[attacker].TensionLevel = 0;
+            // Tension is consumed even on a miss. 021edd0c queues its slot-1 result.
+            if (players[attacker].TensionLevel != 0) {
+                AppendLastActionPresentationChildSlot1(
+                    dq9::freecam::fast::metadata::kTensionReleasePresentationChildActionId);
+                players[attacker].TensionLevel = 0;
+            }
 
             if (kaihi) {
                 baseDamage = 0;
@@ -3671,12 +3678,10 @@ void BattleEmulator::ProcessRage(int *position, int baseDamage, Player players[4
     int hp_after  = preHP[defender] - baseDamage;
     int maxHp     = players[defender].maxHp;
 
-    if (hp_after < 0) {
-        hp_after = 0;
-    }
+    // ApplyDamage's KO result bypasses both threshold checks (JPN 021db77c).
+    // Critical-hit checks on the surviving enemies are handled by the caller.
+    if (hp_after <= 0) return;
 
-    //    if (percent1 < 0.5) {
-    //        if (percent >= 0.5) {
     if (hp_after * 2 < maxHp) {
         if (hp_before * 2 >= maxHp) {
             if (!players[defender].rage) {

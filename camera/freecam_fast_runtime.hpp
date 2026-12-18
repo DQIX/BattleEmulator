@@ -205,6 +205,10 @@ static_assert(CameraPlacementSequence(UINT16_C(24)) == UINT8_C(0x09));
 // - 944 / 0x03B0: stored at overlay_d_25:0215DB54 by FUN_0215DA50 when
 //   actorSnapshot[0x27] (slot-1 child count) is nonzero.
 inline constexpr std::uint16_t kMagicMirrorRecoveryPresentationChildActionId = UINT16_C(451);
+// Slot-1 message IDs, not battle commands: JPN 0215a858, 0215a8fc, 021edcb0.
+inline constexpr std::uint16_t kAttackRecoveryPresentationChildActionId = UINT16_C(0x1ce);
+inline constexpr std::uint16_t kDefenseRecoveryPresentationChildActionId = UINT16_C(0x1cf);
+inline constexpr std::uint16_t kTensionReleasePresentationChildActionId = UINT16_C(0x1f1);
 inline constexpr std::uint16_t kSlot1CleanupPresentationActionId = UINT16_C(944);
 
 static_assert(PresentationType(kMagicMirrorRecoveryPresentationChildActionId) == 2);

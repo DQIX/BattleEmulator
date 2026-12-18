@@ -79,6 +79,21 @@ assert any('hp=89,0,1854,399 mp=134 ' in line for line in lines), lines
 assert any(re.match(r'^8 +\?Zaraki +B +Bagima +Merami +Kabuff +0 +21 +51 ', line)
            for line in lines), lines
 
+# geru2.dsm: T8 uses #610 for the strike, #631 for A's Kabuff recovery,
+# then #633 for Merami. A KO must not roll the victim's HP-threshold rage.
+movie2 = ['65567', '65598', '65569', '65598', '65586', '65586', '65574', '90157', '73753']
+for turn, position in enumerate([75, 154, 237, 325, 405, 495, 586, 660, 732], 1):
+    lines = run('--debug3', '0x075c1d2d', '0', *movie2[:turn])
+    summary = next(line for line in lines if line.startswith('GERUNIKKU_SEARCH '))
+    assert f'rngPosition={position} ' in summary, (turn, lines)
+    if turn == 8:
+        assert 'hp=119,402,1854,0 mp=146 ' in summary, lines
+        assert any(re.match(r'^8 +Issenn Thrust +B +Whipping Boy +Merami +magic mirror +780 +0 +0 +0 ', line)
+                   for line in lines), lines
+assert 'hp=42,332,1854,0 mp=146 ' in summary, lines
+assert any(re.match(r'^9 +Attack +A +Bagima +Merami +Attack +70 +25 +52 +0 ', line)
+           for line in lines), lines
+
 # Hero first: two independent scratch consumers, but only one user check this turn.
 mirror = run('--debug2', '0x3ebb94', '31')
 assert sum(line.startswith('DEBUG_CAMERA_CANDIDATE ') for line in mirror) == 4
