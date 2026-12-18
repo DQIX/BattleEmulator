@@ -20,7 +20,7 @@ using BE = BattleEmulator;
 using State = BE::SearchState;
 using Command = BE::SearchCommand;
 using Clock = std::chrono::steady_clock;
-constexpr std::array<Command, 34> profile{{
+constexpr std::array<Command, 37> profile{{
     {BE::MAGIC_MIRROR, -1}, {BE::BUFF, -1}, {BE::PSYCHE_UP_ALLY, -1},
     {BE::DOUBLE_UP, -1}, {BE::MULTITHRUST, 2},
     {BE::ZAKI, 1}, {BE::ZAKI, 3}, {BE::ZARAKI, 1}, {BE::ZARAKI, 3},
@@ -29,7 +29,8 @@ constexpr std::array<Command, 34> profile{{
     {BE::BEAST_THRUST, 1}, {BE::BEAST_THRUST, 2}, {BE::BEAST_THRUST, 3},
     {BE::VITAL_POINT_THRUST, 1}, {BE::VITAL_POINT_THRUST, 2}, {BE::VITAL_POINT_THRUST, 3},
     {BE::MERCURIAL_THRUST, 1}, {BE::MERCURIAL_THRUST, 2}, {BE::MERCURIAL_THRUST, 3},
-    {BE::FLEE_ALLY, -1}, {BE::MIDHEAL, -1}, {BE::HEAL, -1},
+    {BE::FLEE_ALLY, -1}, {BE::HEAL, -1}, {BE::MIDHEAL, -1},
+    {BE::MORE_HEAL, -1}, {BE::FULLHEAL, -1}, {BE::GOSPEL_SONG, -1},
     {BE::SPECIAL_MEDICINE, -1}, {BE::MAGIC_WATER, -1},
     {BE::SAGE_ELIXIR, -1}, {BE::ELFIN_ELIXIR, -1}, {BE::DEFENCE, -1},
     {BE::DEFENDING_CHAMPION, -1}, {BE::INSULATE, -1}
@@ -38,17 +39,6 @@ constexpr std::array<Command, 34> profile{{
 bool physical(int action) noexcept {
     return action == BE::ATTACK_ALLY || action == BE::MULTITHRUST || action == BE::THUNDER_THRUST
         || action == BE::BEAST_THRUST || action == BE::VITAL_POINT_THRUST || action == BE::MERCURIAL_THRUST;
-}
-
-bool legalSideKills(const State& before, const State& after, Command cmd) noexcept {
-    for (int side : {1, 3}) {
-        if (!before.players[side].hp || after.players[side].hp) continue;
-        if (cmd.action != BE::ZAKI && cmd.action != BE::ZARAKI
-            && cmd.action != BE::THUNDER_THRUST && cmd.action != BE::VITAL_POINT_THRUST) return false;
-        if (cmd.target != side && !(cmd.target == 2 && after.players[2].guardedBy == side)) return false;
-        if (after.players[0].mp >= before.players[0].mp) return false;
-    }
-    return true;
 }
 
 // Score only complete routes. Each menu remembers its own page and row.
@@ -79,7 +69,6 @@ int cursorMoves(std::span<const std::int32_t> path) noexcept {
             case BE::MIDHEAL: move(spell, 6); break;
             case BE::ZAKI: move(spell, 8); break;
             case BE::ZARAKI: move(spell, 11); break;
-            // Past commands can include spells unavailable to the suffix.
             case BE::MORE_HEAL: move(spell, 10); break;
             case BE::FULLHEAL: move(spell, 14); break;
         }
@@ -99,9 +88,20 @@ struct Node {
     std::shared_ptr<const std::vector<State>> alternatives;
     int firstUnconfirmedTurn = -1;
     int cameraTurns = 0;
+    int observationRequests = 0;
     int riskyTurns = 0;
     int fatalOutcomes = 0;
     bool coverageComplete = true;
+
+    void recordCamera(int turn, int foundTurn, bool choice, bool unresolvedRoots = false) {
+        cameraTurns += choice;
+        // Count observation boundaries on this route, not hypotheses or camera
+        // replays. An unresolved prefix already awaiting a check is one request.
+        const bool needsCheck = choice || (unresolvedRoots && firstUnconfirmedTurn < 0);
+        if (turn < foundTurn || !needsCheck) return;
+        if (firstUnconfirmedTurn < 0) firstUnconfirmedTurn = turn;
+        ++observationRequests;
+    }
 };
 Command unpack(int packed) noexcept {
     return {BE::HeroActionId(packed) | (packed & BE::HERO_CAMERA_BITS), BE::HeroTargetId(packed), BE::HeroBareHands(packed)};
@@ -114,17 +114,16 @@ struct Outcome {
     int equipmentChanges;
 };
 
-// Safety is a feasibility tier, not a turn/camera-count objective. Among paths
-// in the same tier, only actual BattleResult records and equipment changes
-// rank wins. Unknown branch probabilities are never treated as uniform odds.
+// Among equally safe wins, prefer fewer user checks before comparing records.
+// Unknown branch probabilities are never treated as uniform odds.
 int safetyTier(const Node& n) noexcept {
     return n.fatalOutcomes != 0 ? 2 : (n.coverageComplete ? 0 : 1);
 }
 auto winningQuality(const Node& n) noexcept {
-    return std::tuple{safetyTier(n), n.records, n.equipmentChanges};
+    return std::tuple{safetyTier(n), n.observationRequests, n.records, n.equipmentChanges};
 }
 auto queueQuality(const Node& n) noexcept {
-    return std::tuple{safetyTier(n), n.score, n.records, n.equipmentChanges};
+    return std::tuple{safetyTier(n), n.observationRequests, n.score, n.records, n.equipmentChanges};
 }
 // This is only a hash bucket selector. FULL semantic equality, including the
 // complete camera snapshot, is required before dropping a duplicate.
@@ -304,22 +303,10 @@ class Engine {
         // A status can block re-equipping, then clear before the hero acts.
         // Check the actual attack and equipment events, not just command bits.
         bool bare = false;
-        int heroTurn = -1;
         for (int i = 0; i < result.position; ++i) {
             if (result.equipmentChange[i]) bare = result.equipmentChange[i] == 2;
-            if (result.turns[i] < int(prefix.size())) continue;
-            if (!result.isEnemy[i]) {
-                heroTurn = result.turns[i];
-                if (bare && physical(result.actions[i])) return false;
-            } else if (result.actions[i] == BE::DOUBLE_EDGED_SLASH && result.damages[i] >= 4) {
-                // Recoil is not a legal finisher, even on a turn with a thrust.
-                const auto& hp = result.actorIndex[i] == 1 ? result.enemyHpA : result.enemyHpB;
-                if (result.damages[i] / 4 >= hp[i]) return false;
-                if (heroTurn != result.turns[i]) continue;
-                int next = i + 1;
-                while (next < result.position && result.turns[next] == heroTurn) ++next;
-                if ((next == result.position ? checked.players[result.actorIndex[i]].hp : hp[next]) == 0) return false;
-            }
+            if (bare && result.turns[i] >= int(prefix.size()) && !result.isEnemy[i]
+                && physical(result.actions[i])) return false;
         }
         if (keep) {
             out.gene = gene;
@@ -350,7 +337,7 @@ class Engine {
         return true;
     }
     bool worse(const Node& a, const Node& b) const {
-        if (protectZero && safetyTier(a) == safetyTier(b)) {
+        if (protectZero && safetyTier(a) == safetyTier(b) && a.observationRequests == b.observationRequests) {
             if (!b.equipmentChanges && a.equipmentChanges >= 2) return a.records + 3 > b.records;
             if (!a.equipmentChanges && b.equipmentChanges >= 2) return b.records + 3 <= a.records;
         }
@@ -395,7 +382,8 @@ class Engine {
                     && n.alternatives == c.alternatives
                     && safetyTier(n) <= safetyTier(c)
                     && (!c.coverageComplete || n.coverageComplete)
-                    && std::tie(n.records, n.equipmentChanges) <= std::tie(c.records, c.equipmentChanges)
+                    && std::tie(n.observationRequests, n.records, n.equipmentChanges)
+                        <= std::tie(c.observationRequests, c.records, c.equipmentChanges)
                     && n.firstUnconfirmedTurn == c.firstUnconfirmedTurn) {
                     ++out.stats.exactDuplicates;
                     return false;
@@ -456,7 +444,7 @@ class Engine {
         const bool safe = deaths == 0 && complete && parent.coverageComplete;
         const auto begin = destination.size();
         for (const auto& v : variantScratch) {
-            if (v.state.players[0].hp <= 0 || !legalSideKills(parent.state, v.state, cmd)) continue;
+            if (v.state.players[0].hp <= 0) continue;
             Node child = parent;
             child.state = v.state;
             child.path[prefix.size() + parent.depth] = v.packed;
@@ -466,10 +454,8 @@ class Engine {
             child.coverageComplete = parent.coverageComplete && complete;
             child.riskyTurns += !safe;
             child.fatalOutcomes += deaths;
-            child.cameraTurns += v.cameraChoice;
-            const int turn = int(prefix.size()) + parent.depth;
-            if ((v.cameraChoice || parent.alternatives) && foundTurn < turn + 1
-                && child.firstUnconfirmedTurn < 0) child.firstUnconfirmedTurn = turn;
+            child.recordCamera(int(prefix.size()) + parent.depth, foundTurn, v.cameraChoice,
+                               parent.alternatives != nullptr);
             // Each camera outcome is a new observation/replanning boundary.
             // Suffix inputs are conditional on observing this child's COMPLETE
             // state. Do not carry sibling hypotheses through a future fixed
@@ -496,8 +482,14 @@ class Engine {
         bool sweepComplete = true;
         const auto& p = parent.state.players;
         const bool unarmed = p[0].defaultATK != initial[0].defaultATK;
+        // Establish the low-cost beam reference before testing equipment round trips.
+        // Open all recovery options immediately if the first beam fails, and in
+        // every refinement pass (including best-first), regardless of the incumbent.
+        const bool conserve = limits.variant == 0 && !refining && (out.stats.passes == 1 || haveWin);
         for (Command cmd : profile) {
             if (expired()) { sweepComplete = false; break; }
+            if (conserve && (cmd.action == BE::MORE_HEAL || cmd.action == BE::FULLHEAL
+                || cmd.action == BE::GOSPEL_SONG)) continue;
             if (!canSearchCommand(parent.state, cmd)) continue;
             haveSafeCommand = expandCommand(parent, cmd, mode, children) || haveSafeCommand;
             // A defence buff can change RNG use in the self/target damage
@@ -582,11 +574,11 @@ class Engine {
     void bestFirst() {
         ++out.stats.passes;
         planDamage();
-        using Rank = std::pair<int, double>;
+        using Rank = std::tuple<int, int, double>;
         std::multimap<Rank, Node> pending;
         std::unordered_set<std::uint64_t> visited;
         const std::size_t capacity = std::min(4096, limits.maxBeamWidth * 32);
-        for (const Node& n : roots) pending.emplace(Rank{safetyTier(n), priority(n)}, n);
+        for (const Node& n : roots) pending.emplace(Rank{safetyTier(n), n.observationRequests, priority(n)}, n);
         while (!pending.empty() && !expired()) {
             auto entry = pending.extract(pending.begin());
             const Node& parent = entry.mapped();
@@ -598,7 +590,7 @@ class Engine {
             if (!expand(parent, 0)) return;
             for (auto& n : children) {
                 if (!room(n) || costBound(n) || visited.contains(n.hash ^ diversityClass(n.state))) continue;
-                const Rank rank{safetyTier(n), priority(n)};
+                const Rank rank{safetyTier(n), n.observationRequests, priority(n)};
                 if (pending.size() == capacity) {
                     auto last = std::prev(pending.end());
                     if (last->first <= rank) continue;
@@ -731,10 +723,7 @@ public:
                 n.records += v.records;
                 n.equipmentChanges += v.equipmentChanges;
                 n.path[i] = v.packed;
-                if (v.cameraChoice) {
-                    ++n.cameraTurns;
-                    if (foundTurn < i + 1 && n.firstUnconfirmedTurn < 0) n.firstUnconfirmedTurn = i;
-                }
+                n.recordCamera(i, foundTurn, v.cameraChoice);
                 // Prune against the measured history before adding more camera
                 // decisions. No future Cartesian product is ever constructed.
                 if (matchesObservation(n, i + 1)) deferred.push_back({std::move(n), i + 1});
@@ -830,9 +819,11 @@ public:
             // The last verified incumbent is deliberately retained on mismatch.
             out.error = "candidate mismatch; retained the last verified incumbent";
         }
-        if (limits.debugCameraCandidates && limits.milliseconds > 0 && out.won)
+        if (limits.debugCameraCandidates && limits.milliseconds > 0 && out.won) {
+            out.cameraDebugRows.push_back("observationRequests=" + std::to_string(best.observationRequests));
             out.cameraDebugRows.push_back("cursorMoves=" + std::to_string(
                 cursorMoves({out.gene.data(), std::size_t(out.totalTurns)})));
+        }
         out.stats.elapsedMs = elapsed();
         if (!rootCoverageComplete)
             out.error = "root camera coverage incomplete; acquire more observations before selecting another input";
