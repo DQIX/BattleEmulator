@@ -432,7 +432,9 @@ static std::string dumpTable(const gerunikku_search::Result& plan, int pastTurns
 static bool runObservedSearch(const Player players[4], uint64_t seed, std::vector<int32_t> prefix,
                               std::span<const int> observations, gerunikku_search::Limits searchLimits,
                               std::ostream& out, bool debugOutput = false) {
-	const int historyTurns = int(prefix.size());
+	int historyTurns = int(prefix.size());
+	// The final supplied battle is known, but its camera may still be unresolved.
+	searchLimits.foundTurn = std::max(0, historyTurns - 1);
 	searchLimits.debugFixedBranches = true;
 	searchLimits.debugPasses = 4;
 	std::size_t index = 0;
@@ -444,8 +446,8 @@ static bool runObservedSearch(const Player players[4], uint64_t seed, std::vecto
 		const auto plan = gerunikku_search::search(players, seed, prefix, searchLimits);
 		searchMs += plan.stats.elapsedMs;
 		std::vector<VisibleOutcome> groups;
-		// WASM has only executed the supplied actions, not any automatic lookahead.
-		const auto table = dumpTable(plan, debugOutput ? plan.pastTurns : historyTurns, groups);
+		// Automatic lookahead extends the search prefix, not the measured history.
+		const auto table = dumpTable(plan, historyTurns, groups);
 		const int choice = groups.size() == 1 ? 1 : (index < observations.size() ? observations[index] : 0);
 		if (choice < 1 || choice > int(groups.size())) {
 			out << table;
@@ -460,13 +462,16 @@ static bool runObservedSearch(const Player players[4], uint64_t seed, std::vecto
 #endif
 			return plan.validInput && plan.verified && plan.won;
 		}
-		if (groups.size() > 1) ++index;
 		// Preserve every hidden route with the selected visible result.
 		searchLimits.observedPaths = std::move(groups[choice - 1].paths);
 		searchLimits.foundTurn = plan.firstUnconfirmedTurn + 1;
 		prefix.assign(plan.gene.begin(), plan.gene.begin() + searchLimits.foundTurn);
 		for (auto& command : prefix) command &= ~BattleEmulator::HERO_CAMERA_BITS;
 		prefix.push_back(plan.commonInput);
+		if (groups.size() > 1) {
+			++index;
+			historyTurns = int(prefix.size());
+		}
 	}
 }
 
@@ -951,9 +956,6 @@ namespace {
         std::vector<int32_t> prefix;
         for (int i = 0; i < MAX - 1 && aActions5[i] > 0; ++i)
             prefix.push_back(aActions5[i] & ~BattleEmulator::HERO_CAMERA_BITS);
-        // The last camera runs after the last observed battle, even if the
-        // brute-force matcher reached the input sentinel on the next turn.
-        wasmSearchLimits.foundTurn = std::max(0, int(prefix.size()) - 1);
         if (!runObservedSearch(copiedPlayers, seed, std::move(prefix), {}, wasmSearchLimits, ss)) {
 #else
         if (!SearchRequest(copiedPlayers, seed, aActions5, dropbug, ss, wasmSearchLimits)) {

@@ -837,7 +837,10 @@ public:
             return std::move(out);
         }
         std::shared_ptr<std::vector<State>> possibilities;
-        if (roots.size() > 1) {
+        // Hidden camera states need no further common input if every route has won.
+        if (roots.size() > 1 && !std::all_of(roots.begin(), roots.end(), [](const Node& n) {
+                return n.state.players[0].hp > 0 && allEnemiesDead(n.state);
+            })) {
             possibilities = std::make_shared<std::vector<State>>();
             for (const auto& n : roots) possibilities->push_back(n.state);
         }
