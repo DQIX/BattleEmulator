@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <type_traits>
 
 #include "freecam_route.hpp"
 
@@ -134,7 +135,7 @@ inline constexpr auto kPresentationNodePositions = BuildPresentationNodePosition
 // evaluates the game's rounded distance once, then returns the first node in
 // the same rounding bucket. This preserves 021E1E50's strict-< tie policy while
 // reducing integer square roots from one per valid node to one total.
-[[nodiscard]] constexpr std::uint8_t NearestPresentationNodeFast(
+[[nodiscard]] constexpr std::uint8_t ScanNearestPresentationNode(
     const std::int32_t worldX,
     const std::int32_t worldZ
 ) noexcept {
@@ -172,6 +173,31 @@ inline constexpr auto kPresentationNodePositions = BuildPresentationNodePosition
         if (fourSquared >= lowerInclusive && fourSquared < upperExclusive) return node;
     }
     return bestNode;
+}
+
+// Battle-world transforms recur across hypotheses and commands. Cache the
+// pure scan only; never substitute the actor's presentation cell or mutate
+// the emulated runtime cache. A collision simply runs the exact scan again.
+[[nodiscard]] inline std::uint8_t CachedNearestPresentationNode(
+    const std::int32_t worldX, const std::int32_t worldZ
+) noexcept {
+    struct Entry {
+        std::int32_t x{}, z{};
+        std::uint8_t node{kInvalidPresentationNode};
+    };
+    static thread_local std::array<Entry, 64> cache{};
+    const auto hash = std::uint32_t(worldX) * UINT32_C(0x9e3779b9) + std::uint32_t(worldZ) * UINT32_C(0x85ebca6b);
+    auto& entry = cache[hash >> 26];
+    if (entry.node == kInvalidPresentationNode || entry.x != worldX || entry.z != worldZ)
+        entry = {worldX, worldZ, ScanNearestPresentationNode(worldX, worldZ)};
+    return entry.node;
+}
+
+[[nodiscard]] constexpr std::uint8_t NearestPresentationNodeFast(
+    const std::int32_t worldX, const std::int32_t worldZ
+) noexcept {
+    if (std::is_constant_evaluated()) return ScanNearestPresentationNode(worldX, worldZ);
+    return CachedNearestPresentationNode(worldX, worldZ);
 }
 
 [[nodiscard]] constexpr std::uint8_t NearestPresentationNode(
@@ -292,7 +318,7 @@ constexpr void ClearPresentationClass(
     const std::uint8_t presentationClass
 ) noexcept {
     for (std::uint8_t& value : occupancy) {
-        if (value == presentationClass) value = 0;
+        value = value == presentationClass ? 0 : value;
     }
 }
 
@@ -387,13 +413,12 @@ constexpr void PaintPresentationDistance(
 
 #include "freecam_paint_generated.hpp"
 
-[[nodiscard]] constexpr PresentationOccupancyMap BuildPresentationOccupancy(
+constexpr void RebuildPresentationOccupancyMap(
     const std::span<const PresentationActorState> actors,
-    PresentationOccupancyMap occupancy = {}
+    PresentationOccupancyMap& occupancy
 ) noexcept {
-    for (std::uint8_t& value : occupancy) {
-        if (value != 0xff) value = 0;
-    }
+    // Preserve only the durable 021E2904 conflict markers, in place.
+    for (std::uint8_t& value : occupancy) value = value == 0xff ? 0xff : 0;
     for (const PresentationActorState& actor : actors) {
         std::uint8_t node = actor.goalNode;
         if (node == kInvalidPresentationNode) node = actor.startNode;
@@ -411,6 +436,13 @@ constexpr void PaintPresentationDistance(
             occupancy[actor.auxiliaryNode] = presentationClass;
         }
     }
+}
+
+[[nodiscard]] constexpr PresentationOccupancyMap BuildPresentationOccupancy(
+    const std::span<const PresentationActorState> actors,
+    PresentationOccupancyMap occupancy = {}
+) noexcept {
+    RebuildPresentationOccupancyMap(actors, occupancy);
     return occupancy;
 }
 

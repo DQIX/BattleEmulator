@@ -763,12 +763,12 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 
         tmpState = (*NowState);
 
-#ifdef DEBUG2
-        DEBUG_COUT2((*position));
-        DEBUG_COUT2(counterJ);
-        //THIS DEBUG CODE!
-        if ((*position) == 78) { //THIS DEBUG CODE!
-            std::cout << "!!" << std::endl;
+#if defined(DEBUG2) && !defined(DEBUG3) && !defined(__EMSCRIPTEN__)
+        // Keep DEBUG2 replay diagnostics out of turn expansion and seed matching.
+        if (result != nullptr && mode == -1) {
+            DEBUG_COUT2((*position));
+            DEBUG_COUT2(counterJ);
+            if (*position == 78) std::cout << "!!" << std::endl;
         }
 #endif
         #if defined(gerunikku)

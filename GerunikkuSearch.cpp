@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <limits>
-#include <numeric>
 #include <map>
 #include <unordered_set>
 #include <utility>
@@ -39,6 +39,20 @@ constexpr std::array<Command, 37> profile{{
 bool physical(int action) noexcept {
     return action == BE::ATTACK_ALLY || action == BE::MULTITHRUST || action == BE::THUNDER_THRUST
         || action == BE::BEAST_THRUST || action == BE::VITAL_POINT_THRUST || action == BE::MERCURIAL_THRUST;
+}
+
+// Expansion already iterates the profile. Check external inputs for profile
+// membership once in canSearchCommand, not once per possible history.
+bool canUseProfileCommand(const State& s, Command c) noexcept {
+    if (c.action == BE::FLEE_ALLY) return false; // Known unfaithful pre-action skip.
+    if (c.bareHands && physical(c.action)) return false;
+    if ((s.players[0].confused || s.players[0].paralysis) && c.action != BE::ATTACK_ALLY) return false;
+    if (!BE::IsHeroCommandSelectable(s, c)) return false;
+    // The legacy selector's default=true omits these execution costs.
+    if (c.action == BE::HEAL && s.players[0].mp < 2) return false;
+    if (c.action == BE::THUNDER_THRUST && s.players[0].mp < 8) return false;
+    if (c.action == BE::DEFENDING_CHAMPION && s.players[0].mp < 3) return false;
+    return true;
 }
 
 // DEBUG3 diagnostic only. Each menu remembers its own page and row.
@@ -76,7 +90,17 @@ int cursorMoves(std::span<const std::int32_t> path) noexcept {
     return moves;
 }
 
-using Histories = std::shared_ptr<const std::vector<State>>;
+bool sameCombat(const State& a, const State& b) noexcept {
+    return a.position == b.position && a.nowState == b.nowState
+        && std::equal(std::begin(a.players), std::end(a.players), std::begin(b.players));
+}
+
+struct HistorySet {
+    std::vector<State> worlds;
+    // Indices for pre-camera checks only. The main transition checks [1].
+    std::vector<std::size_t> otherCombats;
+};
+using Histories = std::shared_ptr<const HistorySet>;
 struct Node {
     State state{};
     std::array<std::int32_t, 349> path{};
@@ -101,6 +125,12 @@ struct Node {
         if (firstUnconfirmedTurn < 0) firstUnconfirmedTurn = turn;
         ++observationRequests;
     }
+};
+// A beam candidate is initially stopped at Main's camera boundary. Only
+// completed Nodes may leave the scratch pool (including best/selected).
+struct Child : Node {
+    BE::CameraContinuation cameraTurn;
+    bool pending = false;
 };
 Command unpack(int packed) noexcept {
     return {BE::HeroActionId(packed) | (packed & BE::HERO_CAMERA_BITS), BE::HeroTargetId(packed), BE::HeroBareHands(packed)};
@@ -208,8 +238,18 @@ class Engine {
     bool haveWin = false;
     bool refining = false;
     std::vector<Outcome> variantScratch;
+    State safetyScratch;
+    BE::CameraContinuation safetyTurn;
     std::vector<Node> current;
-    std::vector<Node> children;
+    // Partition pointers, not multi-KiB combat, camera and path snapshots.
+    // The inactive tail is scratch for the next parent; deque keeps addresses stable.
+    std::deque<Child> childStorage;
+    std::vector<Child*> children;
+    std::size_t childCount = 0;
+    void trimChildren(std::size_t keep) {
+        // Reuse the slots, but do not pin the discarded camera histories.
+        while (childCount > keep) children[--childCount]->sources.reset();
+    }
     std::vector<Node> selected;
     std::vector<Node> roots;
     std::vector<std::size_t> order;
@@ -218,7 +258,7 @@ class Engine {
     double noiseScale = 0;
 
     double elapsed() const { return std::chrono::duration<double, std::milli>(Clock::now() - started).count(); }
-    bool expired() const { return Clock::now() >= deadline; }
+    bool expired() const { return limits.debugPasses <= 0 && Clock::now() >= deadline; }
     bool room(const Node& n) {
         // The emulator owns fixed RNG/result buffers. Stop BEFORE capacity, not
         // by changing RNG position or continuing beyond the supplied gene.
@@ -240,37 +280,48 @@ class Engine {
         }
         return cameraOutcomes(prepared, continuation, cmd, outcomes, stats);
     }
+    // Follow the first outcome, never the best one. Supplying (0,false) in
+    // advance avoids running to the first unknown row twice. If no row was
+    // read, keep the original input. Explicit replay choices stay fixed.
+    static bool firstCamera(State& state, const BE::CameraContinuation& turn, int& packed, Statistics& stats) {
+        const int first = BE::HeroCameraActor(packed) < 0 && state.cameraRuntime.presentationActorCount
+            ? BE::WithCameraChoice(packed, 0, false) : packed;
+        ++stats.transitions;
+        stats.cameraReplays += turn.ready;
+        if (!BE::CompleteSearchCamera(&state, turn, first)) return false;
+        if (camera::UsedBranchChoice()) packed = first;
+        return true;
+    }
     static bool cameraOutcomes(const State& prepared, const BE::CameraContinuation& continuation,
-                               Command cmd, std::vector<Outcome>& outcomes, Statistics& stats,
-                               bool firstOnly = false) {
+                               Command cmd, std::vector<Outcome>& outcomes, Statistics& stats) {
         outcomes.clear();
         const int packed = BE::PackHeroAction(cmd.action, cmd.target, cmd.bareHands);
-        State child;
-        const auto finish = [&](const int choice) {
-            child = prepared;
-            ++stats.transitions;
-            stats.cameraReplays += continuation.ready;
-            return BE::CompleteSearchCamera(&child, continuation, choice);
-        };
-        if (finish(packed)) {
-            outcomes.push_back({child, packed, continuation.records,
-                                camera::UsedBranchChoice(), continuation.equipmentChanges});
-            return true;
-        }
-        if (!camera::BranchPending() || BE::HeroCameraActor(packed) >= 0) return false;
+        State child = prepared;
+        int first = packed;
+        if (!firstCamera(child, continuation, first, stats)) return false;
+        outcomes.push_back({child, first, continuation.records,
+                            camera::UsedBranchChoice(), continuation.equipmentChanges});
+        if (!camera::UsedBranchChoice() || BE::HeroCameraActor(packed) >= 0) return true;
         bool complete = true;
+        std::uint32_t covered = 1u | camera::EquivalentBranchChoices();
         for (int actor = 0; actor < prepared.cameraRuntime.presentationActorCount; ++actor) {
             for (bool param5 : {false, true}) {
+                // Identical reads follow the same path from prepared, including
+                // every RNG call. Keep the first packed choice in display order.
+                if (covered & (UINT32_C(1) << (2 * actor + param5))) continue;
                 const int choice = BE::WithCameraChoice(packed, actor, param5);
-                if (!finish(choice)) { complete = false; continue; }
+                child = prepared;
+                ++stats.transitions;
+                ++stats.cameraReplays;
+                if (!BE::CompleteSearchCamera(&child, continuation, choice)) { complete = false; continue; }
+                covered |= camera::EquivalentBranchChoices();
                 bool duplicate = false;
                 for (const auto& old : outcomes) if (sameState(old.state, child)) { duplicate = true; break; }
                 if (!duplicate) outcomes.push_back({child, choice, continuation.records,
                                                     true, continuation.equipmentChanges});
-                if (firstOnly) return complete;
             }
         }
-        return complete && !outcomes.empty();
+        return complete;
     }
     void debugBranches() {
         // Read the verified replay, not a possibly rejected incumbent. The full
@@ -423,16 +474,19 @@ class Engine {
         }
     }
     void select(int width, bool diverse) {
-        order.resize(children.size());
-        std::iota(order.begin(), order.end(), std::size_t(0));
+        order.clear();
+        for (std::size_t i = 0; i < childCount; ++i) {
+            Child& c = *children[i];
+            if (finishCamera(c) && room(c) && !costBound(c)) order.push_back(i);
+        }
         std::sort(order.begin(), order.end(), [&](auto a, auto b) {
-            if (queueQuality(children[a]) != queueQuality(children[b]))
-                return queueQuality(children[a]) < queueQuality(children[b]);
+            if (queueQuality(*children[a]) != queueQuality(*children[b]))
+                return queueQuality(*children[a]) < queueQuality(*children[b]);
             return a < b;
         });
         selected.clear();
         auto accept = [&](std::size_t index) {
-            Node& c = children[index];
+            Node& c = *children[index];
             for (const Node& n : selected) {
                 if (n.hash == c.hash && sameState(n.state, c.state)
                     && n.sources == c.sources
@@ -447,7 +501,7 @@ class Engine {
             selected.push_back(std::move(c));
             return true;
         };
-        std::vector<bool> used(children.size());
+        std::vector<bool> used(childCount);
         const int elite = diverse ? std::max(1, width / 2) : width;
         for (std::size_t i : order) {
             if (int(selected.size()) >= elite) break;
@@ -460,7 +514,7 @@ class Engine {
             for (std::size_t i : order) {
                 if (int(selected.size()) >= width) break;
                 if (used[i]) continue;
-                const unsigned group = diversityClass(children[i].state);
+                const unsigned group = diversityClass(children[i]->state);
                 if (counts[group] >= quota) continue;
                 if (accept(i)) { used[i] = true; ++counts[group]; }
             }
@@ -481,78 +535,102 @@ class Engine {
     // represents [1]. Only materialize its indistinguishable siblings when a
     // node survives beam selection and actually needs another common command.
     Histories histories(const Node& n) {
-        auto states = std::make_shared<std::vector<State>>();
+        auto result = std::make_shared<HistorySet>();
+        auto& states = result->worlds;
         if (!n.depth) {
-            for (const auto& r : roots) states->push_back(r.state);
+            for (const auto& r : roots) states.push_back(r.state);
         } else if (!n.sources) {
-            states->push_back(n.state);
+            states.push_back(n.state);
         } else {
             const Command cmd = unpack(n.path[prefix.size() + n.depth - 1] & ~BE::HERO_CAMERA_BITS);
             BE::CameraContinuation firstTurn;
-            for (const State& source : *n.sources) {
+            for (const State& source : n.sources->worlds) {
                 if (expired()) return {};
                 if (allEnemiesDead(source)) continue;
                 State prepared;
                 BE::CameraContinuation turn;
                 ++out.stats.battlePreparations;
                 if (!BE::PrepareSearchTurn(source, cmd, &prepared, &turn)) return {};
-                if (states->empty()) firstTurn = turn;
+                if (states.empty()) firstTurn = turn;
                 else if (prepared.players[0].hp != n.state.players[0].hp || !sameObservation(firstTurn, turn))
                     continue; // [2+] will be replanned only if observed.
                 if (!cameraOutcomes(prepared, turn, cmd, variantScratch, out.stats)) return {};
                 for (const auto& v : variantScratch) {
-                    if (std::none_of(states->begin(), states->end(), [&](const State& old) {
+                    if (std::none_of(states.begin(), states.end(), [&](const State& old) {
                             return sameState(old, v.state);
-                        })) states->push_back(v.state);
+                        })) states.push_back(v.state);
                 }
             }
         }
-        return states;
+        // PrepareSearchTurn stops before camera::Main. Only legality and survival
+        // can share work across camera-only differences. Preserve every world
+        // for the next camera expansion above, in the original display order.
+        auto& checks = result->otherCombats;
+        for (std::size_t i = 1; i < states.size(); ++i) {
+            if (sameCombat(n.state, states[i])) continue;
+            if (std::none_of(checks.begin(), checks.end(), [&](std::size_t j) {
+                    return sameCombat(states[j], states[i]);
+                })) checks.push_back(i);
+        }
+        return result;
+    }
+
+    bool finishCamera(Child& child) {
+        if (!child.pending) return true;
+        const int turn = int(prefix.size()) + child.depth - 1;
+        int& packed = child.path[turn];
+        if (!firstCamera(child.state, child.cameraTurn, packed, out.stats)) return false;
+        const bool choice = camera::UsedBranchChoice();
+        const bool multiple = child.sources->worlds.size() > 1;
+        child.recordCamera(turn, choice, false, multiple);
+        if (!choice && !multiple) child.sources.reset();
+        child.hash = bucketHash(child.state);
+        child.pending = false;
+        return true;
     }
 
     bool expandCommand(const Node& parent, const Histories& states, const Command cmd, const int mode,
-                       std::vector<Node>& destination) {
-        State prepared;
-        BE::CameraContinuation mainTurn;
+                       Child& child) {
+        auto& mainTurn = child.cameraTurn;
         ++out.stats.battlePreparations;
-        if (!BE::PrepareSearchTurn(parent.state, cmd, &prepared, &mainTurn) || prepared.players[0].hp <= 0)
+        if (!BE::PrepareSearchTurn(parent.state, cmd, &child.state, &mainTurn) || child.state.players[0].hp <= 0)
             return false;
         // Combat (including death) precedes the camera. Do not score the other
         // outcomes, but reject any input that is illegal or lethal on one.
-        for (std::size_t i = 1; i < states->size(); ++i) {
-            const State& possible = (*states)[i];
+        for (std::size_t i : states->otherCombats) {
+            const State& possible = states->worlds[i];
             if (expired() || possible.position >= 6400 || possible.players[0].hp <= 0) return false;
             if (allEnemiesDead(possible)) continue;
-            if (!canSearchCommand(possible, cmd)) return false;
-            State other;
-            BE::CameraContinuation otherTurn;
+            if (!canUseProfileCommand(possible, cmd)) return false;
             ++out.stats.battlePreparations;
-            if (!BE::PrepareSearchTurn(possible, cmd, &other, &otherTurn) || other.players[0].hp <= 0)
+            if (!BE::PrepareSearchTurn(possible, cmd, &safetyScratch, &safetyTurn) || safetyScratch.players[0].hp <= 0)
                 return false;
         }
-        if (!cameraOutcomes(prepared, mainTurn, cmd, variantScratch, out.stats, true)) return false;
-        const auto& first = variantScratch.front();
-        Node child = parent;
-        child.state = first.state;
         const int turn = int(prefix.size()) + parent.depth;
-        child.path[turn] = first.packed;
-        ++child.depth;
-        child.records += first.records;
-        child.equipmentChanges += first.equipmentChanges;
-        child.recordCamera(turn, first.cameraChoice, false, states->size() > 1);
-        if (parent.firstUnconfirmedTurn >= 0 && turn == parent.firstUnconfirmedTurn + 1)
-            child.commonInput = first.packed & ~BE::HERO_CAMERA_BITS;
-        child.sources = first.cameraChoice || states->size() > 1 ? states : nullptr;
-        child.hash = bucketHash(child.state);
+        std::copy_n(parent.path.begin(), turn, child.path.begin());
+        child.path[turn] = BE::PackHeroAction(cmd.action, cmd.target, cmd.bareHands);
+        child.depth = parent.depth + 1;
+        child.records = parent.records + mainTurn.records;
+        child.equipmentChanges = parent.equipmentChanges + mainTurn.equipmentChanges;
+        child.firstUnconfirmedTurn = parent.firstUnconfirmedTurn;
+        child.commonInput = parent.firstUnconfirmedTurn >= 0 && turn == parent.firstUnconfirmedTurn + 1
+            ? child.path[turn] : parent.commonInput;
+        child.cameraTurns = parent.cameraTurns;
+        child.observationRequests = parent.observationRequests;
+        child.coverageComplete = parent.coverageComplete;
+        child.sources = states;
+        child.pending = true;
+        // The camera changes RNG/camera state, not players or record counts.
+        // Thus queueQuality is final before camera, except for hash-based noise.
         child.score = estimate(child.state, child.depth, mode);
         if (noiseScale != 0) {
+            if (!finishCamera(child)) return false;
             std::uint64_t x = child.hash + noiseSalt;
             x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
             x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
             x ^= x >> 31;
             child.score += noiseScale * (double(x >> 11) * 0x1p-53 - .5);
         }
-        destination.push_back(std::move(child));
         return true;
     }
 
@@ -560,7 +638,11 @@ class Engine {
         ++out.stats.expanded;
         const auto states = histories(parent);
         if (!states) return !expired();
-        const std::size_t begin = children.size();
+        const std::size_t begin = childCount;
+        const auto append = [&](Command cmd) {
+            if (childCount == children.size()) children.push_back(&childStorage.emplace_back());
+            if (expandCommand(parent, states, cmd, mode, *children[childCount])) ++childCount;
+        };
         bool sweepComplete = true;
         const auto& p = parent.state.players;
         const bool unarmed = p[0].defaultATK != initial[0].defaultATK;
@@ -572,18 +654,23 @@ class Engine {
             if (expired()) { sweepComplete = false; break; }
             if (conserve && (cmd.action == BE::MORE_HEAL || cmd.action == BE::FULLHEAL
                 || cmd.action == BE::GOSPEL_SONG)) continue;
-            if (!canSearchCommand(parent.state, cmd)) continue;
-            expandCommand(parent, states, cmd, mode, children);
+            if (!canUseProfileCommand(parent.state, cmd)) continue;
+            append(cmd);
             // A defence buff can change RNG use in the self/target damage
             // helper. Allow at most one unequip/reequip pair in the suffix.
             if (!unarmed && (parent.equipmentChanges >= 4
                 || parent.equipmentChanges != root.equipmentChanges
                 || (refining && p[0].BuffLevel <= 0 && (cmd.target < 1 || p[cmd.target].BuffLevel <= 0)))) continue;
             cmd.bareHands = true;
-            if (canSearchCommand(parent.state, cmd))
-                expandCommand(parent, states, cmd, mode, children);
+            if (canUseProfileCommand(parent.state, cmd)) append(cmd);
         }
-        for (std::size_t i = begin; i < children.size(); ++i) consider(children[i]);
+        // Consider every win and improving partial before any beam truncation.
+        for (std::size_t i = begin; i < childCount; ++i) {
+            Child& c = *children[i];
+            if (allEnemiesDead(c.state) || (!haveWin && estimate(c.state, c.depth, 0) < bestPartial)) {
+                if (finishCamera(c)) consider(c);
+            }
+        }
         return sweepComplete;
     }
 
@@ -592,21 +679,18 @@ class Engine {
         current.clear();
         current.push_back(start);
         while (!current.empty() && !expired()) {
-            children.clear();
+            trimChildren(0);
             for (const Node& parent : current) {
                 if (!room(parent)) continue;
                 if (costBound(parent)) { ++out.stats.boundPruned; continue; }
                 if (!expand(parent, mode)) return;
                 const std::size_t capacity = std::max(32, width * 4);
-                if (children.size() > capacity) {
-                    std::nth_element(children.begin(), children.begin() + capacity, children.end(),
-                        [](const Node& a, const Node& b) { return queueQuality(a) < queueQuality(b); });
-                    children.resize(capacity);
+                if (childCount > capacity) {
+                    std::nth_element(children.begin(), children.begin() + capacity, children.begin() + childCount,
+                        [](const Child* a, const Child* b) { return queueQuality(*a) < queueQuality(*b); });
+                    trimChildren(capacity);
                 }
             }
-            children.erase(std::remove_if(children.begin(), children.end(),
-                [&](const Node& n) { return !room(n) || costBound(n); }), children.end());
-            if (children.empty()) return;
             select(width, diverse);
         }
     }
@@ -656,10 +740,11 @@ class Engine {
             // Approximate diversity filter for this pass only. The beam keeps
             // full state equality, including every camera hypothesis.
             if (parent.depth && !visited.insert(parent.hash ^ diversityClass(parent.state)).second) continue;
-            children.clear();
+            trimChildren(0);
             if (!expand(parent, 0)) return;
-            for (auto& n : children) {
-                if (!room(n) || costBound(n) || visited.contains(n.hash ^ diversityClass(n.state))) continue;
+            for (std::size_t i = 0; i < childCount; ++i) {
+                Child& n = *children[i];
+                if (!finishCamera(n) || !room(n) || costBound(n) || visited.contains(n.hash ^ diversityClass(n.state))) continue;
                 const double rank = priority(n);
                 if (pending.size() == capacity) {
                     auto last = std::prev(pending.end());
@@ -673,15 +758,14 @@ class Engine {
 
     bool follow(std::span<const std::int32_t> suffix, Node& n) {
         n = root;
-        std::vector<Node> atCut;
+        Child atCut;
         for (const int packed : suffix) {
             const Command input = unpack(packed & ~BE::HERO_CAMERA_BITS);
             if (expired() || !room(n) || !canSearchCommand(n.state, input)) return false;
-            atCut.clear();
             const auto states = histories(n);
-            if (!states || !expandCommand(n, states, input, 0, atCut)
-                || atCut.front().path[prefix.size() + n.depth] != packed) return false;
-            n = std::move(atCut.front());
+            if (!states || !expandCommand(n, states, input, 0, atCut) || !finishCamera(atCut)
+                || atCut.path[prefix.size() + n.depth] != packed) return false;
+            n = std::move(atCut);
         }
         return true;
     }
@@ -910,25 +994,16 @@ public:
 std::span<const Command> commandProfile() noexcept { return profile; }
 bool canSearchCommand(const State& s, Command c) noexcept {
     c.action = BE::HeroActionId(c.action);
-    if (c.action == BE::FLEE_ALLY) return false; // Known unfaithful pre-action skip, NOT a legal-set edit.
-    if (c.bareHands && physical(c.action)) return false;
-    if ((s.players[0].confused || s.players[0].paralysis) && c.action != BE::ATTACK_ALLY) return false;
-    bool member = false;
-    for (Command p : profile) if (p.action == c.action && p.target == c.target) { member = true; break; }
-    if (!member || !BE::IsHeroCommandSelectable(s, c)) return false;
-    // The legacy selector's default=true omits these execution costs. Do not
-    // exploit negative MP; no changes to the emulator or action ownership.
-    if (c.action == BE::HEAL && s.players[0].mp < 2) return false;
-    if (c.action == BE::THUNDER_THRUST && s.players[0].mp < 8) return false;
-    if (c.action == BE::DEFENDING_CHAMPION && s.players[0].mp < 3) return false;
-    return true;
+    for (Command p : profile) {
+        if (p.action == c.action && p.target == c.target) return canUseProfileCommand(s, c);
+    }
+    return false;
 }
 bool allEnemiesDead(const State& s) noexcept {
     return s.players[1].hp == 0 && s.players[2].hp == 0 && s.players[3].hp == 0;
 }
 bool sameState(const State& a, const State& b) noexcept {
-    return std::equal(std::begin(a.players), std::end(a.players), std::begin(b.players))
-        && a.position == b.position && a.nowState == b.nowState && a.cameraRuntime == b.cameraRuntime;
+    return sameCombat(a, b) && a.cameraRuntime == b.cameraRuntime;
 }
 Result search(const Player initial[4], std::uint64_t seed,
               std::span<const std::int32_t> prefix, const Limits& limits) {

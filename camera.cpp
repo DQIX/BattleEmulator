@@ -22,6 +22,8 @@ thread_local int gCameraCandidateActor = -1;
 thread_local bool gCameraCandidateParam5 = false;
 thread_local bool gUsedCameraCandidate = false;
 thread_local bool gUncertainCameraAction = false;
+static_assert(dq9::freecam::detail::kMaxPresentationActors * 2 <= 32);
+thread_local std::uint32_t gEquivalentChoices = 0;
 
 #if defined(gerunikku)
 thread_local bool gCameraDebugCapture = false;
@@ -429,6 +431,7 @@ void camera::SetBranchChoice(const int actorSlot, const bool param5) noexcept {
     gCameraCandidateParam5 = param5;
     gUsedCameraCandidate = false;
     gUnresolvedCamera = false;
+    gEquivalentChoices = UINT32_MAX;
 }
 
 bool camera::BranchPending() noexcept {
@@ -436,6 +439,13 @@ bool camera::BranchPending() noexcept {
 }
 
 bool camera::UsedBranchChoice() noexcept { return gUsedCameraCandidate; }
+
+std::uint32_t camera::EquivalentBranchChoices() noexcept {
+#if defined(gerunikku)
+    if (gCameraDebugCapture) return 0; // Preserve per-replay diagnostics.
+#endif
+    return gEquivalentChoices;
+}
 
 bool camera::ResolveExternalChoice(const int actionIndex, const int actorSlot, bool* value) noexcept {
     (void)actionIndex;
@@ -447,6 +457,15 @@ bool camera::ResolveExternalChoice(const int actionIndex, const int actorSlot, b
     // Finite participant/selector hypotheses, not a fixed renderer mask. Known
     // physical rows never enter this path. Each hypothesis keeps its routes.
     *value = actorSlot == gCameraCandidateActor ? gCameraCandidateParam5 : !gCameraCandidateParam5;
+    // All actors except this row return !param5 (even bits); this row
+    // returns param5. Intersect the answers for every read, not just the
+    // first one: later setups can consult different physical rows.
+    if (static_cast<unsigned>(actorSlot) < dq9::freecam::detail::kMaxPresentationActors) {
+        const auto nonzero = UINT32_C(0x55555555) ^ (UINT32_C(3) << (2 * actorSlot));
+        gEquivalentChoices &= *value ? nonzero : ~nonzero;
+    } else {
+        gEquivalentChoices = 0;
+    }
     gUsedCameraCandidate = true;
     gUncertainCameraAction = true;
     return true;
@@ -633,9 +652,17 @@ void camera::Main(int *position, const int32_t *actions, const BattleActorRef *a
                     hasRuntimeDecision = true;
                     // Unknown residue exposes two selector outcomes only when
                     // Decide actually calls free-camera; no extra reset/no-call branch.
-                    if (gUncertainCameraAction && runtimeDecision.callFreeCamera
-                        && FindPresentationActorIndex(runtimeActorId) == static_cast<std::size_t>(gCameraCandidateActor)) {
-                        runtimeDecision.param5 = gCameraCandidateParam5;
+                    if (gUncertainCameraAction && runtimeDecision.callFreeCamera) {
+                        const auto slot = FindPresentationActorIndex(runtimeActorId);
+                        const bool defaultParam5 = runtimeDecision.param5;
+                        if (slot == static_cast<std::size_t>(gCameraCandidateActor))
+                            runtimeDecision.param5 = gCameraCandidateParam5;
+                        // The selector is the only other hypothesis read. Exactly
+                        // one choice can flip the unmodified selector result.
+                        if (slot < presentationState.presentationActorCount) {
+                            const auto flip = UINT32_C(1) << (2 * slot + !defaultParam5);
+                            gEquivalentChoices &= runtimeDecision.param5 == defaultParam5 ? ~flip : flip;
+                        }
                     }
                 }
             }
@@ -685,7 +712,7 @@ void camera::Main(int *position, const int32_t *actions, const BattleActorRef *a
                     : metadata::kInvalidActionId,
                 .presentationType = actionMetadata != nullptr
                     ? actionMetadata->presentationType
-                    : UINT8_C(0xff),
+                    : std::uint8_t{0xff},
                 .actorId = runtimeActorId,
                 .targetId = runtimeTargetId,
                 .actorRouteCount = actorRouteCount,

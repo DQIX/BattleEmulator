@@ -1293,7 +1293,7 @@ inline constexpr std::uint32_t kBattleHudRendererProducerSp = UINT32_C(0x027e335
     auto& state = ThreadContext();
     if (!state.presentationGoalSetupActive
         || state.presentationActorCount > state.presentationActors.size()) return false;
-    state.presentationOccupancy = detail::BuildPresentationOccupancy(
+    detail::RebuildPresentationOccupancyMap(
         std::span<const detail::PresentationActorState>(
             state.presentationActors.data(),
             state.presentationActorCount

@@ -103,6 +103,9 @@ public:
     static void SetBranchChoice(int actorSlot, bool param5) noexcept;
     static bool BranchPending() noexcept;
     static bool UsedBranchChoice() noexcept;
+    // Bit (2 * actor + param5): same answers to every hypothesis read on
+    // the completed path. Only valid for the exact same camera input.
+    static std::uint32_t EquivalentBranchChoices() noexcept;
     static bool ResolveExternalChoice(int actionIndex, int actorSlot, bool* value) noexcept;
 
     static bool ResetBattle(const CameraPresentationActor *actors, std::size_t actorCount);
