@@ -13,14 +13,18 @@ def run(*args):
     return lines
 
 
-# debug.h DEBUG3, without CLI search flags: one move, numbered visible rows.
+# The built-in observations can lead to another prompt or a fully resolved
+# suffix. In the latter case DEBUG3 must print the remaining turns to victory.
 native = subprocess.check_output([sys.argv[1]], text=True, encoding='utf-8')
-assert native.count('共通手:') == 1
-# main.cpp may already have a measured prefix. Check the next prompt and
-# numbered rows rather than assuming the first observation is still pending.
 prompt = re.search(r'observations\[\d+\] = 1\.\.(\d+)', native)
-assert prompt and int(prompt[1]) >= 2, native
-assert '├── [1]' in native and f'└── [{prompt[1]}]' in native
+if prompt:
+    assert native.count('共通手:') == 1 and int(prompt[1]) >= 2, native
+    assert '├── [1]' in native and f'└── [{prompt[1]}]' in native
+else:
+    assert '共通手:' not in native and 'observations[' not in native, native
+    turns = [int(t) for t in re.findall(r'^(\d+) +\S', native, re.MULTILINE)]
+    assert turns and turns == list(range(turns[0], turns[-1] + 1)), native
+    assert f'// turns={turns[-1]} ' in native, native
 assert 'packed=' not in native and 'cameraActor=' not in native
 performance = re.fullmatch(
     r'Searcher: Turn Consumed: (\d+) \([\d.]+ mann\), elapsed time: ([\d.]+) ms, Performance: ([\d.]+) mann turns/s',
@@ -63,6 +67,17 @@ assert any('cameraReplays=1 ' in line and 'cameraTurns=0 ' in line
 mixed = run('--debug3', '0x075ca5f0', '0', '65567', '62')
 assert 'CAMERA_BOUNDARY turn=2 beforePosition=82 recheck=1' in mixed, mixed
 assert any('rngPosition=162 hp=286 ' in line for line in mixed), mixed
+
+# geru.dsm, C-table #325 and #553 are tracking only, not free camera.
+# Check the intermediate positions too: a later draw can hide an earlier error.
+movie = ['65567', '65598', '65586', '65598', '65574', '65598', '8264', '24648']
+for turn, position in enumerate([82, 162, 247, 326, 410, 486, 554, 610], 1):
+    lines = run('--debug3', '0x075ca5f0', '0', *movie[:turn])
+    assert any(line.startswith('GERUNIKKU_SEARCH ') and f'rngPosition={position} ' in line
+               for line in lines), (turn, lines)
+assert any('hp=89,0,1854,399 mp=134 ' in line for line in lines), lines
+assert any(re.match(r'^8 +\?Zaraki +B +Bagima +Merami +Kabuff +0 +21 +51 ', line)
+           for line in lines), lines
 
 # Hero first: two independent scratch consumers, but only one user check this turn.
 mirror = run('--debug2', '0x3ebb94', '31')

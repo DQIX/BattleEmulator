@@ -801,7 +801,7 @@ void camera::Main(int *position, const int32_t *actions, const BattleActorRef *a
             }
             if (hasPresentationSetup && actionMetadata != nullptr) {
                 (void)ApplyBactOpcode4fPostTrackingEffects(
-                    trackingCameraDecision.bactOpcode4fModeMask
+                    trackingCameraDecision, actionMetadata->targetScope, runtimeTargetId
                 );
             }
             (void)CompleteActionPresentation(runtimeActorId, i, runtimeDecision);
@@ -846,7 +846,7 @@ void camera::Main(int *position, const int32_t *actions, const BattleActorRef *a
         }
         if (hasPresentationSetup && actionMetadata != nullptr) {
             (void)ApplyBactOpcode4fPostTrackingEffects(
-                trackingCameraDecision.bactOpcode4fModeMask
+                trackingCameraDecision, actionMetadata->targetScope, runtimeTargetId
             );
         }
         if (after != BattleEmulator::ATTACK_ALLY) {//味方の攻撃→上空だとフリーカメラが特異点の挙動する
