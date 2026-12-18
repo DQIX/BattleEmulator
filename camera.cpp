@@ -2,6 +2,7 @@
 // Created by Owner on 2024/02/06.
 //
 
+#include <algorithm>
 #include <cassert>
 #include <array>
 #include <span>
@@ -185,12 +186,28 @@ inline void AssertCameraMapping(const int action) noexcept {
         return PlanCurrentActionRoutes(actionIndex);
     }
 
-    // The entry/HUD stack footprints are not observations of this setup.
-    // In search, leave the scratch rows unknown until actually read. Keep
-    // compatibility active so 021E2904 can still mark explicit writes known.
+    // Rebuild the search constraints per setup, not per turn: a single C2
+    // can take both branches on either side of the hero's action.
     if (camera::ScopedRow4Search::enabled()) {
-        ThreadContext().rosterField4Known.fill(false);
-        ThreadContext().rosterField4Assumed.fill(false);
+        auto& state = ThreadContext();
+        state.rosterField4Known.fill(false);
+        state.rosterField4Assumed.fill(false);
+#if defined(gerunikku)
+        // Solo Gerunikku: panel state 0x64 skips the HUD update (02174C4C)
+        // until 021DCF78 changes it to 0x66 at hero action completion. In
+        // the measured four-row layout the 3D pass leaves C2 zero before
+        // then. Do not infer nonzero afterwards: target menus need not draw
+        // a page counter. 021E2904 below can still overwrite this zero.
+        constexpr std::size_t c2Row = 3;
+        if (state.presentationActorCount == 4 && state.presentationActors[c2Row].actorId == 0xc2) {
+            const auto first = state.turnActionActors.begin();
+            const auto end = first + state.currentTurnActionCount;
+            const auto hero = std::find(first, end, 0);
+            if (hero != end && first + actionIndex <= hero) {
+                (void)SetRosterField4SlotNonzero(c2Row, false);
+            }
+        }
+#endif
     }
 
     // overlay_d_25:021E0BB4..021E0C68 performs the current-action 9..11

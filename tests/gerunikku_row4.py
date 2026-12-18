@@ -16,7 +16,11 @@ def run(*args):
 # debug.h DEBUG3, without CLI search flags: one move, numbered visible rows.
 native = subprocess.check_output([sys.argv[1]], text=True, encoding='utf-8')
 assert native.count('共通手:') == 1
-assert '├── [1]' in native and '└── [2]' in native and 'observations[0]' in native
+# main.cpp may already have a measured prefix. Check the next prompt and
+# numbered rows rather than assuming the first observation is still pending.
+prompt = re.search(r'observations\[\d+\] = 1\.\.(\d+)', native)
+assert prompt and int(prompt[1]) >= 2, native
+assert '├── [1]' in native and f'└── [{prompt[1]}]' in native
 assert 'packed=' not in native and 'cameraActor=' not in native
 performance = re.fullmatch(
     r'Searcher: Turn Consumed: (\d+) \([\d.]+ mann\), elapsed time: ([\d.]+) ms, Performance: ([\d.]+) mann turns/s',
@@ -46,7 +50,21 @@ if len(sys.argv) > 2:
 broken_combo = run('--debug3', '0x76397e2', '0', '65567', '131134')
 assert any('rngPosition=168 hp=246,402,1854,402 ' in line for line in broken_combo), broken_combo
 
-# Two independent scratch consumers, but only one user check this turn.
+# Merami before hero completion: the sole unresolved consumer used to be C2.
+# Reject its nonzero hypothesis before enumerating camera candidates.
+pending = run('--debug2', '33', '31')
+assert 'raw, 31' in pending
+assert not any(line.startswith('CAMERA_BOUNDARY ') for line in pending)
+assert any('cameraReplays=1 ' in line and 'cameraTurns=0 ' in line
+           and 'rngPosition=78 ' in line for line in pending), pending
+
+# A pre-hero constraint must not pin C2 for the rest of the turn. The
+# 0x075ca5f0 movie goes through both phases on T2, with #161 consumed.
+mixed = run('--debug3', '0x075ca5f0', '0', '65567', '62')
+assert 'CAMERA_BOUNDARY turn=2 beforePosition=82 recheck=1' in mixed, mixed
+assert any('rngPosition=162 hp=286 ' in line for line in mixed), mixed
+
+# Hero first: two independent scratch consumers, but only one user check this turn.
 mirror = run('--debug2', '0x3ebb94', '31')
 assert sum(line.startswith('DEBUG_CAMERA_CANDIDATE ') for line in mirror) == 4
 assert 'CAMERA_BOUNDARY turn=1 beforePosition=1 recheck=1' in mirror
