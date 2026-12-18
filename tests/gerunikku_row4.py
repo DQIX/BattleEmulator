@@ -1,5 +1,6 @@
-"""Run with: python3 tests/gerunikku_row4.py <Release gerunikku executable>"""
+"""Run with: python3 tests/gerunikku_row4.py <DEBUG3 executable> [DEBUG2 executable]"""
 
+import re
 import subprocess
 import sys
 
@@ -17,7 +18,28 @@ native = subprocess.check_output([sys.argv[1]], text=True, encoding='utf-8')
 assert native.count('共通手:') == 1
 assert '├── [1]' in native and '└── [2]' in native and 'observations[0]' in native
 assert 'packed=' not in native and 'cameraActor=' not in native
-assert native == subprocess.check_output([sys.argv[1]], text=True, encoding='utf-8')
+performance = re.fullmatch(
+    r'Searcher: Turn Consumed: (\d+) \([\d.]+ mann\), elapsed time: ([\d.]+) ms, Performance: ([\d.]+) mann turns/s',
+    native.splitlines()[-1])
+assert performance, native
+turns, ms, speed = map(float, performance.groups())
+assert turns > 0 and ms > 0 and abs(speed - turns / (10 * ms)) < 0.01
+# Only the timing and throughput may vary across identical DEBUG3 runs.
+repeat = subprocess.check_output([sys.argv[1]], text=True, encoding='utf-8')
+assert native.split('elapsed time:')[0] == repeat.split('elapsed time:')[0]
+
+# DEBUG3 emits the full search path as two pasteable DEBUG2 declarations.
+ids = re.search(r'constexpr uint64_t time1 = (0x[0-9a-f]+);\n'
+                r'constexpr int32_t gene1\[350\] = \{([0-9, ]+), -1\};\n'
+                r'// (turns=(\d+) rngPosition=\d+ HP=\d+ win=1)', native)
+assert ids, native
+commands = ids[2].split(', ')
+assert len(commands) == int(ids[4]) and any(int(command) >> 16 for command in commands)
+if len(sys.argv) > 2:
+    direct = subprocess.check_output([sys.argv[2]], text=True, encoding='utf-8')
+    assert direct.splitlines()[-1] == 'DEBUG2 ' + ids[3], direct
+    assert len(re.findall(r'^\d+ +\S', direct, re.MULTILINE)) == len(commands)
+    assert 'Searcher:' not in direct and 'observations[' not in direct
 
 # Two independent scratch consumers, but only one user check this turn.
 mirror = run('--debug2', '0x3ebb94', '31')
@@ -47,7 +69,7 @@ inputs = [line for line in plan if line.startswith('NEXT_INPUT ')]
 assert len(inputs) == 1 and 'turn=1 ' in inputs[0] and 'observeBeforeContinuing=1' in inputs[0]
 assert int(inputs[0].split('packed=')[1].split()[0]) < (1 << 16)
 
-# Only DEBUG3 can pin a packed choice. Pinning one must not confirm later turns.
+# In CLI search, only --debug3 pins choices. Pinning one must not confirm later turns.
 options = [line for line in plan if line.startswith('DEBUG3_OPTION ')]
 assert 1 <= len(options) <= 8 and sum('selected=1' in line for line in options) == 1
 packed = next(line.split()[1:] for line in plan if line.startswith('DEBUG3_GENE '))

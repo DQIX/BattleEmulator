@@ -24,12 +24,13 @@
 #define DEBUG_COUT1(x)
 #endif
 
-// DEBUG3: run the Gerunikku search and display the camera branches in dumpTable.
-// Comment this out to return to the single DEBUG2 battle trace.
-#if defined(gerunikku) && !defined(OPTIMIZE_MODE)
+// ゲルニック：両方コメントアウトで DEBUG3 探索。DEBUG2 はどちらか一方を有効にする。
+//#define DEBUG2 1  // 手動指定（従来の time1 / gene1）
+//#define DEBUG2 2  // DEBUG3 が出力した分岐込みの ID を再生
+#if defined(gerunikku) && !defined(OPTIMIZE_MODE) && !defined(DEBUG2)
 #define DEBUG3 1
 #endif
-#ifndef DEBUG3
+#if !defined(DEBUG3) && !defined(DEBUG2)
 #define DEBUG2 1
 #endif
 
