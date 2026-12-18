@@ -865,21 +865,18 @@ void camera::Main(int *position, const int32_t *actions, const BattleActorRef *a
             );
         }
         if (hasPresentationSetup && actionMetadata != nullptr) {
-            (void)CompleteActionPresentation(
-                runtimeActorId,
-                i,
-                hasRuntimeDecision ? runtimeDecision : TriggerDecision{}
-            );
-            // DQ9 929 is presentation type 0, but seed-0x13 live-ROM tracing
-            // proves that the independent battle-HUD renderer executes while
-            // it is active:
-            //   020515EC -> 02051880 -> 02050678 -> 02050BD0 -> 0204F284.
-            // Apply that renderer's ROM-mined ABI footprint directly instead
-            // of pretending the residue is a presentation-type-15 property.
             if (after == BattleEmulator::WHIPPING_BOY) {
+                // DQ9 929 (type 0) runs the HUD renderer but does not move the
+                // guard along a provisional route from the preceding action.
+                // geru3 T2: B stays at 50 until Helm Splitter resets the formation.
                 const bool applied = ApplyBattleHudRendererResidueCompatibility();
                 assert(applied && "battle HUD renderer residue compatibility failed");
             } else {
+                (void)CompleteActionPresentation(
+                    runtimeActorId,
+                    i,
+                    hasRuntimeDecision ? runtimeDecision : TriggerDecision{}
+                );
                 (void)ApplyKnownRosterField4PostActionCompatibility(
                     actionMetadata->dq9ActionId,
                     actionMetadata->presentationType
