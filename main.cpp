@@ -185,7 +185,7 @@ static std::string dumpRows(const BattleResult& result, const int32_t gene[350],
 		if(turn != currentTurn) {
 			if(currentTurn != -1){
 				// 前のターンの出力
-				if(turn > PastTurns){
+				if(currentTurn >= PastTurns){
 					ss6
 						<< std::left << std::setw(6) << (currentTurn + 1)
 #if defined(gerunikku)
@@ -306,7 +306,7 @@ static std::string dumpRows(const BattleResult& result, const int32_t gene[350],
 	}
 
 	// 最後のターンのデータを出力
-	if(currentTurn != -1){
+	if(currentTurn != -1 && currentTurn >= PastTurns){
 		ss6
 			<< std::left << std::setw(6) << (currentTurn + 1)
 #if defined(gerunikku)
@@ -376,19 +376,24 @@ static void printDebug2Replay(uint64_t seed, const gerunikku_search::Result& pla
 	          << " HP=" << plan.finalState.players[0].hp << " win=" << plan.won << '\n';
 }
 
+#endif
+
 struct VisibleOutcome {
 	std::string row;
 	std::vector<std::vector<int32_t>> paths;
 };
 
-static std::string dumpTable(const gerunikku_search::Result& plan, std::vector<VisibleOutcome>& groups) {
+static std::string dumpTable(const gerunikku_search::Result& plan, int pastTurns, std::vector<VisibleOutcome>& groups) {
 	if (!plan.verified) return "Search failed: " + plan.error + "\n";
 	stringstream table;
-	printHeader(table);
 	const int turn = plan.firstUnconfirmedTurn;
 	const bool split = turn >= 0 && !plan.branchPreviews.empty();
 	// T itself is common: the first uncertain camera runs AFTER its battle.
-	table << dumpRows(plan.battle, plan.gene.data(), -1, plan.publishedTurns + int(split));
+	const auto rows = dumpRows(plan.battle, plan.gene.data(), pastTurns, plan.publishedTurns + int(split));
+	if (!rows.empty()) {
+		printHeader(table);
+		table << rows;
+	}
 	if (!split) {
 		if (!plan.error.empty()) table << plan.error << '\n';
 		else if (turn >= 0) table << "STOP: unresolved history; no verified camera preview.\n";
@@ -423,7 +428,47 @@ static std::string dumpTable(const gerunikku_search::Result& plan, std::vector<V
 	}
 	return table.str();
 }
+
+static bool runObservedSearch(const Player players[4], uint64_t seed, std::vector<int32_t> prefix,
+                              std::span<const int> observations, gerunikku_search::Limits searchLimits,
+                              std::ostream& out, bool debugOutput = false) {
+	const int historyTurns = int(prefix.size());
+	searchLimits.debugFixedBranches = true;
+	searchLimits.debugPasses = 4;
+	std::size_t index = 0;
+	out << "\nseed=0x" << std::hex << seed << std::dec << '\n';
+	// Count actual battle turns across all replans, not camera-only replays.
+	BattleEmulator::ResetTurnProcessed();
+	double searchMs = 0;
+	for (;;) {
+		const auto plan = gerunikku_search::search(players, seed, prefix, searchLimits);
+		searchMs += plan.stats.elapsedMs;
+		std::vector<VisibleOutcome> groups;
+		// WASM has only executed the supplied actions, not any automatic lookahead.
+		const auto table = dumpTable(plan, debugOutput ? plan.pastTurns : historyTurns, groups);
+		const int choice = groups.size() == 1 ? 1 : (index < observations.size() ? observations[index] : 0);
+		if (choice < 1 || choice > int(groups.size())) {
+			out << table;
+#ifdef DEBUG3
+			if (debugOutput) {
+				if (!groups.empty())
+					out << (choice == 0 ? "実測結果" : "番号が範囲外です")
+					    << ": observations[" << index << "] = 1.." << groups.size() << '\n';
+				printDebug2Replay(seed, plan);
+				PerformanceDebug(BattleEmulator::getTurnProcessed(), searchMs);
+			}
 #endif
+			return plan.validInput && plan.verified && plan.won;
+		}
+		if (groups.size() > 1) ++index;
+		// Preserve every hidden route with the selected visible result.
+		searchLimits.observedPaths = std::move(groups[choice - 1].paths);
+		searchLimits.foundTurn = plan.firstUnconfirmedTurn + 1;
+		prefix.assign(plan.gene.begin(), plan.gene.begin() + searchLimits.foundTurn);
+		for (auto& command : prefix) command &= ~BattleEmulator::HERO_CAMERA_BITS;
+		prefix.push_back(plan.commonInput);
+	}
+}
 
 const std::string version = "v1.0.17e";
 
@@ -878,10 +923,11 @@ namespace {
     		std::cerr << "Error: failed to read aActions." << std::endl;
     		return false;
     	}
-    	if(!std::getline(ss2, damagesStr, '-')){
-    		std::cerr << "Error: failed to read damages." << std::endl;
-    		return false;
-    	}
+        if (ss2.eof()) {
+            std::cerr << "Error: failed to read damages." << std::endl;
+            return false;
+        }
+        std::getline(ss2, damagesStr, '-'); // Empty after the second '-' means actions only.
 
     	// 各アクション配列に値を代入
     	parseActions(eActionsStr, eActions5);
@@ -901,7 +947,17 @@ namespace {
 
     	std::stringstream ss;
         (void)numThreads;
+#if defined(gerunikku) && !defined(OPTIMIZE_MODE)
+        std::vector<int32_t> prefix;
+        for (int i = 0; i < MAX - 1 && aActions5[i] > 0; ++i)
+            prefix.push_back(aActions5[i] & ~BattleEmulator::HERO_CAMERA_BITS);
+        // The last camera runs after the last observed battle, even if the
+        // brute-force matcher reached the input sentinel on the next turn.
+        wasmSearchLimits.foundTurn = std::max(0, int(prefix.size()) - 1);
+        if (!runObservedSearch(copiedPlayers, seed, std::move(prefix), {}, wasmSearchLimits, ss)) {
+#else
         if (!SearchRequest(copiedPlayers, seed, aActions5, dropbug, ss, wasmSearchLimits)) {
+#endif
             // No unchecked fallback Main/dump: an incomplete timed search does
             // not prove defeat and cannot publish an unobserved camera suffix.
             ss << "SEARCH_STATUS no_verified_win_within_budget\n";
@@ -2200,39 +2256,9 @@ int main(int argc, char* argv[]){
 	constexpr uint64_t time1 = 0x077248ed;
 	constexpr int32_t actions[] = {BattleEmulator::MAGIC_MIRROR, -1};
 	// 共通手の実測結果を順番に記入。例: {2, 1, 0}。0 は次の選択待ち。
-	constexpr int observations[] = {1, 1, 3, 1x};
+	constexpr int observations[] = {1, 1, 3, 1};
 	std::vector<int32_t> prefix(actions, std::find(std::begin(actions), std::end(actions), -1));
-	gerunikku_search::Limits searchLimits;
-	searchLimits.debugFixedBranches = true;
-	searchLimits.debugPasses = 4;
-	std::size_t index = 0;
-	std::cout << "\nseed=0x" << std::hex << time1 << std::dec << '\n';
-	// Count actual battle turns across all replans, not camera-only replays.
-	BattleEmulator::ResetTurnProcessed();
-	double searchMs = 0;
-	for (;;) {
-		const auto plan = gerunikku_search::search(copiedPlayers, time1, prefix, searchLimits);
-		searchMs += plan.stats.elapsedMs;
-		std::vector<VisibleOutcome> groups;
-		const auto table = dumpTable(plan, groups);
-		const int choice = groups.size() == 1 ? 1 : (index < std::size(observations) ? observations[index] : 0);
-		if (choice < 1 || choice > int(groups.size())) {
-			std::cout << table;
-			if (!groups.empty())
-				std::cout << (choice == 0 ? "実測結果" : "番号が範囲外です")
-				          << ": observations[" << index << "] = 1.." << groups.size() << '\n';
-			printDebug2Replay(time1, plan);
-			break;
-		}
-		if (groups.size() > 1) ++index;
-		// Preserve every hidden route with the selected visible result.
-		searchLimits.observedPaths = std::move(groups[choice - 1].paths);
-		searchLimits.foundTurn = plan.firstUnconfirmedTurn + 1;
-		prefix.assign(plan.gene.begin(), plan.gene.begin() + searchLimits.foundTurn);
-		for (auto& command : prefix) command &= ~BattleEmulator::HERO_CAMERA_BITS;
-		prefix.push_back(plan.commonInput);
-	}
-	PerformanceDebug(BattleEmulator::getTurnProcessed(), searchMs);
+	runObservedSearch(copiedPlayers, time1, std::move(prefix), observations, {}, std::cout, true);
 	return 0;
 #endif
 

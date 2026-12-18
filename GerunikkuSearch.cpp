@@ -844,9 +844,10 @@ public:
         for (auto& n : roots) {
             n.rootIndex = int(&n - roots.data());
             n.alternatives = possibilities;
-            // A numbered observation can leave multiple indistinguishable
-            // histories. Keep all of them for another common move.
-            if (possibilities && !limits.observedPaths.empty() && n.firstUnconfirmedTurn < 0)
+            // Both measured action sequences and numbered outcomes can leave
+            // indistinguishable histories. Keep all for another common move.
+            if (possibilities && n.firstUnconfirmedTurn < 0
+                && (limits.foundTurn > 0 || !limits.observedPaths.empty()))
                 n.recordCamera(int(prefix.size()) - 1, false, false, true);
         }
         if (limits.debugCameraCandidates) {

@@ -1011,6 +1011,14 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         };
 
         // return: -1=mismatch, 0=continue, 1=request matched through sentinel.
+        auto validateDamage = [&](const int damage) noexcept {
+            if (damages[exCounter] != -1) return damages[exCounter++] == damage ? 0 : -1;
+            // The damage log can end before the observed enemy action sequence.
+            if (eActions[exCounter1] != -1) return 0;
+            startTurn = counterJ - 1;
+            if (observationCursor != nullptr) observationCursor->matched = true;
+            return 1;
+        };
         auto validateEnemy = [&](const int action, const int damage) noexcept {
             if (mode == -1 || mode == -2) return 0;
             const int need = eActions[exCounter1++];
@@ -1020,15 +1028,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                 return 1;
             }
             if (need != action) return -1;
-            if (enemyDamageIsTracked(action)) {
-                if (damages[exCounter] == -1) {
-                    startTurn = counterJ - 1;
-                    if (observationCursor != nullptr) observationCursor->matched = true;
-                    return 1;
-                }
-                if (damages[exCounter++] != damage) return -1;
-            }
-            return 0;
+            return enemyDamageIsTracked(action) ? validateDamage(damage) : 0;
         };
 
         auto postEnemyAction = [&](const int actor) {
@@ -1189,23 +1189,15 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                     Player::reduceHp(players[enemy], multithrustDamageByTarget[enemy]);
                                 }
                                 if (mode != -1 && mode != -2) {
-                                    if (damages[exCounter] == -1) {
-                                        startTurn = counterJ - 1;
-                                        if (observationCursor != nullptr) observationCursor->matched = true;
-                                        return true;
-                                    }
-                                    if (damages[exCounter++] != basedamage) return false;
+                                    const int validation = validateDamage(basedamage);
+                                    if (validation != 0) return validation > 0;
                                 }
                             } else if (target >= 1 && target <= 3) {
                                 Player::reduceHp(players[target], basedamage);
                                 if (mode != -1 && mode != -2 &&
                                     (action == ATTACK_ALLY || action == MERCURIAL_THRUST)) {
-                                    if (damages[exCounter] == -1) {
-                                        startTurn = counterJ - 1;
-                                        if (observationCursor != nullptr) observationCursor->matched = true;
-                                        return true;
-                                    }
-                                    if (damages[exCounter++] != basedamage) return false;
+                                    const int validation = validateDamage(basedamage);
+                                    if (validation != 0) return validation > 0;
                                 }
                             }
 
