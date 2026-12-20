@@ -1993,7 +1993,9 @@ constexpr auto actionTable = makeProbabilityTable(ratios, ids);
 
 int BattleEmulator::ProcessEnemyRandomAction44(int *position) {
     //0x0208aca8
-    int rnd = static_cast<int>(static_cast<uint32_t>(lcg::getTop32(position)) >> 24);
+    const auto top = static_cast<uint32_t>(lcg::getTop32(position));
+    const float unit = static_cast<float>(top / 4294967295.0);
+    const int rnd = std::min(255, static_cast<int>(unit * 256.0f));
     TRACE(std::cout << "TRACE enemy-selector rnd=" << rnd << " position=" << *position << '\n');
     return actionTable[rnd];
 }
