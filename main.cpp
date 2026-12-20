@@ -158,6 +158,7 @@ namespace {
     void printHeader(std::stringstream &ss) {
         ss << std::left << std::setw(6) << "turn"
                 << std::setw(18) << "sp"
+                << std::setw(8) << "equip"
                 << std::setw(18) << "aAct"
                 << std::setw(18) << "eAct1"
                 << std::setw(18) << "eAct2"
@@ -177,9 +178,9 @@ namespace {
 #endif
                 << "\n";
 #if defined(MINGW_BUILD)
-        ss << std::string(153, '-') << "\n"; // 区切り線を出力
+        ss << std::string(161, '-') << "\n"; // 区切り線を出力
 #else
-        ss << std::string(117, '-') << "\n"; // 区切り線を出力
+        ss << std::string(125, '-') << "\n"; // 区切り線を出力
 #endif
     }
 
@@ -197,6 +198,7 @@ namespace {
     std::string dumpTable(const BattleResult& result, const int32_t gene[350], int PastTurns){
         std::stringstream ss6;
         printHeader(ss6);
+        const char *equipmentChange = "";
         int currentTurn = -1;
         int eDamage[2] = {-1, -1}, aDamage = -1;
         bool initiative_tmp = false;
@@ -206,7 +208,7 @@ namespace {
         auto counter = 0;
         // データのループ
         for (int i = 0; i < result.position; ++i) {
-            auto action = result.actions[i];
+            auto action = result.actions[i] & 0xffff;
             auto damage = result.damages[i];
             auto DEFTurn = result.BuffTurnss[i];
             auto turn = result.turns[i];
@@ -240,6 +242,7 @@ namespace {
                         ss6
                                 << std::left << std::setw(6) << (currentTurn + 1)
                                 << std::setw(18) << sp
+                                << std::setw(8) << equipmentChange
                                 << std::setw(18) << aAction
                                 << std::setw(18) << eAction[0]
                                 << std::setw(18) << eAction[1]
@@ -263,6 +266,9 @@ namespace {
                 }
                 // ターンの初期化
                 currentTurn = turn;
+                equipmentChange = "";
+                if (result.actions[i] & BattleEmulator::ACTION_EQUIPMENT_CHANGED)
+                    equipmentChange = (result.actions[i] & BattleEmulator::ACTION_BARE_HANDS) ? "sude" : "on";
                 eAction[0] = "";
                 eAction[1] = "";
                 aAction = "";
@@ -333,6 +339,7 @@ namespace {
             ss6
                     << std::left << std::setw(6) << (currentTurn + 1)
                     << std::setw(18) << sp
+                    << std::setw(8) << equipmentChange
                     << std::setw(18) << aAction
                     << std::setw(18) << eAction[0]
                     << std::setw(18) << eAction[1]
@@ -708,25 +715,9 @@ bool SearchRequest(const Player copiedPlayers2[2], uint64_t seed, const int aAct
 
 
     if (true) {
-        Player player[2] = {copiedPlayers2[0], copiedPlayers2[1]};
-        int position = 1;
-        uint64_t nowstate = 0;
-        BattleEmulator::Main(&position, turns, gene, player, nullptr, seed,
-                     nullptr, nullptr, -2, &nowstate);
-
-        auto ret = BilyoumaSearch::Run(copiedPlayers2, seed, gene, turns, 2000, 19, 25);
-
-        int32_t rawActions[350];
-        std::copy(ret.actions.begin(), ret.actions.end(), rawActions);
-
-        Player player2[2] = {copiedPlayers2[0], copiedPlayers2[1]};
-        int position2 = 1;
-        uint64_t nowstate2 = 0;
-        BattleResult result;
-        BattleEmulator::Main(&position2, 100, rawActions, player2, &result, seed,
-             nullptr, nullptr, -1, &nowstate2);
-
-        dumpTableMain(result, rawActions, seed, turns, ss);
+        auto ret = BilyoumaSearch::Run(copiedPlayers2, seed, gene, turns, 1500, 19, turns + 25);
+        if (!ret.victory || !ret.replayVerified) return false;
+        dumpTableMain(ret.replay, ret.actions.data(), seed, turns, ss);
     } else {
 #if !defined(OPTIMIZE_MODE)
 
