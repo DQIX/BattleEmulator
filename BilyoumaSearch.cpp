@@ -11,14 +11,7 @@
 namespace {
 using Clock = std::chrono::steady_clock;
 constexpr uint32_t NoPath = UINT32_MAX;
-constexpr int BareGuard = BattleEmulator::ACTION_BARE_HANDS | BattleEmulator::DEFENCE;
-constexpr int Actions[] = {50, 55, 53, 73, 26, 75, 85, 25, 27, 56, BareGuard};
-
-int equipmentChanges(const BattleResult &log) {
-    return int(std::count_if(log.actions, log.actions + log.position, [](int a) {
-        return (a & BattleEmulator::ACTION_EQUIPMENT_CHANGED) != 0;
-    }));
-}
+constexpr int Actions[] = {50, 55, 53, 73, 26, 75, 85, 25, 27, 56};
 
 auto fields(const Player &p) {
     return std::tie(p.hp, p.maxHp, p.atk, p.defaultATK, p.def, p.defaultDEF,
@@ -108,14 +101,13 @@ int64_t value(const BilyoumaState &s, const Config &cfg) {
     return v;
 }
 
-struct Link { uint32_t parent; int32_t action; };
+struct Link { uint32_t parent; uint8_t action; };
 struct Node {
     BilyoumaState state{};
     uint64_t hash = 0;
     int64_t score = 0;
     uint32_t path = NoPath;
-    int32_t action = 0;
-    int changes = 0;
+    uint8_t action = 0;
 };
 
 std::vector<int32_t> materialize(const Node &n, const std::vector<Link> &links) {
@@ -124,24 +116,6 @@ std::vector<int32_t> materialize(const Node &n, const std::vector<Link> &links) 
         out.push_back(links[id].action);
     std::reverse(out.begin(), out.end());
     return out;
-}
-
-// Both menus fit on one page. Dragon Slash is the only implemented skill
-// in this branch, at row zero. Only spells can move a remembered cursor.
-int cursorMoves(const int32_t *actions, int length) {
-    int row = 0, moves = 0;
-    for (int i = 0; i < length; ++i) {
-        int next;
-        switch (actions[i]) {
-            case BattleEmulator::HEAL: next = 0; break;
-            case BattleEmulator::CRACK_ALLY: next = 1; break;
-            case BattleEmulator::WOOSH_ALLY: next = 2; break;
-            default: continue;
-        }
-        moves += std::abs(next - row);
-        row = next;
-    }
-    return moves;
 }
 
 struct Context {
@@ -153,53 +127,32 @@ struct Context {
     std::vector<int32_t> bestSuffix;
     BattleResult transitionLog{}; // Only clear counters, not 1000-entry arrays.
     BattleResult verificationLog{};
-    int bestPosition = INT32_MAX, bestChanges = INT32_MAX, bestMoves = INT32_MAX;
-    int prefixChanges = 0;
+    int bestPosition = INT32_MAX;
 
     double elapsed() const {
         return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     }
-    void advance(Node &n, int32_t action) {
-        const int32_t one[] = {action, -1};
-        transitionLog.clear();
-        auto &s = n.state;
-        BattleEmulator::Main(&s.rngPosition, 1, one, s.players, &transitionLog,
-            seed, nullptr, nullptr, -1, &s.nowState, true);
-        s.resultPosition += transitionLog.position;
-        if (transitionLog.position && (transitionLog.actions[0] & BattleEmulator::ACTION_EQUIPMENT_CHANGED))
-            ++n.changes;
-        ++result.expanded;
-    }
     void consider(const Node &n, const std::vector<Link> &links) {
-        if (n.state.players[1].hp != 0 || n.state.players[0].hp <= 0 || Clock::now() >= deadline) return;
-        // Require a full turn's saving before introducing a weapon round trip.
-        if (bestChanges == 0 && n.changes >= 2 && n.state.resultPosition > bestPosition - 3) return;
+        if (n.state.players[1].hp != 0 || Clock::now() >= deadline) return;
+        if (n.state.resultPosition > bestPosition) return;
+        if (n.state.resultPosition == bestPosition &&
+            n.state.players[0].hp <= result.finalState.players[0].hp) return;
         const auto suffix = materialize(n, links);
         std::array<int32_t, 350> actions = result.actions;
         std::copy(suffix.begin(), suffix.end(), actions.begin() + result.prefixLength);
         const int length = result.prefixLength + int(suffix.size());
         actions[length] = -1;
-        const int moves = cursorMoves(actions.data(), length);
-        const auto incumbent = std::tie(bestPosition, bestChanges, bestMoves);
-        if (std::tie(n.state.resultPosition, n.changes, moves) >= incumbent) return;
         BilyoumaState exact;
         // Same seed/cache, original world, original prefix; no generated answer input.
         if (!BilyoumaSearch::Replay(initial, seed, actions.data(), length, exact, verificationLog)
-            || verificationLog.turn + 1 != length || !BilyoumaSearch::SameState(exact, n.state)) {
+            || !BilyoumaSearch::SameState(exact, n.state)) {
             ++result.rejectedReplay;
             return;
         }
-        const int changes = equipmentChanges(verificationLog);
-        if (changes != n.changes) {
-            ++result.rejectedReplay;
-            return;
-        }
-        if (std::tie(verificationLog.position, changes, moves) >= incumbent || Clock::now() >= deadline) return;
+        if (Clock::now() >= deadline) return;
         const double when = elapsed();
         if (!result.victory) result.firstVictoryMs = when;
-        bestPosition = verificationLog.position;
-        bestChanges = changes;
-        bestMoves = moves;
+        bestPosition = exact.resultPosition;
         bestSuffix = suffix;
         result.victory = result.replayVerified = true;
         result.actions = actions;
@@ -244,70 +197,56 @@ int phase(const Node &n) {
         + ((p.sleeping || p.paralysis) ? 3 : 0);
 }
 
-// Approximate dynamic programming: keep routes to different future draws
-// even when their immediate damage falls outside the global beam. Debuff
-// expiry, camera, charge and star change how those draws will be consumed.
-uint64_t lane(const BilyoumaState &s) {
-    const auto &p = s.players[0];
-    uint64_t k = s.rngPosition;
-    k = k * 6 + ((s.nowState >> 8) & 15);
-    k = k * 7 + (p.acrobaticStar ? p.acrobaticStarTurn : 0);
-    k = k * 2 + (p.specialCharge && p.specialChargeTurn > 0);
-    k = k * 2 + p.sleeping;
-    k = k * 2 + p.PoisonEnable;
-    k = k * 3 - p.BuffLevel;
-    k = k * 3 - p.speedLevel;
-    k = k * 3 + (p.BuffLevel ? std::clamp(p.BuffTurns, 0, 2) : 0);
-    k = k * 3 + (p.speedLevel ? std::clamp(p.speedTurn, 0, 2) : 0);
-    k = k * 4 + std::min(3, p.hp / 16);
-    k = k * 3 + std::min(2, p.mp / 3);
-    k = k * 128 + s.players[1].hp / 8;
-    return mix(k);
-}
-
 // All successors use the real Main, including enemies, poison and free camera.
 // True means an unpruned traversal completed; repeating it cannot improve it.
 bool beam(Context &ctx, const Config &cfg, size_t width,
-          const std::vector<int32_t> &anchor = {}, bool grouped = false) {
+          const std::vector<int32_t> &anchor = {}) {
     std::vector<Node> current, next, candidates;
     std::vector<Link> links;
     std::vector<uint32_t> order, chosen, group;
     std::vector<uint8_t> flags;
     StateSet seen;
-    current.reserve(width); next.reserve(width); candidates.reserve(width * (grouped ? 2 : 10));
+    current.reserve(width); next.reserve(width); candidates.reserve(width * 10);
     links.reserve(width * size_t(std::max(1, ctx.maxTotalTurns - ctx.result.prefixLength)));
     Node root;
     root.state = ctx.result.root;
-    root.changes = ctx.prefixChanges;
     for (int a : anchor) {
         if (Clock::now() >= ctx.deadline) return false;
         if (!BilyoumaSearch::Legal(root.state.players[0], a) ||
             !BilyoumaSearch::Safe(root.state.players[0], a)) return false;
-        ctx.advance(root, a);
-        links.push_back({root.path, a});
+        const int32_t one[2] = {a, -1};
+        ctx.transitionLog.clear();
+        BattleEmulator::Main(&root.state.rngPosition, 1, one, root.state.players,
+            &ctx.transitionLog, ctx.seed, nullptr, nullptr, -1, &root.state.nowState, true);
+        root.state.resultPosition += ctx.transitionLog.position;
+        ++ctx.result.expanded;
+        links.push_back({root.path, uint8_t(a)});
         root.path = uint32_t(links.size() - 1);
     }
     current.push_back(root);
-    bool pruned = grouped;
+    bool pruned = false;
     for (int turn = ctx.result.prefixLength + int(anchor.size()) + 1;
          turn <= ctx.maxTotalTurns && !current.empty(); ++turn) {
         if (Clock::now() >= ctx.deadline) return false;
         candidates.clear();
-        seen.reset(grouped ? width : current.size() * 10);
+        seen.reset(current.size() * 10);
         for (const Node &parent : current) {
             if (parent.state.resultPosition + 1 > ctx.bestPosition) continue;
             for (int action : Actions) {
-                if (action == BareGuard && (!grouped || parent.changes >= ctx.prefixChanges + 4)) continue;
-                if (parent.state.players[0].sleeping && action != BattleEmulator::ATTACK_ALLY) continue;
                 if (!BilyoumaSearch::Legal(parent.state.players[0], action)) continue;
                 if (!BilyoumaSearch::Safe(parent.state.players[0], action)) {
                     ++ctx.result.unsafeFleeSkipped;
                     continue;
                 }
                 if ((ctx.result.expanded & 127) == 0 && Clock::now() >= ctx.deadline) return false;
-                Node n = parent;
-                n.action = action;
-                ctx.advance(n, action);
+                Node n;
+                n.state = parent.state; n.path = parent.path; n.action = uint8_t(action);
+                const int32_t one[2] = {action, -1};
+                ctx.transitionLog.clear();
+                BattleEmulator::Main(&n.state.rngPosition, 1, one, n.state.players,
+                    &ctx.transitionLog, ctx.seed, nullptr, nullptr, -1, &n.state.nowState, true);
+                ++ctx.result.expanded;
+                n.state.resultPosition += ctx.transitionLog.position;
                 if (n.state.resultPosition > ctx.bestPosition) continue;
                 // The explicit objective is all enemy HP == 0. Do not substitute
                 // a heuristic or reject an otherwise valid simultaneous kill.
@@ -317,20 +256,8 @@ bool beam(Context &ctx, const Config &cfg, size_t width,
                 }
                 if (n.state.players[0].hp == 0 || n.state.resultPosition + 1 > ctx.bestPosition) continue;
                 n.score = value(n.state, cfg);
-                if (grouped) {
-                    n.score -= 360 * n.changes;
-                    n.hash = lane(n.state);
-                    auto &index = seen.slots[n.hash & seen.mask];
-                    if (index == NoPath) {
-                        index = uint32_t(candidates.size());
-                        candidates.push_back(n);
-                    } else if (n.score > candidates[index].score) {
-                        candidates[index] = n;
-                    }
-                } else {
-                    n.hash = hashState(n.state);
-                    if (seen.insert(n, candidates, ctx.result)) candidates.push_back(n);
-                }
+                n.hash = hashState(n.state);
+                if (seen.insert(n, candidates, ctx.result)) candidates.push_back(n);
             }
         }
         const size_t keep = std::min(width, candidates.size());
@@ -346,7 +273,7 @@ bool beam(Context &ctx, const Config &cfg, size_t width,
             return candidates[a].hash < candidates[b].hash;
         };
         chosen.clear(); flags.assign(candidates.size(), 0);
-        if (!grouped && cfg.quota && keep < candidates.size()) {
+        if (cfg.quota && keep < candidates.size()) {
             const size_t quota = std::max<size_t>(1, keep / (6 * cfg.quota));
             for (int p = 0; p < 6; ++p) {
                 group.clear();
@@ -363,7 +290,7 @@ bool beam(Context &ctx, const Config &cfg, size_t width,
             std::nth_element(order.begin(), order.begin() + keep, order.end(), better);
             order.resize(keep);
         }
-        if (!grouped) std::sort(order.begin(), order.end(), better);
+        std::sort(order.begin(), order.end(), better);
         for (auto i : order) if (!flags[i] && chosen.size() < keep) chosen.push_back(i);
         next.clear();
         for (auto i : chosen) {
@@ -399,21 +326,15 @@ bool BilyoumaSearch::Legal(const Player &p, int a) {
     // Verbatim ACTION_TABLE predicates, including its existing antidote test.
     switch (a) {
         case BattleEmulator::SPECIAL_MEDICINE: return p.SpecialMedicineCount > 0;
-        case BattleEmulator::SPECIAL_ANTIDOTE: return p.SpecialAntidoteCount > 0 && p.SpecialMedicineCount >= 1 && p.PoisonEnable;
+        case BattleEmulator::SPECIAL_ANTIDOTE: return p.SpecialMedicineCount >= 1 && p.PoisonEnable;
         case BattleEmulator::FLEE_ALLY:
         case BattleEmulator::DRAGON_SLASH:
         case BattleEmulator::ATTACK_ALLY:
         case BattleEmulator::DEFENCE: return true;
-#if defined(BattleEmulatorLV15)
-        // DEFENCE rolls against self. With Kasap (DEF 45/22), both ATKs
-        // consume two draws and give nonzero damage. Only DEF 90 can shift it.
-        case BareGuard: return !p.sleeping && !p.paralysis && !p.acrobaticStar && p.def == 90
-            && (p.defaultATK == 82 || p.defaultATK == 45);
-#endif
         case BattleEmulator::HEAL: return p.mp >= 2;
         case BattleEmulator::CRACK_ALLY:
         case BattleEmulator::WOOSH_ALLY: return p.mp >= 3;
-        case BattleEmulator::ACROBATIC_STAR: return p.specialCharge && p.specialChargeTurn > 0 && !p.dirtySpecialCharge;
+        case BattleEmulator::ACROBATIC_STAR: return p.specialCharge && p.specialChargeTurn != 0;
         default: return false;
     }
 }
@@ -456,12 +377,10 @@ BilyoumaResult BilyoumaSearch::Run(const Player initial[2], uint64_t seed,
     std::copy_n(prefix, prefixLength, ctx.result.actions.begin());
     Replay(initial, seed, ctx.result.actions.data(), prefixLength, ctx.result.root, ctx.result.replay);
     ctx.result.finalState = ctx.result.root;
-    ctx.prefixChanges = equipmentChanges(ctx.result.replay);
-    if (ctx.result.root.players[1].hp == 0 && ctx.result.root.players[0].hp > 0 && ctx.result.replay.turn + 1 == prefixLength) {
+    if (ctx.result.root.players[1].hp == 0) {
         ctx.result.victory = ctx.result.replayVerified = true;
         ctx.result.firstVictoryMs = ctx.result.bestVictoryMs = 0;
-    } else if (ctx.result.root.players[0].hp > 0 && ctx.result.root.players[1].hp > 0
-               && prefixLength < ctx.maxTotalTurns && budgetMs > 0) {
+    } else if (ctx.result.root.players[0].hp > 0 && prefixLength < ctx.maxTotalTurns && budgetMs > 0) {
         const auto &cfg = Configs[variant >= 0 && variant < VariantCount() ? variant : 0];
         for (size_t width = cfg.firstWidth; width <= 16384 && Clock::now() < ctx.deadline; width *= 4) {
             if (beam(ctx, cfg, width)) break;
@@ -469,7 +388,6 @@ BilyoumaResult BilyoumaSearch::Run(const Player initial[2], uint64_t seed,
             if (cfg.portfolio && Clock::now() < ctx.deadline)
                 if (beam(ctx, Configs[1], width)) break;
         }
-        if (Clock::now() < ctx.deadline) beam(ctx, cfg, 32768, {}, true);
     }
     ctx.result.elapsedMs = ctx.elapsed();
     return ctx.result;
