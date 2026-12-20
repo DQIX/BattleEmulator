@@ -653,7 +653,7 @@ double BattleEmulator::FUN_021dbc04(int baseHp, double maxHp) {
 }
 
 //コンパイラが毎回コピーするコードを生成するからグローバルスコープに追い出しとく
-const int proportionTable2[9] = {90, 90, 64, 32, 16, 8, 4, 2, 1}; //最後の項目を調べるのは手動　P:\lua\isilyudaru\hissatuteki.lua
+constexpr int proportionTable2[9] = {90, 90, 64, 32, 16, 8, 4, 2, 1}; //最後の項目を調べるのは手動　P:\lua\isilyudaru\hissatuteki.lua
 // double proportionTable1[9] = {0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 3.0, 0.2, 0.1};// 21/70が2.99999...になるから最初から20/70より大きい2.89にしちゃう
 const double Enemy_TensionTable[4] = {1.3, 2.0, 3.0, 4.5}; //一部の敵は特殊テンションテーブルを倍率として使う
 
@@ -1118,6 +1118,20 @@ int BattleEmulator::FUN_0207564c(int *position, int atk, int def) {
     return random_scale::attackDamage(static_cast<float>(base), rolls.spreadUnit, rolls.attack);
 }
 
+// ダメージごとに最初に該当する必殺チャージ率を求め、最大閾値以上は同じ値を使う。
+constexpr auto chargeChance = [] {
+    std::array<int, proportionTable3[0] + 1> chance{};
+    for (int damage = 0; damage <= proportionTable3[0]; ++damage) {
+        for (int i = 0; i < 9; ++i) {
+            if (damage >= proportionTable3[i]) {
+                chance[damage] = proportionTable2[i];
+                break;
+            }
+        }
+    }
+    return chance;
+}();
+
 void BattleEmulator::process7A8(int *position, int baseDamage, Player *players, int defender) {
     if (!players[defender].paralysis && !players[defender].sleeping && !players[defender].inactive) {
         if (players[defender].hp > baseDamage) {
@@ -1128,15 +1142,10 @@ void BattleEmulator::process7A8(int *position, int baseDamage, Player *players, 
                     (*position)++;
                     return;
                 }
-                auto percent_tmp = lcg::getPercent<100>(position);
-                for (int i = 0; i < 9; ++i) {
-                    if (baseDamage >= proportionTable3[i]) {
-                        if (percent_tmp < proportionTable2[i]) {
-                            players[defender].specialCharge = true;
-                            players[defender].specialChargeTurn = 6;
-                        }
-                        break;
-                    }
+                const int roll = lcg::getPercent<100>(position);
+                if (roll < chargeChance[std::clamp(baseDamage, 0, proportionTable3[0])]) {
+                    players[defender].specialCharge = true;
+                    players[defender].specialChargeTurn = 6;
                 }
             }
         }
@@ -1166,14 +1175,17 @@ int BattleEmulator::ProcessEnemyRandomAction2A(int *position) {
 
 int BattleEmulator::ProcessEnemyRandomAction2B(int *position) {
     //0x0208aca8
-    //VICTIMISER, HP_HOOVER, CRACK_ENEMY, ATTACK_ENEMY, MANAZASHI, PUFF_PUFF
-    int rnd = lcg::getPercent<256>(position) + 1;
-    if (rnd <= 43) return VICTIMISER;
-    if (rnd <= 43 + 42) return HP_HOOVER;
-    if (rnd <= 43 + 42 + 43) return CRACK_ENEMY;
-    if (rnd <= 43 + 42 + 43 + 43) return ATTACK_ENEMY;
-    if (rnd <= 43 + 42 + 43 + 43 + 42) return MANAZASHI;
-    return PUFF_PUFF;
+    static constexpr auto actionTable = [] {
+        constexpr int weights[] = {43, 42, 43, 43, 42, 43};
+        constexpr int ids[] = {VICTIMISER, HP_HOOVER, CRACK_ENEMY, ATTACK_ENEMY, MANAZASHI, PUFF_PUFF};
+        std::array<int, 256> table{};
+        int slot = 0;
+        for (int i = 0; i < 6; ++i) {
+            for (int j = 0; j < weights[i]; ++j) table[slot++] = ids[i];
+        }
+        return table;
+    }();
+    return actionTable[lcg::getPercent<256>(position)];
 }
 
 int BattleEmulator::CalculateMoreHealBase(Player *players) {
