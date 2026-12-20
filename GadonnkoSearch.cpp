@@ -154,7 +154,7 @@ struct DamageBound {
         int recent[4] = {-100, -100, -100, -100};
         int crits = 0;
         for (int i = root.rngPosition; i < RngCapacity && crits < 4;) {
-            if (lcg::getPercent(&i, 10000) >= 250 / 3) continue;
+            if (lcg::getPercent<10000>(&i) >= 250 / 3) continue;
             for (int k = 3; k > 0; --k) recent[k] = recent[k - 1];
             recent[0] = i;
             if (i - recent[crits] <= 3 * 12) ++crits;
