@@ -226,7 +226,7 @@ class Search {
         auto hits = [](auto&& self, int i, int left) -> int {
             if (i > end) return 0;
             int cursor = i;
-            int critical = lcg::getPercent(&cursor, 10000) < 83;
+            int critical = lcg::getPercent<10000>(&cursor) < 83;
             if (left == 1 || (left == 4 && !critical)) return critical;
             int tail = 0;
             for (int gap = 9; gap <= 12; ++gap)
