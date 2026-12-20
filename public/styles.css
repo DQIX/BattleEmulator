@@ -532,6 +532,31 @@ h2 {
   align-items: stretch;
 }
 
+.bgm-capture {
+  grid-column: 1 / -1;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.bgm-capture summary {
+  cursor: pointer;
+}
+
+.bgm-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bgm-buttons button {
+  flex: 1 0 auto;
+}
+
+.bgm-capture meter {
+  width: 100%;
+  margin-top: 10px;
+}
+
 .auto-timer-preview-wrap {
   min-width: 0;
 }
