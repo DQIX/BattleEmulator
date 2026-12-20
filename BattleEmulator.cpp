@@ -1756,7 +1756,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
 				//0x020759ec
 				if ((Id & 0xffff) == BattleEmulator::MERCURIAL_THRUST || (Id & 0xffff) == BattleEmulator::MIRACLE_SLASH
 				    || (Id & 0xffff) == DRAGON_SLASH) {
-					tmp1 *= lcg::floatRand(position, 1.5, 2.0);
+					tmp1 = tmp * lcg::floatRand(position, 1.5, 2.0);
 				} else {
 					tmp1 = OffensivePower * lcg::floatRand(position, 0.95, 1.05);
 				}
