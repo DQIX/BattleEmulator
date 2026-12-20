@@ -159,9 +159,11 @@ private:
 
     static int ProcessEnemyRandomAction2b(int *position);
 
-    static int FUN_021e8458_typeC(int *position, double min, double max, double base);
+    template<int Min, int Max, int Base>
+    static int FUN_021e8458_typeC(int *position);
 
-    static int FUN_021e8458_typeD(int *position, double difference, double base);
+    template<int Difference>
+    static int FUN_021e8458_typeD(int *position, float base);
 
     static int callAttackFun(int32_t Id, int *position, Player *players, int attacker, int defender, uint64_t *NowState,
                              bool isDefending);
