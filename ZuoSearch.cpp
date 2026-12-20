@@ -292,8 +292,8 @@ void successors(Context &ctx, const Node &parent, bool changeEquipment, Visit vi
     }
     if (rows < 3) {
         int r = parent.s.rng;
-        const double hero = p.speed * lcg::floatRand(&r, .51, 1.);
-        if (hero <= parent.s.players[1].speed * lcg::floatRand(&r, .51, 1.)) return;
+        const float hero = p.speed * lcg::floatRand051_1(&r);
+        if (hero <= parent.s.players[1].speed * lcg::floatRand051_1(&r)) return;
     }
     for (int action : Actions) {
         // Reject commands that cannot reach a kill even if the remaining
