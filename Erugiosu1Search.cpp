@@ -244,8 +244,8 @@ float evaluate(const Node& n, int profile) {
     // Probe a copied cursor only; this is ordering, never a victory bound.
     if (!locked(p) && p.mp >= 4 && burst >= e.hp * 0.8f) {
         int probe = n.rng;
-        const double allySpeed = p.speed * lcg::floatRand(&probe, 0.51, 1.0);
-        const double enemySpeed = e.speed * lcg::floatRand(&probe, 0.51, 1.0);
+        const float allySpeed = p.speed * lcg::floatRand051_1(&probe);
+        const float enemySpeed = e.speed * lcg::floatRand051_1(&probe);
         if (allySpeed > enemySpeed) value -= 50;
     }
     if (locked(p)) value += 140;
