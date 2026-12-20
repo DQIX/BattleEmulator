@@ -376,7 +376,7 @@ struct DamageEnvelope {
         int limit = 0;
         for (int i = 4999; i >= start; --i) {
             int cursor = i;
-            const int crit = lcg::getPercent(&cursor, 10000) < 250 / 3;
+            const int crit = lcg::getPercent<10000>(&cursor) < 250 / 3;
             auto &row = chain[i % 16];
             for (int hits = 1; hits <= 4; ++hits) {
                 int next = 0;
@@ -463,8 +463,8 @@ struct Dfs {
         if (left == 1) {
             // Both legal finishers use ordinary initiative. Peek on a local cursor.
             int cursor = s.rng;
-            const double hero = p.speed * lcg::floatRand(&cursor, .51, 1.);
-            if (hero <= s.players[1].speed * lcg::floatRand(&cursor, .51, 1.)) earliest += 2;
+            const float hero = p.speed * lcg::floatRand051_1(&cursor);
+            if (hero <= s.players[1].speed * lcg::floatRand051_1(&cursor)) earliest += 2;
         }
         const int changes = s.changes + int(equipmentBit(p) != 0);
         if (earliest > positionLimit || earliest > ctx.bestPosition ||
