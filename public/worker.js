@@ -47,7 +47,6 @@ self.onmessage = async (event) => {
     resultIndex,
     startSeed,
     endSeed,
-    seedWindows,
     seed,
     numThreads,
     dropbug
@@ -88,17 +87,16 @@ self.onmessage = async (event) => {
     if (type === "bruteforce") {
       const startTime = performance.now();
 
-      // Each WASM call resets both counters. An empty window list means
-      // this worker's partition contains no candidates, not a full scan.
-      let seedResult = 0n;
-      let turns = 0n;
-      let found = 0;
-      for (const [start, end] of seedWindows ?? [[BigInt(startSeed), BigInt(endSeed)]]) {
-        const hit = Module._wasm_bruteforce_range(resultIndex || 0, start, end);
-        turns += BigInt(Module._wasm_get_turn_processed());
-        found += Module._wasm_get_found_seeds();
-        if (hit) seedResult = hit;
-      }
+      const seedResult = Module._wasm_bruteforce_range(
+          resultIndex || 0,
+          BigInt(startSeed),
+          BigInt(endSeed)
+      );
+
+      const turns = Module._wasm_get_turn_processed();
+      const found = Module._wasm_get_found_seeds
+          ? Module._wasm_get_found_seeds()
+          : 0;
 
       const elapsedMs = Math.max(
           1,
@@ -108,7 +106,7 @@ self.onmessage = async (event) => {
       self.postMessage({
         id,
         type: "bruteforce-done",
-        seed: found === 1 && seedResult ? seedResult.toString() : "",
+        seed: seedResult ? seedResult.toString() : "",
         found,
         turns: turns.toString(),
         elapsedMs
