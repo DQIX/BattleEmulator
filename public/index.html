@@ -151,12 +151,14 @@
                         reserved: "reserved",
                         seedHex: "Hex",
                         seedDec: "Dec",
-                        seedDrift: "Drift",
+                        seedDrift: "Drift (s)",
                         speed: "Speed",
                         elapsed: "Elapsed",
                         preload: "Preload",
                         memoTable: "Seed Memo",
                         memoSeed: "Seed",
+                        memoInternalTimer: "Timer at detection (s)",
+                        memoCopyTimer: "Copy raw auto timer (s)",
                         memoSaveOnly: "Saved only when a single seed is found",
                         memoEmpty: "No memo entries yet",
                         memoTime: "Time",
@@ -165,7 +167,7 @@
                         memoEmu: "Emu",
                         memoOffset: "Offset",
                         memoRange: "Range",
-                        memoDrift: "Drift",
+                        memoDrift: "Drift (s)",
                         memoInput: "Input",
                         memoNote: "Memo",
                         memoUrlCol: "URL",
@@ -363,12 +365,14 @@
                         reserved: "予約",
                         seedHex: "Hex",
                         seedDec: "Dec",
-                        seedDrift: "誤差",
+                        seedDrift: "誤差（秒）",
                         speed: "速度",
                         elapsed: "経過",
                         preload: "プリロード",
                         memoTable: "シードメモ",
                         memoSeed: "シード",
+                        memoInternalTimer: "自動採取時の内部値（秒）",
+                        memoCopyTimer: "自動タイマー内部値（秒）をコピー",
                         memoSaveOnly: "シードが1件のときのみ保存",
                         memoEmpty: "メモがありません",
                         memoTime: "時間",
@@ -377,7 +381,7 @@
                         memoEmu: "Emu",
                         memoOffset: "Offset",
                         memoRange: "Range",
-                        memoDrift: "誤差",
+                        memoDrift: "誤差（秒）",
                         memoInput: "Input",
                         memoNote: "メモ",
                         memoUrlCol: "URL",
@@ -822,6 +826,7 @@
                     <table class="memo-grid">
                         <colgroup>
                             <col style="width: 130px"/>
+                            <col style="width: 190px"/>
                             <col style="width: 80px"/>
                             <col style="width: 70px"/>
                             <col style="width: 170px"/>
@@ -836,6 +841,7 @@
                         <thead>
                         <tr>
                             <th data-i18n="memoSeed">Seed</th>
+                            <th data-i18n="memoInternalTimer">Timer at detection (s)</th>
                             <th data-i18n="memoTime">Time</th>
                             <th data-i18n="memoFraction">Fraction</th>
                             <th data-i18n="memoRealTime">Real</th>
@@ -854,6 +860,7 @@
                 <template id="memoRowTemplate">
                     <tr class="memo-row">
                         <td data-memo-field="seed"></td>
+                        <td><button type="button" class="memo-timer-copy" data-memo-field="internal-timer"></button></td>
                         <td data-memo-field="time"></td>
                         <td data-memo-field="fraction"></td>
                         <td data-memo-field="real"></td>

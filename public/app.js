@@ -64,6 +64,7 @@ const SEED_MEMO_LIMIT = 1000;
 const DS_TIMER_CLOCK_HZ = 33513982n; // 重要定数、変更するな
 const DS_TIMER_PRESCALER = 64n; //重要定数、変更するな
 const DS_FRAME_SECONDS = Number(FRAME_TICKS_32 * DS_TIMER_PRESCALER) / (32 * Number(DS_TIMER_CLOCK_HZ));
+const MICROSECONDS_PER_SECOND = 1_000_000n;
 const SHORTCUT_MODIFIER_CODES = new Set([
     "ShiftLeft",
     "ShiftRight",
@@ -430,6 +431,11 @@ function renderSeedMemos(list) {
         entry.fractionDigits = normalizeFractionDigits(entry.fractionDigits) || 0;
         const row = ui.memoRowTemplate.content.firstElementChild.cloneNode(true);
         row.querySelector("[data-memo-field='seed']").textContent = entry.seed;
+        const timerButton = row.querySelector("[data-memo-field='internal-timer']");
+        const timerText = formatInternalTimer(entry.autoTimerInternalSec);
+        timerButton.textContent = timerText || "-";
+        timerButton.disabled = !timerText;
+        timerButton.title = t("memoCopyTimer", "Copy raw auto timer (s)");
         row.querySelector("[data-memo-field='time']").textContent = entry.timeText;
         row.querySelector("[data-memo-field='fraction']").textContent = formatMemoFractionDigits(entry.fractionDigits);
         row.querySelector("[data-memo-field='real']").textContent = formatRealTimeDisplay(entry.savedAt);
@@ -460,16 +466,18 @@ function renderSeedMemos(list) {
     });
 }
 
-async function recordSeedMemo(parsed, inputText, driftText, seedText) {
+async function recordSeedMemo(parsed, inputText, driftText, seedText, preciseTimeUnits, autoTimerInternalSec) {
     if (!state.active || !parsed) {
         return;
     }
     const entry = {
         seed: seedText ?? "",
+        autoTimerInternalSec,
         emulatorLabel: state.active.label,
         input: inputText,
         timeText: formatInputTime(parsed),
-        fractionDigits: getAutoTimerFractionDigits() || 0,
+        // Timer correction may already have changed the fraction in the UI.
+        fractionDigits: splitScaledTimeUnits(preciseTimeUnits).fraction,
         driftText: driftText || "",
         offsetSeconds: state.offsetSeconds,
         searchRangeSeconds: state.searchRangeSeconds,
@@ -488,10 +496,17 @@ async function recordSeedMemo(parsed, inputText, driftText, seedText) {
     renderSeedMemos(state.memoList);
 }
 
-function memoToMarkdown(list) {
-    const header = ["Seed", "Time", "Fraction", "Real", "Emu", "Offset", "Range", "Drift", "Input", "Memo"];
-    const rows = list.map((entry) => [
+// Older memos and manually typed times have no browser clock sample.
+function formatInternalTimer(seconds) {
+    return Number.isFinite(seconds) ? seconds.toFixed(6) : "";
+}
+
+const MEMO_COLUMNS = ["Seed", "AutoTimerInternalSec", "Time", "Fraction", "Real", "Emu", "Offset", "Range", "Drift", "Input", "Memo"];
+
+function memoExportRow(entry) {
+    return [
         entry.seed ?? "",
+        formatInternalTimer(entry.autoTimerInternalSec),
         entry.timeText,
         formatMemoFractionDigits(entry.fractionDigits),
         formatRealTimeDisplay(entry.savedAt),
@@ -501,7 +516,12 @@ function memoToMarkdown(list) {
         entry.driftText || "-",
         entry.input.replace(/\n/g, " "),
         entry.memo || ""
-    ]);
+    ];
+}
+
+function memoToMarkdown(list) {
+    const header = MEMO_COLUMNS;
+    const rows = list.map(memoExportRow);
     const lines = [
         `| ${header.join(" | ")} |`,
         `| ${header.map(() => "---").join(" | ")} |`,
@@ -512,20 +532,7 @@ function memoToMarkdown(list) {
 
 function memoToCsv(list) {
     const escapeField = (value) => `"${String(value).replace(/"/g, '""')}"`;
-    const header = ["Seed", "Time", "Fraction", "Real", "Emu", "Offset", "Range", "Drift", "Input", "Memo"];
-    const rows = list.map((entry) => [
-        entry.seed ?? "",
-        entry.timeText,
-        formatMemoFractionDigits(entry.fractionDigits),
-        formatRealTimeDisplay(entry.savedAt),
-        entry.emulatorLabel,
-        entry.offsetSeconds,
-        entry.searchRangeSeconds,
-        entry.driftText || "-",
-        entry.input.replace(/\n/g, " "),
-        entry.memo || ""
-    ]);
-    return [header, ...rows].map((row) => row.map(escapeField).join(",")).join("\n");
+    return [MEMO_COLUMNS, ...list.map(memoExportRow)].map((row) => row.map(escapeField).join(",")).join("\n");
 }
 
 function parseUrlOverrides() {
@@ -712,25 +719,16 @@ function computeSeedTimeUnits(seed) {
     );
 }
 
-function computeSeedSecondsScaled(seed) {
-    return computeSeedTimeUnits(seed);
-}
-
-function computeRealSecondsScaled(parsed, preciseTimeUnits = null) {
-    if (preciseTimeUnits !== null) {
-        // preciseTimeUnits は既に AUTO_TIMER_FRACTION_SCALE(10000) 倍スケール
-        return preciseTimeUnits;
-    }
-    const totalSeconds = parsed.hours * 3600 + parsed.minutes * 60 + parsed.seconds;
-    return BigInt(totalSeconds) * BigInt(AUTO_TIMER_FRACTION_SCALE);
-}
-
 function computeSeedDriftText(seed, parsed, preciseTimeUnits = null) {
-    const seedSecondsScaled = computeSeedSecondsScaled(seed);
-    const realSecondsScaled = computeRealSecondsScaled(parsed, preciseTimeUnits);
-    const offsetScaled = offsetSecondsToTimeUnits(state.offsetSeconds);
-    const driftScaled = realSecondsScaled - seedSecondsScaled - offsetScaled;
-    return formatScaledSeconds(driftScaled, BigInt(AUTO_TIMER_FRACTION_SCALE));
+    // Keep every DS tick (~1.91 µs). Only round the final signed difference,
+    // not the seed time to the timer input's four decimal places.
+    const inputScale = BigInt(AUTO_TIMER_FRACTION_SCALE);
+    const displayScale = MICROSECONDS_PER_SECOND;
+    const time = preciseTimeUnits ?? BigInt(parsedToTotalSeconds(parsed)) * inputScale;
+    const elapsed = time - offsetSecondsToTimeUnits(state.offsetSeconds);
+    const numerator = elapsed * DS_TIMER_CLOCK_HZ - seed * DS_TIMER_PRESCALER * inputScale;
+    const driftUs = divideBigIntByPositiveRounded(numerator * displayScale, inputScale * DS_TIMER_CLOCK_HZ);
+    return formatScaledSeconds(driftUs, displayScale);
 }
 
 function setSeedValues(seedText, parsedTime, preciseTimeUnits = null) {
@@ -1324,6 +1322,7 @@ window.battleAutoTimer = Object.freeze({
             ? state.offsetSeconds + base.seedSeconds + frames * DS_FRAME_SECONDS
             : computeAutoTimerAppliedSeconds(captureTime);
         applyAutoTimerToInput(captureTime, predicted);
+        state.autoTimerLastUse.autoTimerInternalSec = computeAutoTimerSeconds(now);
         return {frames, time: state.autoTimerLastUse.timeText,
             fraction: formatFractionDigits(state.autoTimerLastUse.fractionDigits)};
     }
@@ -1592,20 +1591,12 @@ function parseInput(text) {
     };
 }
 
-function shouldApplyAutoTimerCorrection(parsed, rawInput, preciseTimeUnits, nowPerf = performance.now()) {
-    if (!parsed || !state.autoTimerLastUse) {
-        return false;
-    }
-    if (nowPerf - state.autoTimerLastUse.perfNow > AUTO_TIMER_CORRECTION_LIMIT_MS) {
-        return false;
-    }
+function timerSampleForInput(rawInput, preciseTimeUnits) {
     const lastUse = state.autoTimerLastUse;
-    // Actions are usually entered after the BGM hit. The recorded time and
-    // fraction must still be exactly the ones used for the search.
-    const sameInput = lastUse.fromAudio
-        ? extractInputTimeText(rawInput) === lastUse.timeText
-        : rawInput.trim() === lastUse.inputText.trim();
-    return sameInput && preciseTimeUnits === lastUse.inputTimeUnitsAtUse;
+    // Adding actions after capture is fine; editing the sampled time is not.
+    if (!lastUse || extractInputTimeText(rawInput) !== lastUse.timeText
+        || preciseTimeUnits !== lastUse.inputTimeUnitsAtUse) return null;
+    return lastUse;
 }
 
 function applySearchResultAutoTimerCorrection(seed) {
@@ -1759,12 +1750,10 @@ async function runSearch(forceFull = false) {
     restoreAutoTimerFractionForInput(input);
     const preciseTimeUnits = getPreciseSearchTimeUnits(parsed, input);
     const runStartedAtPerf = performance.now();
-    const shouldCorrectAutoTimer = shouldApplyAutoTimerCorrection(
-        parsed,
-        input,
-        preciseTimeUnits,
-        runStartedAtPerf
-    );
+    const timerSample = timerSampleForInput(input, preciseTimeUnits);
+    const shouldCorrectAutoTimer = timerSample
+        && runStartedAtPerf - timerSample.perfNow <= AUTO_TIMER_CORRECTION_LIMIT_MS
+        && (timerSample.fromAudio || input.trim() === timerSample.inputText.trim());
 
     const {start, end} = computeSeedRange(
         parsed.hours,
@@ -1894,7 +1883,7 @@ async function runSearch(forceFull = false) {
             if (shouldCorrectAutoTimer) {
                 applySearchResultAutoTimerCorrection(BigInt(foundSeed));
             }
-            recordSeedMemo(parsed, input, driftText, foundSeed);
+            recordSeedMemo(parsed, input, driftText, foundSeed, preciseTimeUnits, timerSample?.autoTimerInternalSec);
         }
 
         appendLog("dump table ready");
@@ -1966,9 +1955,7 @@ function initPointerSafety() {
 function applyAutoTimerToInput(perfNow = performance.now(), audioSeconds = null) {
     const fromAudio = audioSeconds !== null;
     const predictedSeconds = audioSeconds ?? computeAutoTimerAppliedSeconds(perfNow);
-    if (predictedSeconds === null) {
-        return;
-    }
+    if (predictedSeconds === null) return;
     const commandPrefix = /^\s*b(?:\s|$)/.test(ui.actionInput.value) ? "b " : "";
     const input = ui.actionInput.value;
     const suffix = fromAudio && !/^\s*(?:b\s+)?\d+\s+\d+\s+\d+(?:\s|$)/.test(input)
@@ -2146,6 +2133,12 @@ if (ui.memoCopyCsv) {
 
 if (ui.memoTableBody) {
     ui.memoTableBody.addEventListener("click", (event) => {
+        const timerButton = event.target.closest("[data-memo-field='internal-timer']");
+        if (timerButton && !timerButton.disabled) {
+            copyText(timerButton.textContent);
+            appendLog(`internal timer copied: ${timerButton.textContent} s`);
+            return;
+        }
         const target = event.target.closest("a");
         if (!target) {
             return;
