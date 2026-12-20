@@ -57,6 +57,8 @@ public:
     static constexpr int ATTACK_ALLY = 25;
     static constexpr int HEAL = 26;
     static constexpr int DEFENCE = 27;
+    static constexpr int ACTION_BARE_HANDS = 1 << 16;
+    static constexpr int ACTION_EQUIPMENT_CHANGED = 1 << 17; // BattleResult only
     static constexpr int CURE_PARALYSIS = 28;
 
 
@@ -172,9 +174,11 @@ private:
 
     static int FUN_0207564c(int *position, int atk, int def);
 
-    static int FUN_021e8458_typeC(int *position, double min, double max, double base);
+    template<int Min, int Max, int Base>
+    static int FUN_021e8458_typeC(int *position);
 
-    static int FUN_021e8458_typeD(int *position, double difference, double base);
+    template<int Difference>
+    static int FUN_021e8458_typeD(int *position, float base);
 
     static int callAttackFun(int32_t Id, int *position, Player *players, int attacker, int defender,
                              uint64_t *NowState, int transitionEvents[8] = nullptr,

@@ -134,15 +134,31 @@
                         ready: "ready",
                         missing: "missing",
                         waiting: "waiting",
+                        running: "Searching",
+                        found: "Full range: unique",
+                        notFound: "No unique seed",
+                        error: "Error",
+                        phaseMode: "Seed search (experimental phase filter)",
+                        phaseOff: "Normal: full range",
+                        phaseBoth: "Fast: both bands (−40 / +266)",
+                        phaseNegative: "Fast: −40 ±32 ticks",
+                        phasePositive: "Fast: +266 ±48 ticks",
+                        phaseRunning: "Checking phase bands",
+                        phaseEstimate: "Estimated seed",
+                        phaseNotice: "Only the selected bands were checked. No memo or timer correction. Add more actions to confirm.",
+                        phaseVerify: "Run full search",
+                        seedPhase: "Phase (ticks)",
                         reserved: "reserved",
                         seedHex: "Hex",
                         seedDec: "Dec",
-                        seedDrift: "Drift",
+                        seedDrift: "Drift (s)",
                         speed: "Speed",
                         elapsed: "Elapsed",
                         preload: "Preload",
                         memoTable: "Seed Memo",
                         memoSeed: "Seed",
+                        memoInternalTimer: "Timer at detection (s)",
+                        memoCopyTimer: "Copy raw auto timer (s)",
                         memoSaveOnly: "Saved only when a single seed is found",
                         memoEmpty: "No memo entries yet",
                         memoTime: "Time",
@@ -151,7 +167,7 @@
                         memoEmu: "Emu",
                         memoOffset: "Offset",
                         memoRange: "Range",
-                        memoDrift: "Drift",
+                        memoDrift: "Drift (s)",
                         memoInput: "Input",
                         memoNote: "Memo",
                         memoUrlCol: "URL",
@@ -193,6 +209,21 @@
                         autoTimerStatusReady: "Timer is running. It will be corrected automatically when a search result is confirmed.",
                         autoTimerStatusUnsafe: "Pointer just re-entered the window. Wait 1.5s and try again.",
                         autoTimerUseHint: "Press Use Current Time the moment the boss BGM starts or the screen rotates.",
+                        bgmTitle: "Capture time on boss music (experimental)",
+                        bgmHint: "Start the timer as usual. First capture uses music onset. After a unique full search, subsequent captures use elapsed DS frames. Audio stays on your device. Reset the timer after restarting the DS.",
+                        bgmAllow: "Allow audio input",
+                        bgmReady: "Select an input and start listening",
+                        bgmDenied: "Microphone access denied. Allow it in site settings and try again.",
+                        bgmRaw: "Music onset (uncalibrated)",
+                        bgmInput: "Microphone / line in",
+                        bgmDefault: "Default input",
+                        bgmStart: "Listen for BGM",
+                        bgmStop: "Stop listening",
+                        bgmWaiting: "Waiting for timer start",
+                        bgmListening: "Listening for boss music",
+                        bgmCaptured: "Captured (estimated frame)",
+                        bgmSkipped: "Detection skipped: check timer, manual capture or search status",
+                        bgmError: "Audio input unavailable. Check HTTPS, input device and microphone permission.",
                         shortcuts: "Shortcuts",
                         shortcutsHint: "Trigger these buttons while the pointer is inside the window.",
                         shortcutNotSet: "Not set",
@@ -224,6 +255,21 @@
                         autoTimerStatusReady: "タイマーが動作中です。検索結果が確定すると自動的に補正されます。",
                         autoTimerStatusUnsafe: "ポインタがウィンドウに戻ったばかりです。1.5秒待ってから操作してください。",
                         autoTimerUseHint: "ボスBGMまたは画面回転の瞬間に今の時刻を使うを押してください。",
+                        bgmTitle: "ボスBGMで時刻を自動採取（実験）",
+                        bgmHint: "通常どおりタイマーを開始してください。初回はBGM開始時刻、全範囲でシードが一意になった後は経過フレーム数から推定した時刻を入力します。音声は端末内で処理します。DS再起動時はタイマーをリセットしてください。",
+                        bgmAllow: "音声入力を許可",
+                        bgmReady: "入力機器を選び、BGM検出を開始してください",
+                        bgmDenied: "マイク権限が拒否されました。サイト設定で許可して再試行してください。",
+                        bgmRaw: "BGM開始時刻（未校正）",
+                        bgmInput: "マイク / ライン入力",
+                        bgmDefault: "既定の入力",
+                        bgmStart: "BGM検出開始",
+                        bgmStop: "検出停止",
+                        bgmWaiting: "タイマー開始待ち",
+                        bgmListening: "ボスBGM待ち",
+                        bgmCaptured: "自動採取（推定フレーム）",
+                        bgmSkipped: "採取見送り：タイマー・手動採取・検索状態を確認してください",
+                        bgmError: "音声入力が利用できません。HTTPS・入力機器・マイク権限を確認してください。",
                         shortcuts: "ショートカット",
                         shortcutsHint: "ポインタがウィンドウ内にある間、この欄のキーで対象ボタンを押せます。",
                         shortcutNotSet: "未設定",
@@ -302,15 +348,31 @@
                         ready: "準備完了",
                         missing: "未検出",
                         waiting: "待機中",
+                        running: "検索中",
+                        found: "全範囲で一意",
+                        notFound: "特定できません",
+                        error: "エラー",
+                        phaseMode: "シード検索（位相絞り込みは実験機能）",
+                        phaseOff: "通常：全範囲",
+                        phaseBoth: "高速：両方の位相帯（−40 / +266）",
+                        phaseNegative: "高速：−40 ±32 tick",
+                        phasePositive: "高速：+266 ±48 tick",
+                        phaseRunning: "位相帯を検索中",
+                        phaseEstimate: "推定シード",
+                        phaseNotice: "選択した位相帯のみで一致。メモ保存・タイマー補正は行いません。必要に応じて行動を追加入力し、全範囲で確認してください。",
+                        phaseVerify: "全範囲で再検索",
+                        seedPhase: "位相 (tick)",
                         reserved: "予約",
                         seedHex: "Hex",
                         seedDec: "Dec",
-                        seedDrift: "誤差",
+                        seedDrift: "誤差（秒）",
                         speed: "速度",
                         elapsed: "経過",
                         preload: "プリロード",
                         memoTable: "シードメモ",
                         memoSeed: "シード",
+                        memoInternalTimer: "自動採取時の内部値（秒）",
+                        memoCopyTimer: "自動タイマー内部値（秒）をコピー",
                         memoSaveOnly: "シードが1件のときのみ保存",
                         memoEmpty: "メモがありません",
                         memoTime: "時間",
@@ -319,7 +381,7 @@
                         memoEmu: "Emu",
                         memoOffset: "Offset",
                         memoRange: "Range",
-                        memoDrift: "誤差",
+                        memoDrift: "誤差（秒）",
                         memoInput: "Input",
                         memoNote: "メモ",
                         memoUrlCol: "URL",
@@ -422,6 +484,22 @@
                 <div id="autoTimerStatus" class="auto-timer-status" data-i18n="autoTimerStatusIdle">No timer anchor yet.
                     Press Start Timer when the in-game timer begins.
                 </div>
+                <details class="bgm-capture">
+                    <summary data-i18n="bgmTitle">Capture time on boss music (experimental)</summary>
+                    <p class="hint" data-i18n="bgmHint"></p>
+                    <div class="field-row">
+                        <label class="field">
+                            <span data-i18n="bgmInput">Microphone / line in</span>
+                            <select id="bgmInput"><option value="" data-i18n="bgmDefault">Default input</option></select>
+                        </label>
+                        <div class="bgm-buttons">
+                            <button id="bgmAllow" class="run-button run-button-secondary" type="button" data-i18n="bgmAllow">Allow audio input</button>
+                            <button id="bgmToggle" class="run-button" type="button" data-i18n="bgmStart" disabled>Listen for BGM</button>
+                        </div>
+                    </div>
+                    <meter id="bgmLevel" min="0" max="1" value="0" aria-label="Audio level"></meter>
+                    <output id="bgmStatus" class="auto-timer-status" role="status"></output>
+                </details>
             </div>
         </section>
 
@@ -454,6 +532,15 @@
                         value="6"
                 />
             </label>
+            <label id="phaseField" class="field" hidden>
+                <span data-i18n="phaseMode">Seed search (experimental phase filter)</span>
+                <select id="phaseMode">
+                    <option value="full" data-i18n="phaseOff">Normal: full range</option>
+                    <option value="both" data-i18n="phaseBoth">Fast: both bands (−40 / +266)</option>
+                    <option value="negative" data-i18n="phaseNegative">Fast: −40 ±32 ticks</option>
+                    <option value="positive" data-i18n="phasePositive">Fast: +266 ±48 ticks</option>
+                </select>
+            </label>
             <div id="emulatorMeta" class="meta-line">manifest not loaded</div>
         </section>
 
@@ -479,7 +566,11 @@
         <section class="panel panel-dump" style="--delay: 160ms">
             <div class="panel-header">
                 <h2 data-i18n="dump">Dump Table</h2>
-                <span id="seedState" class="chip chip-accent" data-i18n="waiting">waiting</span>
+                <span id="seedState" class="chip chip-accent" role="status">waiting</span>
+            </div>
+            <div id="phaseWarning" hidden>
+                <span class="meta-line" data-i18n="phaseNotice"></span>
+                <button id="phaseVerify" type="button" class="run-button run-button-secondary" data-i18n="phaseVerify">Run full search</button>
             </div>
             <textarea
                     id="dumpOutput"
@@ -530,6 +621,8 @@
                 <div id="seedElapsed" class="seed-value">-</div>
                 <div class="seed-label" data-i18n="seedDrift">Drift</div>
                 <div id="seedDrift" class="seed-value">-</div>
+                <div class="seed-label" data-i18n="seedPhase">Phase (ticks)</div>
+                <div id="seedPhase" class="seed-value">-</div>
             </div>
         </section>
 
@@ -733,6 +826,7 @@
                     <table class="memo-grid">
                         <colgroup>
                             <col style="width: 130px"/>
+                            <col style="width: 190px"/>
                             <col style="width: 80px"/>
                             <col style="width: 70px"/>
                             <col style="width: 170px"/>
@@ -747,6 +841,7 @@
                         <thead>
                         <tr>
                             <th data-i18n="memoSeed">Seed</th>
+                            <th data-i18n="memoInternalTimer">Timer at detection (s)</th>
                             <th data-i18n="memoTime">Time</th>
                             <th data-i18n="memoFraction">Fraction</th>
                             <th data-i18n="memoRealTime">Real</th>
@@ -765,6 +860,7 @@
                 <template id="memoRowTemplate">
                     <tr class="memo-row">
                         <td data-memo-field="seed"></td>
+                        <td><button type="button" class="memo-timer-copy" data-memo-field="internal-timer"></button></td>
                         <td data-memo-field="time"></td>
                         <td data-memo-field="fraction"></td>
                         <td data-memo-field="real"></td>
@@ -1222,6 +1318,7 @@
 
 <script src="app.js" defer></script>
 <script src="white-screen-timer.js" defer></script>
+<script src="bgm-timer.js" defer></script>
 <script src="vision.js" defer></script>
 </body>
 </html>
