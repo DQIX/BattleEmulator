@@ -25,9 +25,7 @@ thread_local std::uint8_t actionPresentationSlot1ChildCounts[8]{};
 thread_local std::uint16_t actionPresentationSlot1LastChildActionIds[8]{};
 thread_local dq9::freecam::fast::BattleActorRef battleActorRefs[4];
 thread_local int actionsPosition = 0;
-thread_local int preHP[4] = {0, 0, 0, 0};
 thread_local int multithrustDamageByTarget[4] = {0, 0, 0, 0};
-thread_local bool player0_has_initiative = false;
 thread_local bool TiggerSkyAttack = false;
 
 namespace {
@@ -118,7 +116,7 @@ constexpr int kGerunikuActions[6] = {
     BattleEmulator::GERUNIKKU_BAGIMA,
     BattleEmulator::GERUNIKKU_MERAMI,
     BattleEmulator::EERIE_LIGHT,
-    BattleEmulator::MAGIC_MIRROR,
+    BattleEmulator::GERUNIKKU_MAGIC_MIRROR,
     BattleEmulator::GERUNIKKU_MEDAPANI,
     BattleEmulator::GERUNIKKU_BAGIMA_STRONG,
 };
@@ -133,14 +131,17 @@ constexpr uint8_t kFallbackOrder[6][6] = {
 };
 
 inline int selectScheme1Slot(int *position) {
-    // RandInt(256), lr: 0x0208aca8
-    const auto roll = lcg::getPercent<256>(position);
-    if (roll < 68) return 0;
-    if (roll < 126) return 1;
-    if (roll < 174) return 2;
-    if (roll < 212) return 3;
-    if (roll < 239) return 4;
-    return 5;
+    // RandInt(256), lr: 0x0208aca8. Keep the ROM's cumulative boundaries.
+    static constexpr auto slots = [] {
+        std::array<uint8_t, 256> table{};
+        constexpr int ends[] = {68, 126, 174, 212, 239, 256};
+        int roll = 0;
+        for (int slot = 0; slot < 6; ++slot) {
+            while (roll < ends[slot]) table[roll++] = slot;
+        }
+        return table;
+    }();
+    return slots[lcg::getPercent<256>(position)];
 }
 
 inline bool resolveIronSlot(int actor, int slot, int *position, Player players[4], bool guardAlreadyPlanned,
@@ -213,64 +214,48 @@ inline EnemySelection selectIronAction(int actor, int *position, Player players[
     return selection;
 }
 
-inline bool gerunikuHasMp(const Player &boss, int cost) {
-    return boss.mp == 255 || boss.mp >= cost;
-}
-
-inline bool resolveGerunikuSlot(int slot, int *position, Player players[4], EnemySelection &selection) {
-    const Player &boss = players[2];
-    switch (slot) {
-        case 0: // バギマ(弱), handler 3: 1人partyではマホカンタ中なら不可
-            if (!Player::isPlayerAlive(players[0]) || players[0].hasMagicMirror || !gerunikuHasMp(boss, 8)) return false;
-            selection = {BattleEmulator::GERUNIKKU_BAGIMA, 0, slot};
-            return true;
-        case 1: // メラミ, handler 2
-            if (!Player::isPlayerAlive(players[0]) || players[0].hasMagicMirror || !gerunikuHasMp(boss, 6)) return false;
-            (*position)++; // max: 2, lr: 0x02156874
-            selection = {BattleEmulator::GERUNIKKU_MERAMI, 0, slot};
-            return true;
-        case 2: // ぶきみなひかり, handler 89
-            if (!Player::isPlayerAlive(players[0]) || players[0].magicResistanceLevel <= -2 || !gerunikuHasMp(boss, 6)) return false;
-            (*position)++; // max: 2, lr: 0x02156874
-            selection = {BattleEmulator::EERIE_LIGHT, 0, slot};
-            return true;
-        case 3: // マホカンタ, handler 47
-            if (boss.hasMagicMirror || !gerunikuHasMp(boss, 4)) return false;
-            selection = {BattleEmulator::GERUNIKKU_MAGIC_MIRROR, 2, slot};
-            return true;
-        case 4: // メダパニ, handler 152
-            if (!Player::isPlayerAlive(players[0]) || players[0].confused || players[0].hasMagicMirror || !gerunikuHasMp(boss, 5)) return false;
-            (*position)++; // max: 1, lr: 0x021ee074
-            selection = {BattleEmulator::GERUNIKKU_MEDAPANI, 0, slot};
-            return true;
-        case 5: // バギマ(強), handler 3
-            if (!Player::isPlayerAlive(players[0]) || players[0].hasMagicMirror || !gerunikuHasMp(boss, 8)) return false;
-            selection = {BattleEmulator::GERUNIKKU_BAGIMA_STRONG, 0, slot};
-            return true;
-        default:
-            return false;
+// Rejected slots consume no RNG. Precompute the first usable slot for each
+// original roll and six-bit availability mask, preserving the ROM fallback order.
+constexpr auto kGerunikuFallback = [] {
+    std::array<std::array<int8_t, 64>, 6> table{};
+    for (int original = 0; original < 6; ++original) {
+        for (int mask = 0; mask < 64; ++mask) {
+            table[original][mask] = -1;
+            for (int slot : kFallbackOrder[original]) {
+                if (mask & (1 << slot)) {
+                    table[original][mask] = slot;
+                    break;
+                }
+            }
+        }
     }
-}
+    return table;
+}();
 
-inline EnemySelection selectGerunikuAction(int *position, Player players[4], uint8_t &usedSlots) {
+inline EnemySelection selectGerunikuAction(int *position, const Player players[4], uint8_t &usedSlots) {
     const int originalSlot = selectScheme1Slot(position);
-    EnemySelection selection{BattleEmulator::ATTACK_ENEMY, 0, -1};
-    for (int i = 0; i < 6; ++i) {
-        const int slot = kFallbackOrder[originalSlot][i];
-        const uint8_t bit = static_cast<uint8_t>(1U << slot);
-        if ((usedSlots & bit) != 0) {
-            continue;
-        }
-        if (resolveGerunikuSlot(slot, position, players, selection)) {
-            usedSlots = static_cast<uint8_t>(usedSlots | bit);
-            return selection;
-        }
+    const Player &hero = players[0], &boss = players[2];
+    // Re-evaluate after the first action: mirror, confusion and resistance can change.
+    const bool alive = Player::isPlayerAlive(hero);
+    const bool spellTarget = alive && !hero.hasMagicMirror;
+    const bool bagima = spellTarget && boss.mp >= 8;
+    const int available = (bagima << 0) | (bagima << 5)
+        | ((spellTarget && boss.mp >= 6) << 1)                            // メラミ
+        | ((alive && hero.magicResistanceLevel > -2 && boss.mp >= 6) << 2) // ぶきみなひかり
+        | ((!boss.hasMagicMirror && boss.mp >= 4) << 3)                    // マホカンタ
+        | ((spellTarget && !hero.confused && boss.mp >= 5) << 4);          // メダパニ
+    const int slot = kGerunikuFallback[originalSlot][available & ~usedSlots];
+    if (slot < 0) {
+        // Six slots unusable: movementPattern の action 2 fallback。
+        (*position)++; // max: 2, lr: 0x02156874
+        (*position)++; // range: 3..4, lr: 0x0216139c
+        (*position)++; // range: 6..8, lr: 0x021613b0
+        return {BattleEmulator::ATTACK_ENEMY, 0, -1};
     }
-    // Six slots unusable: movementPattern の action 2 fallback。
-    (*position)++; // max: 2, lr: 0x02156874
-    (*position)++; // range: 3..4, lr: 0x0216139c
-    (*position)++; // range: 6..8, lr: 0x021613b0
-    return selection;
+    usedSlots |= 1U << slot;
+    if (slot == 1 || slot == 2) ++*position; // max: 2, lr: 0x02156874
+    if (slot == 4) ++*position; // max: 1, lr: 0x021ee074
+    return {kGerunikuActions[slot], slot == 3 ? 2 : 0, slot};
 }
 }
 #endif
@@ -337,6 +322,24 @@ namespace {
     return 0;
 }
 
+// Compare against the exact rounded RandInt boundary without scaling each draw.
+template<int Max, int Cutoff>
+[[nodiscard]] inline bool rollBelow(int *position) noexcept {
+    static_assert(0 < Cutoff && Cutoff < Max);
+    constexpr auto boundary = random_scale::threshold(Cutoff, Max);
+    return static_cast<uint32_t>(lcg::getTop32(position)) < boundary;
+}
+
+// RandInt(count) for the one to three living enemy targets.
+inline int rollTargetIndex(int *position, int count) noexcept {
+    assert(count >= 1 && count <= 3);
+    const auto top = static_cast<uint32_t>(lcg::getTop32(position));
+    if (count == 3) {
+        return (top >= random_scale::threshold(1, 3)) + (top >= random_scale::threshold(2, 3));
+    }
+    return count == 2 && top >= random_scale::threshold(1, 2);
+}
+
 struct PhysicalAvoidanceResult {
     bool evaded{};
     bool blocked{};
@@ -364,11 +367,11 @@ struct PhysicalAvoidanceResult {
     // target-side factor from FUN_02157b9c. This encounter's live threshold is
     // 0.186f, compared against float(RandInt(100)); therefore only roll 0 can pass.
     // RandInt(100), lr: 0x021588ec.
-    if (lcg::getPercent<100>(position) != 0) return false;
+    if (!rollBelow<100, 1>(position)) return false;
     // 成立候補時のみ結果table {90,5,5} を選ぶ。
     // この戦闘で実装対象の「みとれて動けない」は先頭90% branch。
     // RandInt(100), lr: 0x02158964
-    return lcg::getPercent<100>(position) < 90;
+    return rollBelow<100, 90>(position);
 }
 #endif
 }
@@ -743,7 +746,6 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
             }
         }
 #endif
-        TiggerSkyAttack = false;
         //現在ターンを保存
         (*NowState) &= ~0xFFFFF000;
         (*NowState) |= (static_cast<uint64_t>(counterJ) << 12ULL);
@@ -788,10 +790,6 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         // camera::Main() is given that exact count. Clearing the unused tail on
         // every searched turn only writes memory that cannot be observed.
         actionsPosition = 0;
-        std::fill(std::begin(actionPresentationSlot1ChildCounts),
-                  std::end(actionPresentationSlot1ChildCounts), UINT8_C(0));
-        std::fill(std::begin(actionPresentationSlot1LastChildActionIds),
-                  std::end(actionPresentationSlot1LastChildActionIds), UINT16_C(0xffff));
         float speed0 = Player::isPlayerAlive(players[0]) && players[0].speed > 0
             ? players[0].speed * lcg::floatRand051_1(position) // float, lr: 0x0215efac
             : -1.0f;
@@ -822,7 +820,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         swap_if(speed1, speed2, i1, i2);
 
         int order[4] = {i0, i1, i2, i3};
-        player0_has_initiative = order[0] == 0;
+        bool player0_has_initiative = order[0] == 0;
 
 #if defined(gerunikku)
         // Encounter-group relation used by ゲルニックかばう is reset at turn start.
@@ -912,8 +910,6 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
             players[0].mp -= 3; //後攻睡眠などにより大防御の行動ができない場合は事前に減る
             defenseFlag = true;
         }
-
-        auto preAction = 0;
 
         auto anyEnemyAlive = [&]() noexcept {
             return Player::isPlayerAlive(players[1]) || Player::isPlayerAlive(players[2]) ||
@@ -1598,12 +1594,21 @@ const int proportionTable2[9] = {90, 90, 64, 32, 16, 8, 4, 2, 1}; //最後の項
 constexpr double Enemy_TensionTable[4] = {1.3, 2.0, 3.0, 4.5}; //一部の敵は特殊テンションテーブルを倍率として使う
 
 
+namespace {
+// Only MULTITHRUST has pending damage from earlier hits on the same target.
+inline void consumeRageRolls(int *position, const Player& target, int hpBefore, int damage) {
+    const int hpAfter = hpBefore - damage;
+    // ApplyDamage's KO result bypasses both threshold checks (JPN 021db77c).
+    if (hpAfter <= 0 || hpAfter * 2 >= target.maxHp) return;
+    if (hpBefore * 2 >= target.maxHp ||
+        (hpAfter * 4 < target.maxHp && hpBefore * 4 >= target.maxHp)) {
+        *position += target.rage ? 1 : 2;
+    }
+}
+}
+
 int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4], int attacker, int defender,
                                   uint64_t *NowState, const bool targetWasGuardRedirect) {
-    for (int j = 0; j < 4; ++j) {
-        preHP[j] = players[j].hp;
-        multithrustDamageByTarget[j] = 0;
-    }
     actions[actionsPosition] = Id;
     actionActors[actionsPosition] = attacker >= 0 && attacker < 4 ? battleActorRefs[attacker] : dq9::freecam::fast::BattleActorRef{};
     actionTargets[actionsPosition] = defender >= 0 && defender < 4 ? battleActorRefs[defender] : dq9::freecam::fast::BattleActorRef{};
@@ -1619,7 +1624,6 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
     bool vitalPointInstantDeath = false;
     PhysicalAvoidanceResult physicalAvoidance{};
     int OffensivePower = players[attacker].defaultATK;
-    int percent_tmp;
     auto totalDamage = 0;
     auto attackCount = 0;
     bool defenseFlag = false; //防御した場合0x021e81a0のほうが優先度高いらしい。なんで
@@ -2198,9 +2202,11 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
             break;
         case MULTITHRUST:
             players[attacker].mp -= 4;
-            attackCount = lcg::intRangeRand(position, 3, 4);
+            attackCount = 3 + lcg::getPercent<2>(position);
             (*position)++;
             {
+                int preHP[4] = {players[0].hp, players[1].hp, players[2].hp, players[3].hp};
+                std::fill_n(multithrustDamageByTarget, 4, 0);
                 int aliveTargets[3]{};
                 int aliveTargetCount = 0;
                 for (int enemy = 1; enemy <= 3; ++enemy) {
@@ -2218,18 +2224,17 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
                     // ROM lr=0x02155b24. All hit targets are selected before
                     // the first damage calculation. The RandInt max is the
                     // number of living enemies on the opposing side.
-                    hitTargets[hit] = aliveTargets[lcg::getPercent(position, aliveTargetCount)];
+                    hitTargets[hit] = aliveTargets[rollTargetIndex(position, aliveTargetCount)];
                 }
             hasKaisinn = false;
             for (int i = 0; i < attackCount; ++i) {
                 int hitDefender = hitTargets[i];
                 kaihi = false;
-                kaisinn = false;
                 (*position)++; // max:100, lr: 0x021ec6f8
                 // Earlier hits can kill a preselected target, including the guard.
                 // Re-select from survivors before checking ゲルニックかばう.
                 if (preHP[hitDefender] == 0) {
-                    hitDefender = aliveTargets[lcg::getPercent(position, aliveTargetCount)]; // lr: 0x02156694
+                    hitDefender = aliveTargets[rollTargetIndex(position, aliveTargetCount)]; // lr: 0x02156694
                 }
                 const int guard = players[2].guardedBy;
                 if (hitDefender == 2 && (guard == 1 || guard == 3) && preHP[guard] > 0 &&
@@ -2237,24 +2242,16 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
                     (*position)++; // 03A1: max:1, lr: 0x021ea6bc
                     hitDefender = guard;
                 }
-                if (attackCount == 4) {
-                    if (lcg::getPercent<10000>(position) < multithrust4KaisinnP) {
-                        kaisinn = true;
-                        hasKaisinn = true;
-                    }
-                } else {
-                    if (lcg::getPercent<10000>(position) < multithrust3KaisinnP) {
-                        kaisinn = true;
-                        hasKaisinn = true;
-                    }
-                }
+                kaisinn = attackCount == 4 ? rollBelow<10000, multithrust4KaisinnP>(position)
+                                           : rollBelow<10000, multithrust3KaisinnP>(position);
+                hasKaisinn |= kaisinn;
                 physicalAvoidance = ResolveHeroPhysicalAvoidance(position, hitDefender);
                 kaihi = physicalAvoidance.avoided();
 
                 (*position)++; //ニセ回避 0x02157f58 100%
                 baseDamage = FUN_0207564c(position, players[attacker].atk, players[hitDefender].def);
 
-                tmp = floor(baseDamage * 0.5);
+                tmp = baseDamage / 2; // FUN_0207564c returns nonnegative damage.
                 if (kaisinn == true) {
                     tmp1 = tmp * lcg::floatRand<15, 20, 10>(position);
                 }
@@ -2278,7 +2275,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
                 baseDamage = static_cast<int>((tmp));
 
                 if (!kaihi) {
-                    ProcessRage(position, baseDamage, players, hitDefender);
+                    consumeRageRolls(position, players[hitDefender], preHP[hitDefender], baseDamage);
                     (*position)++; //目を覚ました
                     (*position)++; //不明 0x021e54fc
                 } else {
@@ -2646,7 +2643,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
             (*position) += 2;
             (*position) += 2;
             for (int i = 0; i < 2; ++i) {
-                if (preHP[defender] > totalDamage) {
+                if (players[defender].hp > totalDamage) {
                     //hp0時特殊消費
                     defenseFlag = false;
                     kaihi = false;
@@ -2704,7 +2701,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
                         }
 
                         //hp0時特殊消費
-                        if (preHP[defender] > (totalDamage + baseDamage)) {
+                        if (players[defender].hp > (totalDamage + baseDamage)) {
                             process7A8(position, baseDamage, players, defender);
                         }
                     }
@@ -3056,9 +3053,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
             (*position)++; // 0x021ec6f8
             (*position)++; // 0x02158584
             if (!players[0].paralysis && !players[0].sleeping && !players[0].inactive) {
-                if (lcg::getPercent<100>(position) < shieldGuardP) {
-                    tate = true;
-                }
+                tate = rollBelow<100, shieldGuardP>(position);
             }
             (*position)++; // 0x02157f58
             baseDamage = FUN_021e8458_typeD<10>(position, 62);
@@ -3123,12 +3118,8 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
 
             (*position)++; //会心
             if (!players[0].paralysis && !players[0].sleeping && !players[0].inactive) {
-                if (lcg::getPercent<100>(position) < 2) {
-                    kaihi = true;
-                }
-                if (!kaihi && lcg::getPercent<100>(position) < shieldGuardP) {
-                    tate = true;
-                }
+                kaihi = rollBelow<100, 2>(position);
+                tate = !kaihi && rollBelow<100, shieldGuardP>(position);
             }
             (*position)++; //回避
 
@@ -3326,12 +3317,12 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player (&players)[4
                 (*position)++; // planned 03A1 target redirect, max:1, lr: 0x021ea6bc
             }
             //会心
-            percent_tmp = lcg::getPercent<10000>(position);
-            if (((Id & 0xffff) == BattleEmulator::ATTACK_ALLY && percent_tmp < 500) ||
-                (((Id & 0xffff) == BattleEmulator::MERCURIAL_THRUST ||
-                  (Id & 0xffff) == BattleEmulator::BEAST_THRUST) && percent_tmp < 250) ||
-                ((Id & 0xffff) == BattleEmulator::VITAL_POINT_THRUST && percent_tmp < 125)) {
-                kaisinn = true;
+            if ((Id & 0xffff) == ATTACK_ALLY) {
+                kaisinn = rollBelow<10000, 500>(position);
+            } else if ((Id & 0xffff) == VITAL_POINT_THRUST) {
+                kaisinn = rollBelow<10000, 125>(position);
+            } else {
+                kaisinn = rollBelow<10000, 250>(position); // MERCURIAL_THRUST, BEAST_THRUST
             }
 
             physicalAvoidance = ResolveHeroPhysicalAvoidance(position, defender);
@@ -3596,41 +3587,7 @@ void BattleEmulator::ProcessRage(int *position, int baseDamage, Player players[4
     // hero (actor 0) to consume rage RNG at the 50% / 25% HP thresholds.
     assert(defender != 0);
 
-    // if (kaisinn) {
-    //     return;
-    // }
-
-    int hp_before = preHP[defender];
-    int hp_after  = preHP[defender] - baseDamage;
-    int maxHp     = players[defender].maxHp;
-
-    // ApplyDamage's KO result bypasses both threshold checks (JPN 021db77c).
-    // Critical-hit checks on the surviving enemies are handled by the caller.
-    if (hp_after <= 0) return;
-
-    if (hp_after * 2 < maxHp) {
-        if (hp_before * 2 >= maxHp) {
-            if (!players[defender].rage) {
-                (*position)++;
-                (*position)++;
-            } else {
-                (*position)++;
-            }
-        } else {
-            // if (percent1 < 0.25) {
-            //     if (percent >= 0.25) {
-            if (hp_after * 4 < maxHp){
-                if (hp_before * 4 >= maxHp){
-                    if (!players[defender].rage) {
-                        (*position)++;
-                        (*position)++;
-                    } else {
-                        (*position)++;
-                    }
-                }
-            }
-        }
-    }
+    consumeRageRolls(position, players[defender], players[defender].hp, baseDamage);
 }
 
 inline void BattleEmulator::ProcessHealRage(const Player (&players)[4], int* position, bool kaisinn) {
