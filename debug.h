@@ -28,8 +28,8 @@
 //#define DEBUG2 1  // 手動指定（従来の time1 / gene1）
 //#define DEBUG2 2  // DEBUG3 が出力した分岐込みの ID を再生
 //#define DEBUG3 1
-#define DEBUG2 2
-//#define  DEBUG3 1
+//#define DEBUG2 2
+#define  DEBUG3 1
 #endif
 
 #ifdef DEBUG2
