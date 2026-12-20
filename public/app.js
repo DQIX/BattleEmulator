@@ -626,13 +626,6 @@ function findEmulatorIndexBySelector(selector) {
     });
 }
 
-function resetAutoTimerContextForEmulatorChange() {
-    state.autoTimerAppliedPrefix = "";
-    state.autoTimerLastUse = null;
-    clearAutoTimerFractionHideTimer();
-    setAutoTimerFractionDigits(null, "");
-}
-
 function selectBattleEmulator(selector) {
     const index = findEmulatorIndexBySelector(selector);
     if (index < 0) {
@@ -643,7 +636,6 @@ function selectBattleEmulator(selector) {
         ui.emulatorSelect.selectedIndex = index;
     }
     setActiveEmulator(index);
-    resetAutoTimerContextForEmulatorChange();
     return true;
 }
 
@@ -1610,7 +1602,10 @@ function applySearchResultAutoTimerCorrection(seed) {
     if (lastUse.fromAudio) {
         const seedSeconds = Number(seed) * Number(DS_TIMER_PRESCALER) / Number(DS_TIMER_CLOCK_HZ);
         state.bgmFrameBase = {perfNow: lastUse.perfNow, seedSeconds};
-        setAutoTimerAnchorSeconds(seedSeconds + lastUse.offsetSecondsAtUse, lastUse.perfNow);
+        // Search subtracts Offset from the input; the preview also subtracts
+        // Offset from the internal clock. Keep manual and BGM captures aligned.
+        const inputSeconds = seedSeconds + lastUse.offsetSecondsAtUse;
+        setAutoTimerAnchorSeconds(inputSeconds + lastUse.offsetSecondsAtUse, lastUse.perfNow);
         state.autoTimerCorrectionCount += 1;
         return true; // Keep the captured fraction intact for the memo.
     }
@@ -2004,7 +1999,6 @@ window.applyVisionBattleFormat = applyVisionBattleFormatText;
 
 ui.emulatorSelect.addEventListener("change", (event) => {
     setActiveEmulator(Number(event.target.value));
-    resetAutoTimerContextForEmulatorChange();
 });
 
 ui.phaseMode.addEventListener("change", () => {
