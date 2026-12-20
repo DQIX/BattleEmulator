@@ -116,13 +116,13 @@ private:
             if (id == B::CRACK_ALLY) roll += uncharged + (dealt >= 18) * (3 - rage);
             if (id == B::ATTACK_ALLY || id == B::DRAGON_SLASH) {
                 int attackRoll = start.position + 7;
-                const bool crit = lcg::getPercent(&attackRoll, 10000) < (id == B::ATTACK_ALLY ? 200 : 100);
+                const bool crit = lcg::getPercent<10000>(&attackRoll) < (id == B::ATTACK_ALLY ? 200 : 100);
                 roll += uncharged + (dealt > 0) * 3 + crit * (3 - rage);
             }
         }
-        const int star = lcg::getPercent(&roll, 100);
+        const int star = lcg::getPercent<100>(&roll);
         ++roll;
-        return star >= 50 && star < 75 && lcg::getPercent(&roll, 100) < 2 && lcg::getPercent(&roll, 100) >= 2;
+        return star >= 50 && star < 75 && lcg::getPercent<100>(&roll) < 2 && lcg::getPercent<100>(&roll) >= 2;
     }
 
     // At 61 ATK vs 58 DEF, even the largest ordinary hit is below 18.
