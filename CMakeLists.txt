@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
 project(newDirectory)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 
 if(MSVC)
     # ポリシーの設定
@@ -47,6 +47,7 @@ set(SOURCES
         ActionOptimizer.h
         ErugiosuSearch.cpp
         ErugiosuSearch.h
+        MenuCursor.h
         Genome.h
         EnhancedCostCalculator.h
         EnhancedCostCalculator.cpp

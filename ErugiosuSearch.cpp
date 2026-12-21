@@ -1,8 +1,10 @@
 #include "ErugiosuSearch.h"
+#include "MenuCursor.h"
 #include "lcg.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <numeric>
 #include <tuple>
 #include <vector>
@@ -67,9 +69,25 @@ bool historicalAction(int a) {
     if (!encoding(a)) return false;
     const int id = a & B::ACTION_ID_MASK;
     for (int legal : Actions) if (id == legal) return true;
-    // Existing logged status actions are normalized by Main, never generated.
+    // Main normalizes status markers before resolving the turn.
     return id == B::PARALYSIS || id == B::CURE_PARALYSIS || id == B::SLEEPING ||
            id == B::CURE_SLEEPING || id == B::TURN_SKIPPED;
+}
+
+int turnAction(const Player &p, int action) {
+    if (p.sleeping) return B::SLEEPING;
+    if (p.paralysis) return B::PARALYSIS;
+    return action;
+}
+
+bool validAttackTurn(const ErugiosuState &after, int action, const BattleResult &log) {
+    if (after.players[1].hp == 0) return true;
+    if ((action & B::ACTION_ID_MASK) == B::ATTACK_ALLY) return false;
+    // Main can substitute a normal attack for a status marker or another command.
+    for (int i = 0; i < log.position; ++i)
+        if (!log.isEnemy[i] && (log.actions[i] & B::ACTION_ID_MASK) == B::ATTACK_ALLY)
+            return false;
+    return true;
 }
 
 bool safeTransition(const ErugiosuState &before, const ErugiosuState &after,
@@ -176,6 +194,9 @@ struct Context {
     Clock::time_point start, deadline, passDeadline;
     ErugiosuResult result{};
     std::vector<int32_t> bestSuffix;
+    // Keep only distinct, tied terminal suffixes, never additional frontier nodes.
+    static constexpr size_t MaxTies = 4096;
+    std::map<std::vector<int32_t>, ErugiosuState> ties;
     std::array<int32_t, 350> scratch{};
     BattleResult transitionLog{}, verificationLog{};
     int bestPosition = INT32_MAX;
@@ -199,6 +220,7 @@ struct Context {
         ++result.expanded;
         ++result.actionExpansions[action & B::ACTION_ID_MASK];
         if (before.players[0].defaultATK != s.players[0].defaultATK) ++result.equipmentBranches;
+        if (!validAttackTurn(s, action, transitionLog)) return false;
         if (!safeTransition(before, s, action, transitionLog)) {
             ++result.unsafeFleeSkipped;
             return false;
@@ -208,13 +230,14 @@ struct Context {
 
     void consider(const Node &n, const std::vector<Link> &links, bool equipment) {
         if (n.state.players[1].hp != 0 || n.state.players[0].hp <= 0 || expired()) return;
-        const int changes = n.state.equipmentChanges - result.root.equipmentChanges;
-        const bool better = n.state.resultPosition < bestPosition ||
-            (n.state.resultPosition == bestPosition && changes < bestChanges);
+        const auto candidate = std::make_pair(n.state.resultPosition,
+            n.state.equipmentChanges - result.root.equipmentChanges);
+        const auto incumbent = std::make_pair(bestPosition, bestChanges);
+        if (candidate == incumbent && ties.size() < MaxTies)
+            ties.try_emplace(materialize(n, links), n.state);
         auto &lane = equipment ? result.equipmentAware : result.zeroChange;
-        const bool laneBetter = !lane.victory || n.state.resultPosition < lane.position ||
-            (n.state.resultPosition == lane.position && changes < lane.equipmentChanges);
-        if (!better && !laneBetter) return;
+        if (candidate >= incumbent && lane.victory &&
+            candidate >= std::make_pair(lane.position, lane.equipmentChanges)) return;
         const auto suffix = materialize(n, links);
         const int length = result.prefixLength + int(suffix.size());
         auto actions = result.actions;
@@ -226,6 +249,7 @@ struct Context {
             ++result.rejectedReplay; return;
         }
         if (Clock::now() >= deadline) return;
+        const int changes = exact.equipmentChanges - result.root.equipmentChanges;
         const double when = elapsed();
         auto updateLane = [&](ErugiosuLaneResult &l) {
             if (l.victory && (exact.resultPosition > l.position ||
@@ -236,8 +260,9 @@ struct Context {
         };
         updateLane(lane);
         if (changes == 0) updateLane(result.zeroChange);
-        if (!better) return;
+        if (std::make_pair(verificationLog.position, changes) >= incumbent) return;
         if (!result.victory) result.firstVictoryMs = when;
+        ties.clear();
         bestPosition = exact.resultPosition; bestChanges = changes;
         bestSuffix = suffix;
         result.victory = result.replayVerified = true;
@@ -319,7 +344,7 @@ bool beam(Context &ctx, const Config &cfg, size_t width, bool equipment,
                 for (int choice = 0; choice < choices; ++choice) {
                     const int weapon = choice == 0 ? keepBit : weapons[choice - 1];
                     if (choice && (weapon == keepBit || (!ctx.includeGanann && weapon == B::ACTION_GANANN))) continue;
-                    const int encoded = action | weapon;
+                    const int encoded = turnAction(p, action) | weapon;
                     if (!ErugiosuSearch::Legal(p, encoded)) continue;
                     if ((ctx.result.expanded & 127) == 0 && ctx.expired()) return false;
                     Node n; n.state = parent.state; n.path = parent.path; n.action = encoded;
@@ -396,6 +421,148 @@ void repair(Context &ctx, const Config &cfg, size_t width, bool equipment, int t
     beam(ctx, cfg, width, equipment, anchor);
 }
 
+// Lossy, layer-local dynamic programming. Many heals, items and loadouts
+// reach the same upcoming initiative/rotation. Spend the frontier on different
+// draws and setups rather than every resource count or inactive timer. A slot
+// collision is heuristic pruning, NOT a claim of equivalent future states.
+enum class Policy { Balanced, Broad, Frugal };
+
+uint64_t cell(const ErugiosuState &s, Policy policy) {
+    const auto &p = s.players[0];
+    uint64_t h = (uint64_t(s.rngPosition) << 12) | (s.nowState & 0xfff);
+    h = h * 5 + p.TensionLevel;
+    h = h * 2 + p.hasMagicMirror;
+    h = h * 2 + (p.AtkBuffLevel > 0);
+    h = h * 5 + p.BuffLevel + 2;
+    if (policy == Policy::Broad) h = h * 3 + p.hp / 120;
+    else h = h * 2 + p.specialCharge;
+    h = h * 6 + std::max(0, p.AtkBuffTurn);
+    h = h * 6 + std::max(0, p.MagicMirrorTurn);
+    h = h * 7 + std::max(0, p.BuffTurns);
+    return mix(h ^ (uint64_t(p.defaultATK) << 48));
+}
+
+int priority(const ErugiosuState &s, Policy policy) {
+    const auto &p = s.players[0];
+    const int hp = s.players[1].hp;
+    // Credit setup even before Double Up: it can be delayed until just
+    // before Multithrust. Don't keep charging against an almost dead enemy.
+    constexpr int build[] = {0, 285, 645, 1100, 1780};
+    const int level = std::clamp(p.TensionLevel, 0, 4);
+    const int burst = build[level] + (p.AtkBuffLevel > 0 ? 310 + 80 * level : 0);
+    const int mirror = p.hasMagicMirror ? ((s.nowState & 15) == B::TYPE_2C ? 370 : 160) : 0;
+    const int sustain = p.hp + 2 * std::min(0, p.hp - 90) + 100 * p.BuffLevel + 32 * p.InsulateLevel;
+    return -hp + std::min(hp - 220, burst) + mirror * std::clamp(2 + p.MagicMirrorTurn, 1, 5) / 5
+        + sustain + std::min(32, p.mp) * 3 - (p.sleeping || p.paralysis ? 750 : 0)
+        - (policy == Policy::Frugal ? 200 : 30) * s.equipmentChanges;
+}
+
+void sweep(Context &ctx, Policy policy, size_t width, int switchLimit = INT32_MAX) {
+    if (ctx.expired()) return;
+    struct Slot { int score; uint32_t index; };
+    size_t capacity = 1024;
+    while (capacity < width * 6) capacity *= 2;
+    std::vector<Slot> slots(capacity);
+    std::vector<uint32_t> active;
+    std::vector<Link> links;
+    std::vector<Node> current(1), pool;
+    pool.reserve(capacity);
+    current[0].state = ctx.result.root;
+    for (int turn = ctx.result.prefixLength; turn < ctx.maxTurns; ++turn) {
+        pool.clear(); active.clear();
+        std::fill(slots.begin(), slots.end(), Slot{INT32_MIN, 0});
+        for (const auto &parent : current) {
+            const auto &p = parent.state.players[0];
+            const bool disabled = p.sleeping || p.paralysis;
+            const int keep = equipmentBit(p);
+            const int weapons[] = {keep, 0, B::ACTION_BARE_HANDS, B::ACTION_GANANN};
+            const bool canSwitch = !disabled &&
+                parent.state.equipmentChanges - ctx.result.root.equipmentChanges < switchLimit;
+            for (int action : Actions) {
+                if (disabled && action != B::ATTACK_ALLY) continue;
+                if (ctx.bestPosition - parent.state.resultPosition <= 3 &&
+                    action != B::MULTITHRUST && action != B::ATTACK_ALLY &&
+                    action != B::MAGIC_MIRROR && action != B::DEFENDING_CHAMPION) continue;
+                // Broad explores all loadouts and consumables. In the other
+                // passes concentrate switches on attacks and raised defence,
+                // where self-targeted damage rolls can consume different RNG.
+                if (policy != Policy::Broad) {
+                    if (p.mp >= 8 && (action == B::MIDHEAL || action == B::HEAL)) continue;
+                    if (p.mp >= 48 && (action == B::MAGIC_WATER || action == B::SAGE_ELIXIR ||
+                                      action == B::ELFIN_ELIXIR)) continue;
+                    if (action == B::MEDICINAL_HERBS) continue;
+                }
+                int count = 1;
+                if (canSwitch) {
+                    if (policy == Policy::Broad || p.BuffLevel > 0 || action == B::ATTACK_ALLY) count = 4;
+                    else if (action == B::MULTITHRUST) count = 2;
+                }
+                for (int i = 0; i < count; ++i) {
+                    if (i && weapons[i] == keep) continue;
+                    const int encoded = turnAction(p, action) | weapons[i];
+                    if (!ErugiosuSearch::Legal(p, encoded)) continue;
+                    if ((ctx.result.expanded & 127) == 0 && ctx.expired()) return;
+                    Node n; n.state = parent.state; n.path = parent.path; n.action = encoded;
+                    if (!ctx.step(n.state, encoded) || n.state.resultPosition > ctx.bestPosition) continue;
+                    if (!n.state.players[1].hp) { ctx.consider(n, links, true); continue; }
+                    if (!n.state.players[0].hp || n.state.resultPosition >= ctx.bestPosition) continue;
+                    const uint32_t k = cell(n.state, policy) & (capacity - 1);
+                    auto &slot = slots[k];
+                    const int score = priority(n.state, policy);
+                    if (score <= slot.score) continue;
+                    if (slot.score == INT32_MIN) {
+                        slot.index = uint32_t(pool.size());
+                        active.push_back(k);
+                        pool.push_back(n);
+                    } else pool[slot.index] = n;
+                    slot.score = score;
+                }
+            }
+        }
+        if (active.empty() || ctx.expired()) return;
+        if (active.size() > width) {
+            std::nth_element(active.begin(), active.begin() + width, active.end(),
+                [&](auto a, auto b) { return slots[a].score > slots[b].score; });
+            active.resize(width);
+        }
+        current.clear(); current.reserve(active.size());
+        for (auto k : active) {
+            auto &n = pool[slots[k].index];
+            links.push_back({n.path, n.action}); n.path = uint32_t(links.size() - 1);
+            current.push_back(n);
+        }
+    }
+}
+
+// Called once, after all search passes and repairs have finished. The original
+// replay-verified winner remains the fallback even if every tie is rejected.
+void selectShortestCursor(Context &ctx) {
+    auto &r = ctx.result;
+    const int prefixMoves = MenuCursor::count(r.actions.data(), r.prefixLength);
+    r.totalCursorMoves = MenuCursor::count(r.actions.data(), r.length);
+    for (const auto &[suffix, expected] : ctx.ties) {
+        const int length = r.prefixLength + int(suffix.size());
+        auto actions = r.actions;
+        std::copy(suffix.begin(), suffix.end(), actions.begin() + r.prefixLength);
+        const int moves = MenuCursor::count(actions.data(), length);
+        if (moves >= r.totalCursorMoves) continue;
+        std::fill(actions.begin() + length, actions.end(), -1);
+        ErugiosuState exact;
+        if (!ErugiosuSearch::Replay(ctx.initial, ctx.seed, actions.data(), length, exact,
+                ctx.verificationLog, r.prefixLength) || !ErugiosuSearch::SameState(exact, expected) ||
+            exact.resultPosition != r.finalState.resultPosition ||
+            exact.equipmentChanges != r.finalState.equipmentChanges) {
+            ++r.rejectedReplay;
+            continue;
+        }
+        r.actions = actions; r.length = length;
+        r.finalState = exact; r.replay = ctx.verificationLog;
+        r.totalCursorMoves = moves;
+        r.bestVictoryMs = ctx.elapsed(); ++r.updates;
+    }
+    r.cursorMoves = r.totalCursorMoves - prefixMoves;
+}
+
 } // namespace
 
 bool ErugiosuSearch::SamePlayer(const Player &a, const Player &b) { return fields(a) == fields(b); }
@@ -411,7 +578,7 @@ bool ErugiosuSearch::Legal(const Player &p, int action) {
     if (!encoding(action)) return false;
     const int id = action & B::ACTION_ID_MASK;
     if (p.paralysis || p.sleeping)
-        return id == B::ATTACK_ALLY && (action & B::ACTION_WEAPON_MASK) == equipmentBit(p);
+        return id == turnAction(p, B::ATTACK_ALLY) && (action & B::ACTION_WEAPON_MASK) == equipmentBit(p);
     // Main applies a legal weapon change before the turn. A return to the
     // equipped spear may use MULTITHRUST immediately; bare hands/ganann may not.
     const int weapon = action & B::ACTION_WEAPON_MASK;
@@ -453,6 +620,7 @@ bool ErugiosuSearch::Replay(const Player initial[2], uint64_t seed,
                 seed, nullptr, nullptr, -1, &sequential.nowState);
         sequential.resultPosition += one.position;
         sequential.equipmentChanges += before.players[0].defaultATK != sequential.players[0].defaultATK;
+        if (!validAttackTurn(sequential, actions[turn], one)) return false;
         if (turn >= validateFrom && !safeTransition(before, sequential, actions[turn], one)) return false;
     }
     state = ErugiosuState{}; state.players[0] = initial[0]; state.players[1] = initial[1];
@@ -506,12 +674,31 @@ ErugiosuResult ErugiosuSearch::Run(const Player initial[2], uint64_t seed,
                     // Bounded passes cannot starve the other lane or lose the incumbent.
                     ctx.passDeadline = std::min(ctx.deadline, now + std::chrono::milliseconds(220));
                     if (tail) repair(ctx, Configs[config], width, equip, tail);
-                    else beam(ctx, Configs[config], width, equip);
+                    else if (beam(ctx, Configs[config], width, equip) && equip && ctx.includeGanann)
+                        ctx.deadline = Clock::now(); // Full legal frontier exhausted without width pruning.
                 };
                 // Every equipment-capable variant retains an explicit zero-change lane.
                 pass(0, 48, false);
                 if (!zeroOnly) pass(0, 48, true);
                 for (int round = 0; Clock::now() < ctx.deadline; ++round) {
+                    if (variant == DefaultVariant && round == 6) {
+                        // The narrow exact-state beams provide an incumbent. Use
+                        // the remaining shared budget for broader RNG coverage
+                        // and separate low-switch frontiers at the same position.
+                        ctx.passDeadline = ctx.deadline;
+                        sweep(ctx, Policy::Balanced, 1024);
+                        sweep(ctx, Policy::Frugal, 1200);
+                        sweep(ctx, Policy::Balanced, 1800);
+                        sweep(ctx, Policy::Broad, 1800);
+                        sweep(ctx, Policy::Frugal, 2200, equipmentBit(ctx.result.root.players[0]) ? 1 : 0);
+                        sweep(ctx, Policy::Frugal, 3000, 2);
+                        for (size_t w = 3600; w <= 14400 && !ctx.expired(); w *= 2) {
+                            sweep(ctx, Policy::Broad, w);
+                            sweep(ctx, Policy::Frugal, w);
+                            sweep(ctx, Policy::Balanced, w * 2);
+                        }
+                        break;
+                    }
                     const size_t width = std::min<size_t>(4096, size_t(96) << std::min(round / 2, 6));
                     int cfg = 0;
                     if (portfolio) cfg = round % 3;
@@ -532,6 +719,7 @@ ErugiosuResult ErugiosuSearch::Run(const Player initial[2], uint64_t seed,
             }
         }
     }
+    if (ctx.result.victory) selectShortestCursor(ctx);
     ctx.result.elapsedMs = ctx.elapsed();
     return ctx.result;
 }
