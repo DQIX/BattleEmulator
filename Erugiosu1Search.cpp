@@ -16,7 +16,10 @@ using BE = BattleEmulator;
 using Clock = std::chrono::steady_clock;
 constexpr int ActionCapacity = 350;
 constexpr int NoLink = -1;
+// Leave room for one complete turn in lcg.cpp's 7000-entry cache.
+constexpr int LastTurnStart = 7000 - 256;
 constexpr int TacticalBuckets = 20;
+constexpr int FinishProfile = 3;
 
 // Compare every semantic field of this branch's Player, never its padding.
 auto fields(const Player& p) {
@@ -84,10 +87,42 @@ bool better(int rows, int changes, int oldRows, int oldChanges) {
 
 bool locked(const Player& p) { return p.inactive || p.paralysis || p.sleeping; }
 
-bool canStillAttack(const Player& p) {
-    // Multithrust is the only damaging move in this search's legal action
-    // set. This boss supplies no MP recovery or reflected/self damage.
-    // Once both MP and all MP items are gone, waiting cannot produce a win.
+// Optimistic damage in a relaxed fight: keep buffs, allow every charge to
+// succeed and land four hits with one critical. Extra criticals are possible,
+// so this is a heuristic for the refinement pass, not an optimality bound.
+struct DamagePlan {
+    int reach[ActionCapacity][2][5]{};
+    int dry[ActionCapacity][2][5]{}; // No MP or restorative: Mercurial Thrust instead.
+    int single[2][5]{};
+
+    void build(int def, int horizon) {
+        constexpr double tension[] = {1, 1.5, 2.5, 4, 6};
+        for (int turns = 1; turns <= horizon; ++turns) {
+            for (int buff = 0; buff <= 1; ++buff) {
+                const int atk = BE::ERUGI1_EQUIPPED_ATK * (2 + buff) / 2;
+                const int base = int((2 * atk - def) * 0.25 * 1.0625 + 1);
+                for (int level = 0; level <= 4; ++level) {
+                    const double hit = (base / 2) * tension[level] + level * 5;
+                    const double normal = base * tension[level] + level * 5;
+                    single[buff][level] = int(1.25 * std::max(1.2 * normal,
+                                                              BE::ERUGI1_EQUIPPED_ATK * 1.05));
+                    const int burst = int(1.25 * (3 * hit + std::max(1.2 * hit, 2.0 * (base / 2))));
+                    const int quick = int(1.5 * (int(base * 0.75) * tension[level] + level * 5));
+                    // Finish with a normal attack, thrust and reset tension,
+                    // double up, or charge. A normal attack has no successor.
+                    auto best = [&](const auto& prev, int damage) {
+                        return std::max({single[buff][level], damage + prev[buff][0],
+                            prev[1][level], prev[buff][std::min(4, level + 1)]});
+                    };
+                    reach[turns][buff][level] = best(reach[turns - 1], burst);
+                    dry[turns][buff][level] = best(dry[turns - 1], quick);
+                }
+            }
+        }
+    }
+};
+
+bool canMultithrust(const Player& p) {
     return p.mp >= 4 || p.MagicWaterCount > 0 ||
            p.SageElixirCount > 0 || p.ElfinElixirCount > 0;
 }
@@ -99,14 +134,14 @@ int equipment(const Player& p) {
 }
 
 // Retain the existing useful actions. The three extra recovery actions have
-// their own implemented MP cost/inventory in the supplied world. No normal
-// attack, enemy-only move, or untracked medicinal-herb inventory is introduced.
+// their own implemented MP cost/inventory in the supplied world.
 constexpr int ActionSet[] = {
     BE::MULTITHRUST, BE::PSYCHE_UP_ALLY, BE::DOUBLE_UP,
     BE::BUFF, BE::MAGIC_MIRROR, BE::HEAL, BE::MIDHEAL, BE::MORE_HEAL,
     BE::FULLHEAL, BE::SPECIAL_MEDICINE, BE::GOSPEL_SONG,
     BE::DEFENDING_CHAMPION, BE::DEFENCE, BE::INSULATE,
-    BE::MAGIC_WATER, BE::SAGE_ELIXIR, BE::ELFIN_ELIXIR, BE::FLEE_ALLY
+    BE::MAGIC_WATER, BE::SAGE_ELIXIR, BE::ELFIN_ELIXIR, BE::FLEE_ALLY,
+    BE::ATTACK_ALLY, BE::MERCURIAL_THRUST
 };
 constexpr int EquipmentSet[] = {0, BE::ACTION_BARE_HANDS, BE::ACTION_GANNAN};
 
@@ -122,13 +157,17 @@ int mpCost(int action) {
     }
 }
 
+bool isAttack(int action) {
+    return action == BE::MULTITHRUST || action == BE::MERCURIAL_THRUST || action == BE::ATTACK_ALLY;
+}
+
 bool allowed(const Player& p, int action, int gear) {
     // There is no command/equipment selection while already unable to act.
     // This marker runs Main's own recovery handling without normal attacks,
     // a FLEE status bypass, or DEFENCE's pre-action damage reduction.
     if (locked(p)) return action == BE::INACTIVE_ALLY && gear == equipment(p);
     if (action == BE::INACTIVE_ALLY) return false;
-    if (action == BE::MULTITHRUST && gear != 0) return false;
+    if (isAttack(action) && gear != 0) return false;
     if (p.mp < mpCost(action)) return false;
     if (action == BE::SPECIAL_MEDICINE && p.SpecialMedicineCount <= 0) return false;
     if (action == BE::MAGIC_WATER && p.MagicWaterCount <= 0) return false;
@@ -170,8 +209,12 @@ float evaluate(const Node& n, int profile) {
     float value;
     if (profile == 0) {
         value = e.hp - 0.72f * charged - 0.55f * base;
-    } else if (profile == 1) {
+    } else if (profile == 1 || profile == FinishProfile) {
         value = e.hp - 0.98f * charged - 0.70f * base - 22 * level;
+        if (profile == FinishProfile) {
+            value += 60 * (n.changes + (equipment(p) != 0));
+            if (!canMultithrust(p)) value += 0.6f * (charged + base);
+        }
     } else {
         float turns = std::numeric_limits<float>::max();
         for (int buff = 0; buff <= (p.AtkBuffLevel >= 2 ? 0 : 1); ++buff) {
@@ -201,8 +244,8 @@ float evaluate(const Node& n, int profile) {
     // Probe a copied cursor only; this is ordering, never a victory bound.
     if (!locked(p) && p.mp >= 4 && burst >= e.hp * 0.8f) {
         int probe = n.rng;
-        const double allySpeed = p.speed * lcg::floatRand(&probe, 0.51, 1.0);
-        const double enemySpeed = e.speed * lcg::floatRand(&probe, 0.51, 1.0);
+        const float allySpeed = p.speed * lcg::floatRand051_1(&probe);
+        const float enemySpeed = e.speed * lcg::floatRand051_1(&probe);
         if (allySpeed > enemySpeed) value -= 50;
     }
     if (locked(p)) value += 140;
@@ -217,6 +260,7 @@ class Search {
     Erugiosu1Search::Result out;
     std::array<int, ActionCapacity> prefix{}, scratch{};
     Node root;
+    DamagePlan plan;
     BattleResult edge, verification;
     std::vector<Node> current, candidates;
     std::vector<Link> links;
@@ -249,17 +293,20 @@ class Search {
         sequential.players[1] = initial[1];
         lcg::init(seed, true);
         for (int turn = 0; turn < length; ++turn) {
-            if (sequential.players[0].hp == 0 || sequential.players[1].hp == 0) break;
+            if (sequential.players[0].hp == 0 || sequential.players[1].hp == 0 ||
+                sequential.rng > LastTurnStart) return false;
             const int gear = genes[turn] & (BE::ACTION_BARE_HANDS | BE::ACTION_GANNAN);
             const int action = genes[turn] & BE::ACTION_ID_MASK;
-            if (turn >= out.prefixLength && !allowed(sequential.players[0], action, gear)) return false;
+            if (genes[turn] != (action | gear) || gear == (BE::ACTION_BARE_HANDS | BE::ACTION_GANNAN) ||
+                !allowed(sequential.players[0], action, gear)) return false;
             const int before = sequential.players[0].defaultATK;
             edge.clear();
             BE::Main(&sequential.rng, 1, genes, sequential.players, &edge,
                      seed, nullptr, nullptr, -1, &sequential.state);
             sequential.rows += edge.position;
             sequential.changes += before != sequential.players[0].defaultATK;
-            if (turn >= out.prefixLength && !safeFlee(action, sequential.players[0], edge)) return false;
+            if ((action == BE::ATTACK_ALLY && sequential.players[1].hp != 0) ||
+                !safeFlee(action, sequential.players[0], edge)) return false;
         }
         sequential.depth = int((sequential.state >> 12) & 0xfffff);
         fresh = Node{};
@@ -362,9 +409,23 @@ class Search {
             (n.rows + 1 == out.replay.position && n.changes >= out.equipmentChanges));
     }
 
-    // True means the relevant branches were exhausted without beam clipping.
-    // Reaching an API capacity or a deadline never claims optimality.
-    bool pass(int width, int profile) {
+    bool withinPlan(const Node& n, int limit) const {
+        const Player& p = n.players[0];
+        const int left = limit - n.depth;
+        const int buff = p.AtkBuffLevel == 2;
+        const int level = p.TensionLevel;
+        const auto& damage = canMultithrust(p) ? plan.reach : plan.dry;
+        if (left <= 0 || damage[left][buff][level] < n.players[1].hp) return false;
+        // Full surviving rounds cost three rows. If even a first strike on
+        // the last round can only tie, allow strictly cheaper re-equipping.
+        if (n.rows + 3 * left - 2 == out.replay.position &&
+            n.changes + (equipment(p) != 0) >= out.equipmentChanges &&
+            damage[left - 1][buff][level] < n.players[1].hp) return false;
+        return true;
+    }
+
+    bool pass(int width, int profile, int limit = 0) {
+        const bool finish = profile == FinishProfile;
         bool clipped = false;
         current.clear();
         links.clear();
@@ -376,17 +437,30 @@ class Search {
             candidates.clear();
             ++generation;
             for (const Node& parent : current) {
-                if (parent.players[0].hp == 0 || !canStillAttack(parent.players[0]) ||
-                    cannotImprove(parent)) continue;
-                if (parent.depth >= ActionCapacity - 1) { clipped = true; continue; }
+                if (parent.players[0].hp == 0 || cannotImprove(parent) ||
+                    (!finish && !canMultithrust(parent.players[0])) ||
+                    (limit && !withinPlan(parent, limit))) continue;
+                if (parent.depth >= ActionCapacity - 1 || parent.rng > LastTurnStart) {
+                    clipped = true;
+                    continue;
+                }
                 ++out.expanded;
                 const bool unable = locked(parent.players[0]);
                 const int ownGear = equipment(parent.players[0]);
                 const int ownIndex = ownGear == 0 ? 0 : ownGear == BE::ACTION_BARE_HANDS ? 1 : 2;
                 const int actionCount = unable ? 1 : int(std::size(ActionSet));
+                const bool spareTurn = !limit || withinPlan(parent, limit - 1);
                 for (int a = 0; a < actionCount; ++a) {
                     const int action = unable ? BE::INACTIVE_ALLY : ActionSet[a];
-                    for (int k = 0; k < (unable ? 1 : 3); ++k) {
+                    if (!finish && (action == BE::MERCURIAL_THRUST || action == BE::ATTACK_ALLY)) continue;
+                    if (limit && action == BE::ATTACK_ALLY && parent.players[1].hp >
+                        plan.single[parent.players[0].AtkBuffLevel == 2][parent.players[0].TensionLevel]) continue;
+                    if (!spareTurn && !isAttack(action) && action != BE::PSYCHE_UP_ALLY &&
+                        action != BE::DOUBLE_UP) continue;
+                    // At unboosted defence all three weapons normally use the
+                    // same damage draws on support moves. Defer re-equipping.
+                    const bool keepGear = unable || (limit && !isAttack(action) && parent.players[0].BuffLevel <= 0);
+                    for (int k = 0; k < (keepGear ? 1 : 3); ++k) {
                         const int gear = EquipmentSet[(ownIndex + k) % 3];
                         if (!allowed(parent.players[0], action, gear)) continue;
                         if ((out.generated & 31) == 0 && expired()) return false;
@@ -403,8 +477,9 @@ class Search {
                         n.changes = parent.changes + (parent.players[0].defaultATK != n.players[0].defaultATK);
                         if (!safeFlee(action, n.players[0], edge) || n.players[0].mp < 0) continue;
                         if (n.players[1].hp == 0) { accept(n); continue; }
-                        if (n.players[0].hp == 0 || !canStillAttack(n.players[0]) ||
-                            cannotImprove(n)) continue;
+                        if (action == BE::ATTACK_ALLY || n.players[0].hp == 0 ||
+                            (!finish && !canMultithrust(n.players[0])) ||
+                            cannotImprove(n) || (limit && !withinPlan(n, limit))) continue;
                         insert(n, profile);
                     }
                 }
@@ -484,14 +559,21 @@ public:
                 int stableRounds = 0;
                 for (int width : {32, 128, 512, 2048}) {
                     const int before = out.improvements;
-                    if (pass(width, profile)) {
-                        out.elapsedMs = elapsed();
-                        return out;
-                    }
+                    if (pass(width, profile)) break;
                     if (expired()) break;
                     if (out.victory && out.improvements == before) ++stableRounds;
                     else stableRounds = 0;
                     if (stableRounds >= 2) break;
+                }
+            }
+            // Preserve the original beam's incumbent before adding priority
+            // thrusts and terminal normal attacks. Deepen from the shortest
+            // plausible finish, sharing the same deadline and replay checks.
+            if (variant == 3 && !expired()) {
+                if (!out.victory) pass(512, FinishProfile);
+                plan.build(root.players[1].def, out.genome.processed - root.depth);
+                for (int depth = root.depth + 1; depth <= out.genome.processed && !expired(); ++depth) {
+                    if (withinPlan(root, depth)) pass(8192, FinishProfile, depth);
                 }
             }
         }
