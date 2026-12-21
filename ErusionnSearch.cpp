@@ -20,7 +20,7 @@ constexpr uint32_t NoPath = UINT32_MAX;
 // This actor's existing menu, plus the expressly allowed terminal attack.
 constexpr int Actions[] = { B::PSYCHE_UP_ALLY, B::DOUBLE_UP, B::MULTITHRUST,
     B::SPECIAL_MEDICINE, B::MIDHEAL, B::BUFF, B::DEFENCE, B::FLEE_ALLY,
-    B::ATTACK_ALLY };
+    B::ATTACK_ALLY, B::HEAL };
 constexpr const char *Names[] = {"portfolio", "balanced-beam", "burst-beam",
     "survival-beam", "global-beam", "best-first", "no-equipment-beam",
     "zero-equipment-portfolio", "damage-bound-dfs", "beam-then-bound-dfs", "prebound-dfs", "transposition-dfs", "large-transposition-dfs", "small-transposition-dfs"};
@@ -75,11 +75,15 @@ int countChanges(const BattleResult &r) {
     return count;
 }
 // Candidate conditions belong here, never in BattleEmulator's hot path.
-bool legal(const Player &p, int encoded) {
+bool legal(const Player &p, int encoded, bool fixed = false) {
     if (encoded <= 0 || (encoded & ~(B::ACTION_ID_MASK | B::ACTION_BARE_HANDS))) return false;
     const int id = encoded & B::ACTION_ID_MASK;
     const bool rest = p.sleeping || p.paralysis;
-    if (rest && (encoded & B::ACTION_BARE_HANDS) != equipmentBit(p)) return false;
+    const bool swap = (encoded & B::ACTION_BARE_HANDS) != equipmentBit(p);
+    if (swap && rest) return false;
+    // These actions never read attack power. Defer suffix changes until needed.
+    if (swap && !fixed && (id == B::SPECIAL_MEDICINE || id == B::MIDHEAL ||
+                           id == B::HEAL || id == B::FLEE_ALLY)) return false;
     switch (id) {
         case B::PSYCHE_UP_ALLY: return p.TensionLevel < 4;
         case B::DOUBLE_UP: return p.AtkBuffLevel < 2;
@@ -87,10 +91,11 @@ bool legal(const Player &p, int encoded) {
             return !(encoded & B::ACTION_BARE_HANDS) && p.mp >= 4;
         case B::SPECIAL_MEDICINE: return p.SpecialMedicineCount > 0;
         case B::MIDHEAL: return p.mp >= 4;
+        case B::HEAL: return p.mp >= 2; // Unlike MIDHEAL, retains tension.
         case B::BUFF: return p.mp >= 3 && p.BuffLevel < 2;
         case B::DEFENCE: return true;
         case B::FLEE_ALLY: return !rest;
-        case B::ATTACK_ALLY: return true; // Admitted only on enemy HP == 0 below.
+        case B::ATTACK_ALLY: return !(encoded & B::ACTION_BARE_HANDS); // Terminal only.
         default: return false;
     }
 }
@@ -153,6 +158,8 @@ struct Context {
     std::array<int, 350> prefix{}, scratch{}, bestActions{};
     BattleResult stepLog{}, verifyLog{};
     int bestPosition = INT32_MAX, bestChanges = INT32_MAX;
+    int changeLimit = INT32_MAX;
+    bool gearPruned = false;
 
     double elapsed() const { return std::chrono::duration<double, std::milli>(Clock::now() - start).count(); }
     bool expired() const { return Clock::now() >= passDeadline; }
@@ -163,6 +170,13 @@ struct Context {
     }
     bool step(State &s, int action) {
         if (!canStep(s)) return false;
+        // Both finishers require the spear. Reserve the return swap as well.
+        const bool bare = (action & B::ACTION_BARE_HANDS) != 0;
+        const bool swap = (action & B::ACTION_BARE_HANDS) != equipmentBit(s.players[0]);
+        if (s.changes + swap + bare > changeLimit) {
+            gearPruned = true;
+            return false;
+        }
         scratch[turnOf(s)] = action;
         stepLog.clear();
         B::Main(&s.rng, 1, scratch.data(), s.players, &stepLog, seed,
@@ -191,7 +205,8 @@ struct Context {
                 seed, nullptr, nullptr, -1, &fresh.now);
         fresh.records = verifyLog.position;
         fresh.changes = countChanges(verifyLog);
-        if (fresh.players[1].hp != 0 || !sameFuture(fresh, n.s) || fresh.changes != n.s.changes) {
+        if (fresh.players[1].hp != 0 || fresh.players[0].hp <= 0 || turnOf(fresh) != length ||
+            !sameFuture(fresh, n.s) || fresh.changes != n.s.changes) {
             ++result.rejectedReplay;
             return;
         }
@@ -346,25 +361,48 @@ void bestFirst(Context &ctx, const Config &cfg) {
     }
 }
 // Optimistic damage envelope for this compiled world's formulas. All hits land,
-// all critical rolls succeed, tension always increases and buffs never expire.
+// tension always increases and buffs never expire.
 // This is an upper bound used ONLY to discard too-short subtrees. In particular
 // no predicted damage, cursor or player value is written to an emulator state.
 struct DamageEnvelope {
     double damage[134][5][5]{};
     double multi[5][5]{}, attack[5][5]{};
+    // Bound critical hits in one multithrust, not four independent best rolls.
+    // From one critical roll to the next: 6 draws on dodge or 9 on hit,
+    // plus the critical multiplier and up to two rage draws. Allow every gap
+    // in that range and the higher three-hit critical rate for all four hits.
+    static int criticalLimit(int start) {
+        int chain[16][5]{};
+        int limit = 0;
+        for (int i = 4999; i >= start; --i) {
+            int cursor = i;
+            const int crit = lcg::getPercent<10000>(&cursor) < 250 / 3;
+            auto &row = chain[i % 16];
+            for (int hits = 1; hits <= 4; ++hits) {
+                int next = 0;
+                for (int gap = 6; gap <= 12; ++gap)
+                    next = std::max(next, chain[(i + gap) % 16][hits - 1]);
+                row[hits] = crit + next;
+            }
+            limit = std::max(limit, row[4]);
+        }
+        return limit;
+    }
     explicit DamageEnvelope(const Context &ctx) {
         constexpr double tension[] = {1, 1.5, 2.5, 4, 6};
         constexpr double buffs[] = {.5, .75, 1, 1.25, 1.5};
         const double weapon = std::max({B::ERUSIONN_EQUIPPED_ATK,
             B::ERUSIONN_BARE_HANDS_ATK, ctx.initial[0].defaultATK, ctx.initial[0].atk});
         const double defence = std::max(0, ctx.root.players[1].def);
+        const int crits = criticalLimit(ctx.root.rng);
         for (int t = 1; t <= 133; ++t) for (int b = 0; b < 5; ++b) for (int l = 0; l < 5; ++l) {
             const double atk = std::floor(weapon * buffs[b]);
             const double normal = std::max(0., (2 * atk - defence) * .25);
-            // Slightly loose ceilings avoid relying on floating rounding details.
-            const double high = std::ceil(std::max(normal * 1.0625 + 1., atk / 16.));
+            // FUN_0207564c truncates to an integer before the per-hit halving.
+            const double high = std::floor(std::max(normal * 1.0625 + 1., atk / 16.));
             const double half = std::floor(high * .5);
-            multi[b][l] = 4 * std::ceil(std::max((half * tension[l] + l * 3) * 1.2, half * 2.));
+            const double hit = half * tension[l] + l * 3;
+            multi[b][l] = (4 - crits) * hit + crits * std::ceil(std::max(hit * 1.2, half * 2.));
             attack[b][l] = std::ceil(std::max((high * tension[l] + l * 3) * 1.2, weapon * 1.05));
             damage[t][b][l] = std::max({attack[b][l], multi[b][l] + damage[t-1][b][0],
                 damage[t-1][b][std::min(l+1, 4)], damage[t-1][4][l], damage[t-1][b][l]});
@@ -383,6 +421,7 @@ struct DamageEnvelope {
         switch (action) {
             case B::MULTITHRUST: upper = multi[b][l] + damage[t][b][0]; break;
             case B::ATTACK_ALLY: upper = attack[b][l]; break;
+            case B::MIDHEAL: upper = damage[t][b][0]; break;
             case B::DOUBLE_UP: upper = damage[t][4][l]; break;
             case B::PSYCHE_UP_ALLY: upper = damage[t][b][std::min(l+1,4)]; break;
             default: upper = damage[t][b][l]; break;
@@ -395,9 +434,15 @@ struct Dfs {
     Context &ctx;
     const DamageEnvelope envelope;
     std::vector<Link> links;
-    struct Slot { State s{}; uint64_t hash = 0; int left = -1; };
+    // Only live turns reach the table. Defence and combo reset next turn;
+    // inactive buff timers and excess MP cannot affect this horizon.
+    struct Slot {
+        std::array<int, 11> key{};
+        int left = -1, hp, mp, medicine, changes, gear;
+    };
     std::vector<Slot> table;
     uint64_t visits = 0;
+    int positionLimit = INT32_MAX;
     bool prebound;
     std::vector<std::array<Node, std::size(Actions) * 2>> levels;
     explicit Dfs(Context &c, bool pre = false, size_t tableSize = 0)
@@ -410,24 +455,49 @@ struct Dfs {
         if ((++visits & 255) == 0 && ctx.expired()) return false;
         if (!ctx.canStep(parent.s) || parent.s.records + 1 > ctx.bestPosition ||
             !envelope.possible(parent.s, left)) return true;
-        if (!table.empty()) {
-            const uint64_t hash = fingerprint(parent.s);
-            auto &slot = table[hash & (table.size()-1)];
-            if (slot.left >= left && slot.hash == hash && sameFuture(slot.s, parent.s) &&
-                slot.s.changes <= parent.s.changes) {
+        const auto &s = parent.s;
+        const auto &p = s.players[0];
+        // Iterative deepening has exhausted shorter horizons. Each surviving
+        // turn logs three events; the finishing turn logs at least one.
+        int earliest = s.records + 3 * (left - 1) + 1;
+        if (left == 1) {
+            // Both legal finishers use ordinary initiative. Peek on a local cursor.
+            int cursor = s.rng;
+            const float hero = p.speed * lcg::floatRand051_1(&cursor);
+            if (hero <= s.players[1].speed * lcg::floatRand051_1(&cursor)) earliest += 2;
+        }
+        const int changes = s.changes + int(equipmentBit(p) != 0);
+        if (earliest > positionLimit || earliest > ctx.bestPosition ||
+            (earliest == ctx.bestPosition && changes >= ctx.bestChanges)) return true;
+        if (!table.empty() && !p.sleeping && !p.paralysis) {
+            const auto &e = s.players[1];
+            Slot entry{{s.records, s.rng, int(s.now & 0xfff), e.hp, e.TensionLevel,
+                p.TensionLevel, p.AtkBuffLevel, p.AtkBuffLevel ? p.AtkBuffTurn : 0,
+                p.BuffLevel, p.BuffLevel ? p.BuffTurns : 0,
+                p.specialCharge ? p.specialChargeTurn : -1}, left, p.hp,
+                std::min(p.mp, 4 * left), std::min(p.SpecialMedicineCount, left),
+                s.changes, equipmentBit(p)};
+            uint64_t hash = 0;
+            for (int x : entry.key) hash = hash * 257 + uint32_t(x);
+            auto &slot = table[mix(hash) & (table.size()-1)];
+            // More HP cannot change a surviving enemy hit's RNG consumption.
+            // Different gear costs at most one change on the next command.
+            if (slot.left == left && slot.key == entry.key && slot.hp >= entry.hp &&
+                slot.mp >= entry.mp && slot.medicine >= entry.medicine &&
+                slot.changes + (slot.gear != entry.gear) <= entry.changes) {
                 ++ctx.result.duplicates; return true;
             }
-            slot.s = parent.s; slot.hash = hash; slot.left = left;
+            slot = entry;
         }
         // All children are real one-turn simulations, ordered by their own value.
         auto &children = levels[size_t(turnOf(parent.s) - ctx.result.prefixLength)];
         int count = 0;
         for (int action : Actions) for (int eq = 0; eq < 2; ++eq) {
-            const int keep = equipmentBit(parent.s.players[0]);
-            const int encoded = action | (eq ? (keep ^ B::ACTION_BARE_HANDS) : keep);
-            if (!legal(parent.s.players[0], encoded)) continue;
-            if (prebound && !envelope.afterPossible(parent.s, action, left)) continue;
             if (left == 1 && action != B::MULTITHRUST && action != B::ATTACK_ALLY) continue;
+            const int keep = equipmentBit(p);
+            const int encoded = action | (eq ? (keep ^ B::ACTION_BARE_HANDS) : keep);
+            if (!legal(p, encoded)) continue;
+            if (prebound && !envelope.afterPossible(s, action, left)) continue;
             Node n; n.s = parent.s; n.path = parent.path; n.action = encoded;
             if (!ctx.step(n.s, encoded) || n.s.records > ctx.bestPosition) continue;
             if (n.s.players[1].hp == 0) { ctx.consider(n, links); continue; }
@@ -477,10 +547,11 @@ const char *ErusionnSearch::VariantName(int v) {
 ErusionnSearchResult ErusionnSearch::Run(const Player initial[2], uint64_t seed,
     const int input[350], const ErusionnSearchOptions &options) {
     // Keep large result buffers off the small WebAssembly stack.
+    const auto start = Clock::now();
     auto storage = std::make_unique<Context>();
     auto &ctx = *storage;
     ctx.initial = initial; ctx.seed = seed;
-    ctx.start = Clock::now();
+    ctx.start = start;
     ctx.deadline = ctx.start + std::chrono::milliseconds(std::max(1, options.budgetMs));
     // Keep a small return/release margin inside the total request budget.
     ctx.passDeadline = ctx.deadline - std::chrono::milliseconds(std::min(8, std::max(0, options.budgetMs / 20)));
@@ -516,11 +587,17 @@ ErusionnSearchResult ErusionnSearch::Run(const Player initial[2], uint64_t seed,
             ctx.result.error = "Zero inside fixed prefix would invoke implicit default actions.";
             return finish();
         }
+        if (!legal(ctx.root.players[0], input[i], true)) {
+            ctx.result.error = "Illegal action in fixed prefix."; return finish();
+        }
         ctx.stepLog.clear();
         B::Main(&ctx.root.rng, 1, ctx.prefix.data(), ctx.root.players, &ctx.stepLog,
                 seed, nullptr, nullptr, -1, &ctx.root.now);
         ctx.root.records += ctx.stepLog.position;
         ctx.root.changes += countChanges(ctx.stepLog);
+        if ((input[i] & B::ACTION_ID_MASK) == B::ATTACK_ALLY && ctx.root.players[1].hp != 0) {
+            ctx.result.error = "Nonterminal attack in fixed prefix."; return finish();
+        }
     }
     ctx.result.inputValid = true;
     if (ctx.root.players[1].hp == 0) {
@@ -529,7 +606,8 @@ ErusionnSearchResult ErusionnSearch::Run(const Player initial[2], uint64_t seed,
         if (length) B::Main(&fresh.rng, length, ctx.prefix.data(), fresh.players,
             &ctx.result.replay, seed, nullptr, nullptr, -1, &fresh.now);
         fresh.records = ctx.result.replay.position; fresh.changes = countChanges(ctx.result.replay);
-        if (sameFuture(fresh, ctx.root) && fresh.changes == ctx.root.changes) {
+        if (fresh.players[0].hp > 0 && turnOf(fresh) == length &&
+            sameFuture(fresh, ctx.root) && fresh.changes == ctx.root.changes) {
             ctx.result.victory = ctx.result.replayVerified = true;
             ctx.result.length = length; ctx.result.equipmentChanges = fresh.changes;
             auto &g = ctx.result.genome;
@@ -543,6 +621,8 @@ ErusionnSearchResult ErusionnSearch::Run(const Player initial[2], uint64_t seed,
         ctx.result.error = "Hero is dead after the immutable prefix."; return finish();
     }
     const int v = options.variant;
+    if (v == 12)
+        ctx.changeLimit = std::max(4, ctx.root.changes + int(equipmentBit(ctx.root.players[0]) != 0));
     if (v >= 8) {
         if (v != 8) {
             ctx.passDeadline = std::min(searchEnd, Clock::now() + std::chrono::milliseconds(std::max(1, options.budgetMs / 8)));
@@ -551,7 +631,18 @@ ErusionnSearchResult ErusionnSearch::Run(const Player initial[2], uint64_t seed,
         ctx.passDeadline = searchEnd;
         const size_t tableSize = v == 11 ? 65536 : v == 12 ? 262144 : v == 13 ? 16384 : 0;
         auto dfs = std::make_unique<Dfs>(ctx, v >= 10, tableSize);
+        if (v == 12) ctx.passDeadline = searchEnd - (searchEnd - ctx.start) / 4;
         dfs->run();
+        // A single record is not worth another pair of swaps. Only reopen
+        // those branches for a larger gain or if the first pass failed.
+        if (ctx.gearPruned && Clock::now() < searchEnd) {
+            ctx.changeLimit = ctx.result.victory ? ctx.changeLimit + 2 : INT32_MAX;
+            dfs->positionLimit = ctx.bestPosition - 2;
+            ctx.passDeadline = searchEnd;
+            dfs->links.clear();
+            std::fill(dfs->table.begin(), dfs->table.end(), Dfs::Slot{});
+            dfs->run();
+        }
     } else if (v == 5) {
         bestFirst(ctx, Configs[0]);
     } else {
