@@ -191,6 +191,7 @@ namespace {
     void printHeader(std::stringstream &ss) {
         ss << std::left << std::setw(6) << "turn"
                 << std::setw(18) << "sp"
+                << std::setw(8) << "equip"
                 << std::setw(18) << "aAct"
                 << std::setw(18) << "eAct1"
                 << std::setw(18) << "eAct2"
@@ -210,9 +211,9 @@ namespace {
 #endif
         << "\n";
 #if defined(MINGW_BUILD)
-        ss << std::string(155, '-') << "\n"; // 区切り線を出力
+        ss << std::string(163, '-') << "\n"; // 区切り線を出力
 #else
-        ss << std::string(117, '-') << "\n"; // 区切り線を出力
+        ss << std::string(125, '-') << "\n"; // 区切り線を出力
 #endif
     }
 
@@ -228,9 +229,11 @@ namespace {
                 ahp2,
                 ehp2, amp2, poisonTurn1, SpeedTurn1;
         auto counter = 0;
+        int equipmentChanges = 0;
+        std::string equipmentChange;
         // データのループ
         for (int i = 0; i < result.position; ++i) {
-            auto action = result.actions[i];
+            auto action = result.actions[i] & ~BattleEmulator::ACTION_EQUIPMENT_CHANGED;
             auto damage = result.damages[i];
             auto DEFTurn = result.BuffTurnss[i];
             auto turn = result.turns[i];
@@ -262,6 +265,7 @@ namespace {
                         ss6
                                 << std::left << std::setw(6) << (currentTurn + 1)
                                 << std::setw(18) << sp
+                                << std::setw(8) << equipmentChange
                                 << std::setw(18) << aAction
                                 << std::setw(18) << eAction[0]
                                 << std::setw(18) << eAction[1]
@@ -288,6 +292,7 @@ namespace {
                 eAction[0] = "";
                 eAction[1] = "";
                 aAction = "";
+                equipmentChange.clear();
                 eDamage[0] = 0;
                 eDamage[1] = 0;
                 aDamage = 0;
@@ -302,6 +307,10 @@ namespace {
                 specialChargeTurn1 = "";
             }
 
+            if (result.actions[i] & BattleEmulator::ACTION_EQUIPMENT_CHANGED) {
+                ++equipmentChanges;
+                equipmentChange = (special & BattleEmulator::ACTION_BARE_HANDS) ? "sude" : "on";
+            }
             // 敵か味方の行動を適切な変数に格納
             if (isEnemy) {
                 eAction[counter] = BattleEmulator::getActionName(action);
@@ -349,6 +358,7 @@ namespace {
             ss6
                     << std::left << std::setw(6) << (currentTurn + 1)
                     << std::setw(18) << sp
+                    << std::setw(8) << equipmentChange
                     << std::setw(18) << aAction
                     << std::setw(18) << eAction[0]
                     << std::setw(18) << eAction[1]
@@ -370,6 +380,9 @@ namespace {
             << "\n";
         }
 
+        if (PastTurns >= 0 && currentTurn >= 0)
+            ss6 << "equipment_changes=" << equipmentChanges << " cursor_moves="
+                << ActionOptimizer::CursorMoves(gene, currentTurn + 1) << '\n';
         return ss6.str();
     }
 
@@ -886,18 +899,15 @@ int main(int argc, char *argv[]) {
     //for (int i = 0; i < 10; ++i) {
     (*NowState) = 0;
     (*position1) = 1;
-    std::optional<BattleResult> dummy1;
-    dummy1 = BattleResult();
+    BattleResult dummy1;
     std::memcpy(players1, BasePlayers, sizeof(players1));
-    BattleEmulator::Main(position1, (counter == 0 ? 1000 : counter), gene1, players1, dummy1, time1, dummy, dummy, -1,
+    BattleEmulator::Main(position1, (counter == 0 ? 1000 : counter), gene1, players1, &dummy1, time1, dummy, dummy, -1,
                          NowState);
 
     std::stringstream ss1;
     ss1 << time1 << " ";
 
-    if (dummy1.has_value()) {
-        std::cout << dumpTable(dummy1.value(), gene1, -1) << std::endl;
-    }
+    std::cout << dumpTable(dummy1, gene1, -1) << std::endl;
     //}
     delete position1;
     delete NowState;
@@ -910,20 +920,7 @@ int main(int argc, char *argv[]) {
     uint64_t seed = 0x81a66014;
 
     int actions[350] = {BattleEmulator::ATTACK_ALLY, -1,};
-    // Optional single benchmark input: DEBUG3 executable seed action ...
-    // No arguments retain the existing seed and one-action fixed prefix.
-    if (argc > 1) {
-        try {
-            seed = std::stoull(argv[1], nullptr, 0);
-            if (seed == 0 || argc - 2 > 350) throw std::invalid_argument("seed/prefix");
-            std::fill(std::begin(actions), std::end(actions), -1);
-            for (int i = 2; i < argc; ++i) actions[i - 2] = std::stoi(argv[i]);
-        } catch (const std::exception&) {
-            std::cerr << "Usage: executable [nonzero-seed [fixed-action ...]]\n";
-            return 1;
-        }
-    }
-    const bool success = SearchRequest(BasePlayers, seed, actions, THREAD_COUNT);
+    bool success = SearchRequest(BasePlayers, seed, actions, THREAD_COUNT);
 
     std::cout << performanceLogger.rdbuf() << std::endl;
 

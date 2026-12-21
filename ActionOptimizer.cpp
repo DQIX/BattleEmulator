@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <limits>
-#include <numeric>
 #include <tuple>
 #include <vector>
 
@@ -16,8 +16,7 @@ using Clock = std::chrono::steady_clock;
 constexpr int ActionCapacity = 350;
 constexpr int NoPath = -1;
 
-// Compare semantic fields, never padding or a hash alone. The hash is only an
-// index into a per-layer transposition table; action history is not state.
+// Compare semantic fields, never padding or a hash alone, on exact replay.
 auto fields(const Player& p) {
     return std::tie(p.hp, p.maxHp, p.atk, p.defaultATK, p.def, p.defaultDEF,
                     p.speed, p.defaultSpeed, p.HealPower, p.mp, p.maxMp,
@@ -36,10 +35,9 @@ struct Node {
     uint64_t state = 0;
     int rngPosition = 1;
     int resultPosition = 0;
+    int changes = 0;
     int path = NoPath;
     int action = -1;
-    double score = 0;
-    uint64_t hash = 0;
 };
 
 struct Path {
@@ -47,40 +45,7 @@ struct Path {
     int action;
 };
 
-uint64_t mix(uint64_t h, int v) {
-    return (h ^ static_cast<uint32_t>(v)) * 0x100000001b3ULL;
-}
-
-uint64_t stateHash(const Node& node) {
-    uint64_t h = mix(0xcbf29ce484222325ULL, node.rngPosition);
-    h = mix(h, static_cast<int>(node.state));
-    h = mix(h, static_cast<int>(node.state >> 32));
-    for (const Player& p : node.players) {
-        h = mix(h, p.hp);
-        h = mix(h, p.mp);
-        h = mix(h, p.def);
-        h = mix(h, p.SpecialMedicineCount);
-        h = mix(h, p.BuffLevel);
-        h = mix(h, p.BuffTurns);
-        h = mix(h, p.specialChargeTurn);
-        h = mix(h, p.acrobaticStarTurn);
-        h = mix(h, static_cast<int>(p.specialCharge)
-                   | (static_cast<int>(p.dirtySpecialCharge) << 1)
-                   | (static_cast<int>(p.acrobaticStar) << 2)
-                   | (static_cast<int>(p.rage) << 3)
-                   | (static_cast<int>(p.sleeping) << 4)
-                   | (static_cast<int>(p.paralysis) << 5));
-    }
-    return h ^ (h >> 32);
-}
-
-bool sameState(const Node& a, const Node& b) {
-    return a.rngPosition == b.rngPosition && a.state == b.state
-           && fields(a.players[0]) == fields(b.players[0])
-           && fields(a.players[1]) == fields(b.players[1]);
-}
-
-int candidateActions(const Player& p, int (&actions)[10]) {
+int candidateActions(const Player& p, int (&actions)[11], bool equipment) {
     int n = 0;
     actions[n++] = BattleEmulator::ATTACK_ALLY;
     actions[n++] = BattleEmulator::DRAGON_SLASH;
@@ -98,37 +63,133 @@ int candidateActions(const Player& p, int (&actions)[10]) {
     if (p.specialCharge && !p.dirtySpecialCharge && p.specialChargeTurn > 0
         && !p.sleeping && !p.paralysis) {
         actions[n++] = BattleEmulator::ACROBATIC_STAR;
+        if (equipment) actions[n++] = BattleEmulator::ACROBATIC_STAR | BattleEmulator::ACTION_BARE_HANDS;
     }
     return n;
 }
 
-// Different resource valuations preserve both critical-heavy short routes and
-// routes which spend an action on healing/Acrobatic Star. They order a bounded
-// beam, not the final objective and not the world's action legality.
-double score(const Node& node, int pass) {
+} // namespace
+
+// Both menus fit on one page. Dragon Slash is the only implemented skill in
+// this menu and is already at row zero. Only score complete winning inputs.
+int ActionOptimizer::CursorMoves(const int actions[350], int length) {
+    int spell = 0, moves = 0;
+    for (int i = 0; i < length; ++i) {
+        int row;
+        switch (actions[i] & 0xffff) {
+            case BattleEmulator::HEAL: row = 0; break;
+            case BattleEmulator::CRACK_ALLY: row = 1; break;
+            case BattleEmulator::WOOSH_ALLY: row = 2; break;
+            case BattleEmulator::CRACKLE: row = 3; break;
+            default: continue;
+        }
+        moves += std::abs(row - spell);
+        spell = row;
+    }
+    return moves;
+}
+
+namespace {
+struct Pass {
+    int width, quota, hpBand, mpBand, healthWeight, starWeight;
+    bool equipment = false;
+};
+
+// Approximate DP: preserve distinct RNG alignments, enemy rotation, camera,
+// charge/Star windows and Buff expiry. Within each resource band retain the
+// best tradeoff, rather than letting near-identical paths fill a whole beam.
+uint64_t bucket(const Node& node, const Pass& pass) {
     const Player& a = node.players[0];
     const Player& e = node.players[1];
-    constexpr double healthWeights[] = {0.35, 0.65, 0.15, 0.45};
-    constexpr double starWeights[] = {5.0, 8.0, 2.0, 11.0};
-    const int style = pass % 4;
-    const double resourceScale = std::min(1.0, e.hp / std::max(1.0, double(a.defaultATK) * 2.0));
-    double value = e.hp;
-    value -= resourceScale * (healthWeights[style] * a.hp + 0.6 * a.mp
-                             + 1.5 * a.SpecialMedicineCount);
-    if (a.acrobaticStar) value -= resourceScale * starWeights[style] * std::max(0, a.acrobaticStarTurn);
-    if (a.specialCharge && !a.dirtySpecialCharge && a.specialChargeTurn > 0)
-        value -= resourceScale * starWeights[style] * 2.0;
-    // Stable, small tie diversity; no seed/prefix identification or answer data.
-    value += double((node.hash >> (style * 8)) & 255) * 0.0001;
-    return value;
+    uint64_t key = a.specialCharge ? a.specialChargeTurn : 0;
+    key = key * 8 + (a.acrobaticStar ? a.acrobaticStarTurn : 0);
+    key = key * 32 + (e.BuffLevel ? e.BuffLevel * 10 + e.BuffTurns : 0);
+    key = key * 64 + a.mp / pass.mpBand;
+    key = key * 128 + a.hp / pass.hpBand;
+    return key * 1024 + e.hp / pass.hpBand;
 }
+
+int score(const Node& node, const Pass& pass) {
+    const Player& a = node.players[0];
+    const Player& e = node.players[1];
+    int resources = pass.healthWeight * a.hp + 60 * a.mp + 150 * a.SpecialMedicineCount;
+    if (a.acrobaticStar) resources += pass.starWeight * a.acrobaticStarTurn;
+    if (a.specialCharge) resources += pass.starWeight * 2;
+    if (pass.hpBand > 1) {
+        resources += 90 * a.mp - e.BuffLevel * 250 * std::max(0, e.BuffTurns);
+        resources -= 60 * std::max(0, 32 - a.hp);
+    }
+    const int scale = 2 * a.defaultATK;
+    return 100 * e.hp - resources * std::min(e.hp, scale) / scale;
+}
+
+struct Rank {
+    int score, index;
+    bool operator<(const Rank& other) const {
+        return std::tie(score, index) < std::tie(other.score, other.index);
+    }
+};
+
+// Online local selection: keep at most quota distinct cells per alignment.
+// The dense table is indexed by the emulator's camera and enemy rotation
+// fields. Layer stamps let us reuse it without clearing every RNG slot.
+struct Frontier {
+    struct Group { int layer, base, count; };
+    struct Cell { uint64_t key; int value, index; };
+    std::vector<Group> table;
+    std::vector<Cell> cells;
+    std::vector<Node> nodes;
+    std::vector<Rank> order;
+    int layer = 0;
+
+    void reset() {
+        nodes.clear();
+        cells.clear();
+        order.clear();
+        ++layer;
+    }
+
+    void offer(const Node& child, const Pass& pass) {
+        const Player& p = child.players[0];
+        const int camera = (child.state >> 8) & 15;
+        const int rotation = (child.state >> 4) & 3;
+        const size_t slot = ((child.rngPosition * 16 + camera) * 4 + rotation) * 4
+                + 2 * p.specialCharge + p.acrobaticStar;
+        if (slot >= table.size()) table.resize(slot + 16384);
+        Group& g = table[slot];
+        if (g.layer != layer) {
+            g = {layer, int(cells.size()), 0};
+            cells.resize(g.base + pass.quota);
+        }
+        const int value = score(child, pass);
+        const uint64_t key = bucket(child, pass);
+        const int end = g.base + g.count;
+        int worst = g.base, index = g.base;
+        for (; index < end; ++index) {
+            if (cells[index].key == key) break;
+            if (cells[index].value > cells[worst].value) worst = index;
+        }
+        if (index == end && g.count < pass.quota) {
+            ++g.count;
+            cells[index] = {key, value, int(nodes.size())};
+            order.push_back({value, int(nodes.size())});
+            nodes.push_back(child);
+        } else {
+            Cell& cell = cells[index == end ? worst : index];
+            if (value >= cell.value) return;
+            cell.key = key;
+            cell.value = order[cell.index].score = value;
+            nodes[cell.index] = child;
+        }
+    }
+};
 } // namespace
 
 Genome ActionOptimizer::RunAlgorithm(const Player players[2], uint64_t seed, int turns,
                                      int maxGenerations, int actions[350], int seedOffset) {
     const auto started = Clock::now();
     // Leave time for the final independent replay and the caller's dump replay.
-    const auto deadline = started + std::chrono::milliseconds(1490);
+    const auto deadline = started + std::chrono::milliseconds(1475);
     (void)turns;
     (void)maxGenerations;
     (void)seedOffset;
@@ -139,6 +200,14 @@ Genome ActionOptimizer::RunAlgorithm(const Player players[2], uint64_t seed, int
     best.turn = std::numeric_limits<int>::max();
     best.fitness = std::numeric_limits<int>::max();
     std::fill(std::begin(best.actions), std::end(best.actions), -1);
+    int bestMoves = std::numeric_limits<int>::max();
+    Genome switched = best;
+    int switchedMoves = bestMoves, switchedChanges = bestMoves;
+    // Keep a verified no-switch incumbent. Taking off and restoring the
+    // weapon is only worthwhile for a full turn (three rows) of savings.
+    const auto winner = [&]() -> const Genome& {
+        return switched.Initialized && switched.fitness + 3 <= best.fitness ? switched : best;
+    };
 
     int prefixLength = 0;
     while (prefixLength < ActionCapacity && actions[prefixLength] != -1) {
@@ -159,6 +228,8 @@ Genome ActionOptimizer::RunAlgorithm(const Player players[2], uint64_t seed, int
         BattleEmulator::Main(&root.rngPosition, prefixLength, gene.data(), root.players,
                              &log, seed, nullptr, nullptr, -1, &root.state);
         root.resultPosition = log.position;
+        for (int i = 0; i < log.position; ++i)
+            root.changes += (log.actions[i] & BattleEmulator::ACTION_EQUIPMENT_CHANGED) != 0;
     }
 
     const auto exactCandidate = [&](const Node& candidate, int length,
@@ -172,6 +243,12 @@ Genome ActionOptimizer::RunAlgorithm(const Player players[2], uint64_t seed, int
             for (int id = candidate.path; id != NoPath; id = paths[id].parent)
                 full[at--] = paths[id].action;
         }
+        const int moves = CursorMoves(full.data(), length);
+        const bool changed = candidate.changes > root.changes;
+        Genome& win = changed ? switched : best;
+        int& moveLimit = changed ? switchedMoves : bestMoves;
+        const int limit = changed ? switchedChanges : root.changes;
+        if (std::tie(candidate.resultPosition, candidate.changes, moves) >= std::tie(win.fitness, limit, moveLimit)) return;
         Player replay[2] = {players[0], players[1]};
         int cursor = 1;
         uint64_t state = 0;
@@ -186,20 +263,25 @@ Genome ActionOptimizer::RunAlgorithm(const Player players[2], uint64_t seed, int
         }
         const int count = result.position;
         const int played = static_cast<int>((state >> 12) & 0xfffff);
-        if (replay[1].hp != 0 || count != candidate.resultPosition
+        if (played != length || replay[0].hp <= 0 || replay[1].hp != 0 || count != candidate.resultPosition
             || cursor != candidate.rngPosition || state != candidate.state
             || fields(replay[0]) != fields(candidate.players[0])
             || fields(replay[1]) != fields(candidate.players[1])) return;
-        if (best.Initialized && count >= best.fitness) return;
-        best.Initialized = true;
-        best.AllyPlayer = replay[0];
-        best.EnemyPlayer = replay[1];
-        best.position = cursor; // Genome.position remains the RNG cursor.
-        best.state = state;
-        best.fitness = count;   // Only a fresh BattleResult row count ranks wins.
-        best.turn = played + 1;
-        best.processed = played;
-        std::copy(full.begin(), full.end(), std::begin(best.actions));
+        int changes = 0;
+        for (int i = 0; i < count; ++i)
+            changes += (result.actions[i] & BattleEmulator::ACTION_EQUIPMENT_CHANGED) != 0;
+        if (changes != candidate.changes || std::tie(count, changes, moves) >= std::tie(win.fitness, limit, moveLimit)) return;
+        if (changed) switchedChanges = changes;
+        moveLimit = moves;
+        win.Initialized = true;
+        win.AllyPlayer = replay[0];
+        win.EnemyPlayer = replay[1];
+        win.position = cursor; // Genome.position remains the RNG cursor.
+        win.state = state;
+        win.fitness = count;   // Only a fresh BattleResult row count ranks wins.
+        win.turn = played + 1;
+        win.processed = played;
+        std::copy(full.begin(), full.end(), std::begin(win.actions));
     };
 
     if (root.players[1].hp == 0) {
@@ -209,44 +291,51 @@ Genome ActionOptimizer::RunAlgorithm(const Player players[2], uint64_t seed, int
     if (root.players[0].hp <= 0 || prefixLength >= ActionCapacity) return best;
 
     std::vector<Path> paths;
-    std::vector<Node> beam, next;
-    std::vector<int> table;
-    std::vector<int> order;
-    std::vector<uint64_t> groupKeys;
-    std::vector<int> groupCounts;
+    std::vector<Node> beam;
+    Frontier next;
     uint64_t transitions = 0;
-    bool expired = false;
-    // A narrow first pass establishes an incumbent quickly; wider, differently
-    // ordered passes improve it under ONE shared wall-clock deadline.
-    for (int pass = 0; pass < 10 && !expired && Clock::now() < deadline; ++pass) {
-        const int widths[] = {128, 512, 2048, 4096, 8192, 16384, 32768, 32768};
-        const int width = widths[std::min(pass, 7)];
+    // Establish the unmodified weapon route first. Wider passes also use
+    // coarser HP/MP bands to explore different ways to reach critical rolls.
+    constexpr Pass passes[] = {
+        {128, 2, 1, 1, 35, 500}, {512, 2, 1, 1, 65, 800},
+        {2048, 3, 1, 1, 15, 200}, {4096, 4, 1, 1, 45, 1100},
+        {8192, 6, 1, 1, 35, 500}, {16384, 10, 1, 1, 65, 800},
+        {32768, 18, 1, 1, 15, 200}, {32768, 18, 1, 1, 45, 1100},
+        {16384, 10, 24, 8, 35, 1100, true}, {32768, 18, 16, 5, 45, 550, true},
+        {32768, 18, 1, 1, 65, 800, true}, {32768, 18, 1, 1, 35, 500, true},
+        {65536, 32, 12, 4, 18, 500, true}
+    };
+    for (const Pass& pass : passes) {
+        const int width = pass.width;
         beam.clear();
-        next.clear();
         paths.clear();
         beam.reserve(width);
-        next.reserve(width * 10);
         paths.reserve(width * 32);
-        size_t tableSize = 1;
-        while (tableSize < static_cast<size_t>(width * 32)) tableSize <<= 1;
-        table.resize(tableSize);
-        groupKeys.resize(tableSize);
-        groupCounts.resize(tableSize);
+        next.nodes.reserve(width * 2);
         beam.push_back(root);
 
         for (int depth = prefixLength; depth < ActionCapacity && !beam.empty(); ++depth) {
-            if (Clock::now() >= deadline) { expired = true; break; }
-            next.clear();
-            std::fill(table.begin(), table.end(), -1);
+            if (Clock::now() >= deadline) return winner();
+            next.reset();
             for (const Node& current : beam) {
-                // Every subsequent living-battle turn adds at least one row.
-                if (best.Initialized && current.resultPosition + 1 >= best.fitness) continue;
-                int possible[10];
-                const int n = candidateActions(current.players[0], possible);
+                if (current.resultPosition + 1 > best.fitness) continue;
+                // Living turns log 3/2 rows alternately. Without an active
+                // Star, one turn gives at most one hit (including a counter
+                // on activation). Crackle is bounded by 57 * 2.
+                const bool lastTurn = current.resultPosition + 2 + ((depth + 1) & 1) >= best.fitness;
+                const bool star = current.players[0].acrobaticStar;
+                if (lastTurn && !star && current.players[1].hp > std::max(114, players[0].atk * 105 / 100)) continue;
+                int possible[11];
+                const int n = candidateActions(current.players[0], possible, pass.equipment && current.changes < 4);
+                int starCursor = -1;
+                bool lethal = false;
                 for (int a = 0; a < n; ++a) {
-                    if ((++transitions & 255) == 0 && Clock::now() >= deadline) {
-                        expired = true;
-                        break;
+                    if ((++transitions & 255) == 0 && Clock::now() >= deadline) return winner();
+                    if (lethal && possible[a] != BattleEmulator::DEFENCE) continue;
+                    if (lastTurn && !star && a > 0) {
+                        const int id = possible[a] & 0xffff;
+                        if (id != BattleEmulator::CRACKLE && id != BattleEmulator::CRACK_ALLY
+                            && id != BattleEmulator::WOOSH_ALLY && id != BattleEmulator::ACROBATIC_STAR) continue;
                     }
                     Node child = current;
                     child.action = possible[a];
@@ -260,67 +349,45 @@ Genome ActionOptimizer::RunAlgorithm(const Player players[2], uint64_t seed, int
                     bool insufficientMP = child.players[0].mp < 0;
                     for (int r = 0; r < log.position; ++r)
                         insufficientMP = insufficientMP || log.amp[r] < 0;
-                    if (insufficientMP) continue;
+                    if (a == 0 && child.players[0].hp == 0 && !log.initiative[0]) lethal = true;
+                    if (insufficientMP || child.players[0].hp <= 0) continue;
+                    // The dummy hit on Star consumes two fewer rolls unarmed
+                    // against Buff. Ignore identical rolls and conservatively
+                    // exclude any zero-damage physical that could be a counter.
+                    if (child.action == BattleEmulator::ACROBATIC_STAR) starCursor = child.rngPosition;
+                    if (child.action & BattleEmulator::ACTION_BARE_HANDS) {
+                        if (starCursor == child.rngPosition) continue;
+                        bool counter = false;
+                        for (int i = 0; i < log.position; ++i)
+                            if ((log.actions[i] & 0xffff) == BattleEmulator::ATTACK_ENEMY && !log.damages[i]) counter = true;
+                        if (counter) continue;
+                    }
+                    child.changes += child.players[0].defaultATK != current.players[0].defaultATK;
                     if (child.players[1].hp == 0) {
-                        if (!best.Initialized || child.resultPosition < best.fitness)
+                        if (child.resultPosition <= best.fitness)
                             exactCandidate(child, depth + 1, paths);
+                        if (!star && a == 0) break;
                         continue;
                     }
-                    if (child.players[0].hp <= 0) continue;
-                    if (best.Initialized && child.resultPosition + 1 >= best.fitness) continue;
-                    child.hash = stateHash(child);
-                    child.score = score(child, pass);
-                    size_t slot = child.hash & (tableSize - 1);
-                    while (table[slot] != -1) {
-                        Node& other = next[table[slot]];
-                        if (child.hash == other.hash && sameState(child, other)) break;
-                        slot = (slot + 1) & (tableSize - 1);
-                    }
-                    if (table[slot] == -1) {
-                        table[slot] = static_cast<int>(next.size());
-                        next.push_back(child);
-                    } else if (child.resultPosition < next[table[slot]].resultPosition) {
-                        next[table[slot]] = child;
-                    }
+                    if (child.resultPosition + 1 > best.fitness) continue;
+                    next.offer(child, pass);
                 }
-                if (expired) break;
             }
-            if (expired) break;
-            const auto better = [&](int ai, int bi) {
-                const Node& a = next[ai];
-                const Node& b = next[bi];
-                if (a.score != b.score) return a.score < b.score;
-                if (a.resultPosition != b.resultPosition) return a.resultPosition < b.resultPosition;
-                return a.hash < b.hash;
-            };
-            order.resize(next.size());
-            std::iota(order.begin(), order.end(), 0);
-            std::sort(order.begin(), order.end(), better);
-            std::fill(groupKeys.begin(), groupKeys.end(), 0);
+            auto& order = next.order;
+            if (order.size() > size_t(width)) {
+                std::nth_element(order.begin(), order.begin() + width, order.end());
+                order.resize(width);
+            }
             beam.clear();
-            const int perGroup = 2 + width / 2048;
-            for (int index : order) {
-                Node& node = next[index];
-                const uint64_t key = 1 + static_cast<uint64_t>(node.rngPosition)
-                    + ((node.state & 0xfff) << 13)
-                    + (uint64_t(node.players[0].specialCharge) << 25)
-                    + (uint64_t(node.players[0].acrobaticStar) << 26);
-                size_t slot = (key * 0x9e3779b97f4a7c15ULL >> 32) & (tableSize - 1);
-                while (groupKeys[slot] && groupKeys[slot] != key) slot = (slot + 1) & (tableSize - 1);
-                if (!groupKeys[slot]) {
-                    groupKeys[slot] = key;
-                    groupCounts[slot] = 0;
-                }
-                if (groupCounts[slot] >= perGroup) continue;
-                ++groupCounts[slot];
+            for (const Rank& r : order) {
+                Node& node = next.nodes[r.index];
                 paths.push_back({node.path, node.action});
                 node.path = static_cast<int>(paths.size()) - 1;
                 beam.push_back(node);
-                if (beam.size() == static_cast<size_t>(width)) break;
             }
         }
     }
-    return best;
+    return winner();
 }
 
 void ActionOptimizer::updateCompromiseScore(Genome&) {}

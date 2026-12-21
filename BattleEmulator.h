@@ -92,6 +92,8 @@ public:
     static constexpr int MIRACLE_SLASH = 54; //ミラクルソード
     static constexpr int SPECIAL_ANTIDOTE = 55; //特毒消し草
     static constexpr int ACROBATIC_STAR = 56; //アクロバットスター
+    static constexpr int ACTION_BARE_HANDS = 1 << 16;
+    static constexpr int ACTION_EQUIPMENT_CHANGED = 1 << 17;
     static constexpr int CRACKLE = 57; //ヒャダルコ
     static constexpr int WOOSH_ALLY = 58; //バギ
     static constexpr int DRAGON_SLASH = 59; //ドラゴン切り
@@ -150,9 +152,11 @@ private:
 
     static int FUN_0207564c(int *position, int atk, int def);
 
-    static int FUN_021e8458_typeC(int *position, double min, double max, double base);
+    template<int Min, int Max, int Base>
+    static int FUN_021e8458_typeC(int *position);
 
-    static int FUN_021e8458_typeD(int *position, double difference, double base);
+    template<int Difference>
+    static int FUN_021e8458_typeD(int *position, float base);
 
     static int callAttackFun(int32_t Id, int *position, Player *players, int attacker, int defender,
                              uint64_t *NowState);
