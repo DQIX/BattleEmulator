@@ -1788,7 +1788,7 @@ async function runSearch() {
     if (base && preciseTimeUnits === base.timeUnits) referenceSeed = base.referenceSeed;
     let phase = null;
     if (ui.phaseMode.checked) {
-        phase = referenceSeed === null ? INITIAL_PHASE : {center32: seedPhase32(referenceSeed), radius: 16n};
+        phase = referenceSeed === null ? INITIAL_PHASE : {center32: seedPhase32(referenceSeed), radius: 24n};
     }
     const fallback = ui.phaseFallback.checked;
     const ranges = splitRange(start < 1n ? 1n : start, end, threads);
