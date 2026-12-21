@@ -82,6 +82,7 @@ const state = {
     emulators: [],
     active: null,
     running: false,
+    pendingSearch: null,
     lang: document.documentElement.dataset.lang || "ja",
     theme: document.documentElement.dataset.theme || "lightSepia",
     emulatorStatusKey: "idle",
@@ -1747,13 +1748,17 @@ async function scanSeedRanges(clients, ranges, moduleKey, phase) {
     return {totalFound, foundSeed, foundIndex, bestSpeed};
 }
 
-async function runSearch() {
-    if (state.running || !state.active) {
+async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {}) {
+    if (!state.active) {
+        return;
+    }
+    if (state.running) {
+        // Keep only the latest request, without including the next half-typed action.
+        state.pendingSearch = {rawInput, seedOnly};
         return;
     }
 
     const threads = Math.max(1, Math.min(32, parseIntValue(ui.threads) || 4));
-    const rawInput = ui.actionInput.value;
     const input = rawInput.trim();
     if (!input) {
         appendLog("input is empty");
@@ -1866,6 +1871,7 @@ async function runSearch() {
         appendLog(`${phase ? "estimated" : "found"} seed ${foundSeed}, phase ${ui.seedPhase.textContent}`);
         // Persist before requesting tactics: that worker can fail or be interrupted.
         recordSeedMemo(seed, matchType, parsed, input, preciseTimeUnits, timerSample?.autoTimerInternalSec);
+        if (seedOnly) return;
 
         clients.forEach((client, index) => {
             if (index !== foundIndex) {
@@ -1925,6 +1931,11 @@ async function runSearch() {
         ui.runButton.disabled = false;
         updatePhaseOptions();
         updateAutoTimerButtons();
+        const pending = state.pendingSearch;
+        state.pendingSearch = null;
+        if (pending && ui.actionInput.value.startsWith(pending.rawInput)) {
+            runSearch(pending);
+        }
     }
 }
 
@@ -2253,16 +2264,22 @@ ui.actionInput.addEventListener("compositionstart", () => {
     composing = true;
 });
 
-ui.actionInput.addEventListener("compositionend", () => {
-    composing = false;
+function handleActionInput(event) {
     ui.actionInput.value = normalizeActionInput(ui.actionInput.value);
     restoreAutoTimerFractionForInput(ui.actionInput.value);
+    if (normalizeActionInput(event.data || "").includes(" ") && !parseInput(ui.actionInput.value).error) {
+        runSearch({seedOnly: true});
+    }
+}
+
+ui.actionInput.addEventListener("compositionend", (event) => {
+    composing = false;
+    handleActionInput(event);
 });
 
-ui.actionInput.addEventListener("input", () => {
-    if (composing) return;
-    ui.actionInput.value = normalizeActionInput(ui.actionInput.value);
-    restoreAutoTimerFractionForInput(ui.actionInput.value);
+ui.actionInput.addEventListener("input", (event) => {
+    if (composing || event.isComposing) return;
+    handleActionInput(event);
 });
 
 // テキスト選択は許可したまま、テキストのD&D（ドラッグで文字が移動/外部へD&D/ドロップで置換）だけ無効化する
