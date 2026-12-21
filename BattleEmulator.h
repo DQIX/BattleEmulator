@@ -116,6 +116,11 @@ public:
     static constexpr int MANAZASHI = 76;
     static constexpr int HP_HOOVER = 77;
 
+    static constexpr int ACTION_BARE_HANDS = 1 << 16;
+    static constexpr int ACTION_EQUIPMENT_CHANGED = 1 << 17; // BattleResult only
+    static constexpr int EQUIPPED_ATK = 61;
+    static constexpr int BARE_HANDS_ATK = 32;
+
     static void ResetTurnProcessed();
 
     static int getTurnProcessed();
@@ -149,9 +154,11 @@ private:
 
     static int FUN_0207564c(int *position, int atk, int def);
 
-    static int FUN_021e8458_typeC(int *position, double min, double max, double base);
+    template<int Min, int Max, int Base>
+    static int FUN_021e8458_typeC(int *position);
 
-    static int FUN_021e8458_typeD(int *position, double difference, double base);
+    template<int Difference>
+    static int FUN_021e8458_typeD(int *position, float base);
 
     static int callAttackFun(int32_t Id, int *position, Player *players, int attacker, int defender,
                              uint64_t *NowState);
