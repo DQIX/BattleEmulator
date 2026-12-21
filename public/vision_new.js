@@ -241,12 +241,44 @@ const VisionNew = (() => {
         for (let y=0; y<12; y++) for (let x=0; x<w; x++) cols[x] |= bits[(y+y0)*w+x] << y;
         return cols;
     }
+    // Fitted on both recordings by tools/learn-vision-ink.py. Three 3x3
+    // kernels (brightness, chroma, within-dot diagonal gradient), then bias.
+    // The shadow is strong evidence unless the next stroke covers it.
+    const burudogaInk = [
+        [11.657,0.428,-5.951,0.699,51.909,3.916,-10.802,1.66,-32.176,
+         3.286,-0.205,2.981,-0.981,-11.15,-9.169,1.641,-7.574,-12.385,
+         3.284,-9.089,-9.759,-6.746,2.844,9.333,-5.471,16.225,-13.335,-5913.729],
+        [8.497,-15.349,-10.883,-9.999,85.768,-9.714,-5.536,-14.068,-9.91,
+         4.061,-5.624,6.334,1.94,-18.484,-2.099,8.158,-3.428,2.546,
+         1.137,-18.622,1.177,-6.716,22.883,6.641,-0.512,-5.527,-19.882,-4700.892]
+    ];
+    function classifyInk(gray, chroma, slope, w, filters, light) {
+        const cols = new Uint16Array(w-1);
+        for (let x=w-2; x>=0; x--) {
+            for (let y=1; y<12; y++) {
+                const f = filters[(cols[x+1] >> (y+1)) & 1];
+                let score = f[27] - (light-180)*f[4], j = 0;
+                for (let dy=-1; dy<=1; dy++) for (let dx=-1; dx<=1; dx++, j++) {
+                    const i = (y+dy)*w + Math.max(0,x+dx);
+                    score += gray[i]*f[j] + chroma[i]*f[j+9] + slope[i]*f[j+18];
+                }
+                if (score > 0) cols[x] |= 1<<y;
+            }
+        }
+        return cols;
+    }
     // Battle text casts a one-cell shadow down and right. Keep a border for
     // that shadow, including the last stroke of the last character.
     function sample(pixels, channels, row, opts={}) {
         const w = width+1, h = 13;
-        const gray = new Float32Array(w*h), means = new Float32Array(w);
-        const hist = new Uint16Array(256);
+        const scene = opts.scene;
+        const dim = scene && (opts.dim ?? (backgroundLevel(pixels,channels)<scene[1]));
+        // On Hexagoon's lit floor the cyan tiles can be brighter than the
+        // compressed white strokes. Keep their colour separate from the shadow.
+        const filters = scene === battleThresholds.burudoga && !dim ? burudogaInk : null;
+        const gray = new Float32Array(w*h);
+        const chroma = filters && new Float32Array(w*h), slope = filters && new Float32Array(w*h);
+        const means = !filters && new Float32Array(w), hist = !filters && new Uint16Array(256);
         const x0 = 22*pitch - crop.x + (opts.dx ?? -.25);
         const y0 = (154+18*row)*pitch - crop.y + (opts.dy ?? 0);
         for (let y=0; y<h; y++) {
@@ -254,14 +286,22 @@ const VisionNew = (() => {
             for (let x=0; x<w; x++) {
                 const sx = Math.floor(x0 + (x+.5)*pitch - .5);
                 const i = (sy*crop.w+sx)*channels, k = i+crop.w*channels;
-                let sum = 0;
-                for (let c=0; c<3; c++) sum += pixels[i+c]+pixels[i+channels+c]+pixels[k+c]+pixels[k+channels+c];
-                const level = sum/12;
+                const r = pixels[i]+pixels[i+channels]+pixels[k]+pixels[k+channels];
+                const g = pixels[i+1]+pixels[i+channels+1]+pixels[k+1]+pixels[k+channels+1];
+                const b = pixels[i+2]+pixels[i+channels+2]+pixels[k+2]+pixels[k+channels+2];
+                const level = (r+g+b)/12;
                 gray[y*w+x] = level;
-                means[x] += level/h;
-                hist[Math.round(level)]++;
+                if (filters) {
+                    chroma[y*w+x] = (Math.max(r,g,b)-Math.min(r,g,b))/4;
+                    const end = k+channels;
+                    slope[y*w+x] = (pixels[i]+pixels[i+1]+pixels[i+2]-pixels[end]-pixels[end+1]-pixels[end+2])/3;
+                } else {
+                    means[x] += level/h;
+                    hist[Math.round(level)]++;
+                }
             }
         }
+        if (filters) return classifyInk(gray, chroma, slope, w, filters, opts.light ?? 180);
         // Estimate the tonal range independently for each line and frame.
         // Trim the tails so a few highlights or dark specks don't set the scale.
         let lo=0, hi=255, n=0;
@@ -269,8 +309,6 @@ const VisionNew = (() => {
         n=0;
         while (hi>0 && (n+=hist[hi]) < w*h*.009) hi--;
         const range = hi-lo, drop = Math.max(25,.34*range);
-        const scene = opts.scene;
-        const dim = scene && (opts.dim ?? (backgroundLevel(pixels,channels)<scene[1]));
         const bias = ((opts.light ?? 180)-180)/255;
         const cutRatio = (scene ? scene[dim ? 4 : 2] : .55) + bias;
         const overlapRatio = (scene ? scene[dim ? 5 : 3] : .51) + bias;
@@ -691,6 +729,7 @@ const VisionNew = (() => {
  "神": "010010120322032200022210133232033220",
  "突": "020101021202031220132310022211031202",
  "糸": "000101020311112300002222021200000212",
+ "落": "010101022111130132023232132232021032",
  "虫": "012201020202020202132323020202022322",
  "計": "010000222223221223011000123222002000",
  "身": "000011033322222222022231022222022322",
@@ -756,6 +795,7 @@ const VisionNew = (() => {
     // VisionNew.registerBoss(branch, {
     //     emulatorId, bossName,                // optional variant and OCR name hint
     //     turnActions: {enemyOdd, enemyEven, ally},
+    //     actionFor(text) { ... },          // optional pure ID for two-frame agreement
     //     actions: {[id]: {names: {ja, en}, ally, damage}}, // false, true or 'total'
     //     setup({register, contains, submit, guard, getBattleState}) {
     //         register(contains(phrase, id));  // setup runs again on reset
@@ -778,6 +818,51 @@ const VisionNew = (() => {
         const variants = bosses.get(emulator?.branch);
         return variants?.get(emulator?.id) || variants?.get('') || null;
     }
+
+    // OCR IDs are local to this battle. Only the command sent to the v9
+    // emulator uses its ATTACK_ENEMY=1 / ATTACK_ALLY=25 numbering.
+    registerBoss('burudoga_v9_new_arugo', {
+        bossName: 'ブルドーガ',
+        turnActions: {enemyOdd:1, enemyEven:1, ally:1},
+        actions: {
+            1:   {names:{ja:'攻撃（あ）', en:'Attack (ally)'}, ally:true, damage:true, commandId:25},
+            25:  {names:{ja:'攻撃（ブルドーガ）', en:'Attack (Hexagoon)'}, ally:false, damage:true, commandId:1},
+            150: {names:{ja:'ガレキ', en:'Rubble'}, ally:false, damage:true},
+            23:  {names:{ja:'やくそう', en:'Medicinal herb'}, ally:true, damage:false},
+            53:  {names:{ja:'にげる', en:'Flee'}, ally:true, damage:false},
+            151: {names:{ja:'せいすい', en:'Holy water'}, ally:true, damage:true}
+        },
+        // Confirm the action, not every character in the surrounding text.
+        // A name alone also appears on damage lines; require an attack cue.
+        actionFor(str) {
+            if (str.includes('ガレキ')) return 150;
+            if (str.includes('やくそう')) return 23;
+            if (str.includes('にげ')) return 53;
+            if (str.includes('せいすい')) return 151;
+            if (!str.includes('こう')) return null;
+            const ally = str.includes('あの');
+            const enemy = str.includes('ブル');
+            return ally === enemy ? null : ally ? 1 : 25;
+        },
+        setup({register, submit, guard}) {
+            register(str => {
+                const id = this.actionFor(str);
+                if (id != null) submit(id);
+                else if (str.includes('ひらりと')) guard('mikawasi.png');
+            });
+        },
+        encode(history, h, m, s) {
+            const enemy = [], ally = [], damages = [];
+            for (const {actionId, damage} of history) {
+                const action = this.actions[actionId];
+                // Never shift later damage values into an unread slot.
+                if (!action || (action.damage && (!Number.isInteger(damage) || damage < 0))) break;
+                (action.ally ? ally : enemy).push(action.commandId ?? actionId);
+                if (action.damage) damages.push(damage);
+            }
+            return `${h} ${m} ${s} ${enemy.join(' ')}-${ally.join(' ')}-${damages.join(' ')}-`;
+        }
+    });
 
     // Standalone reader examples; neither is registered for the GUI.
     function bilyouma({register, contains, submit}, guard) {
@@ -869,16 +954,17 @@ const VisionNew = (() => {
             if (mode === 'bilyouma' && text.includes('病魔') && !text.includes(bossName)) text = '';
             matches = {...templateMatches};
             candidate = legacy ? pickErugiosuCandidate(templateMatches) : null;
-            const stable = time > lastTime && time-lastTime <= .35 && text === previous;
+            const key = profile?.actionFor?.(text) ?? text;
+            const stable = time > lastTime && time-lastTime <= .35 && key === previous;
             if (time !== lastTime) {
                 lastTime = time;
-                previous = text;
+                previous = key;
             }
             const damage = numeric(rows,time);
             if (!legacy && (damage || (stable && !text && time-lastActionAt > .5))) lastAction = null;
-            if (stable && text && text === shown && lastAction != null) lastActionAt = time;
-            if (stable && text !== shown) {
-                shown = text;
+            if (stable && text && key === shown && lastAction != null) lastActionAt = time;
+            if (stable && key !== shown) {
+                shown = key;
                 if (text && !candidate) {
                     registry.dispatch(text);
                     if (legacy) {
