@@ -784,6 +784,10 @@ h2 {
   letter-spacing: 0.2px;
 }
 
+.vision-matches[hidden] {
+  display: none;
+}
+
 .vision-matches {
   display: grid;
   gap: 10px;

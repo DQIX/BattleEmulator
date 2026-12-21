@@ -657,6 +657,7 @@ function selectBattleEmulator(selector) {
 }
 
 window.selectVisionBattleEmulator = selectBattleEmulator;
+window.getVisionBattleEmulator = () => state.active;
 
 function applyUrlOverrides(applyEmu) {
     const overrides = state.urlOverrides;
@@ -1569,7 +1570,9 @@ function setActiveEmulator(index) {
     if (!emulator) {
         return;
     }
+    const changed = state.active !== emulator;
     state.active = emulator;
+    if (changed) window.dispatchEvent(new Event("vision-emulator-change"));
     ui.emulatorMeta.textContent = `${emulator.branch} :: ${emulator.module}`;
     appendLog(`selected emulator ${emulator.label}`);
     if (state.preload) {

@@ -65,7 +65,7 @@
                         title: "DQ9 Battle Emulator",
                         subtitle: "WebAssembly seed console for RTA analysis",
                         visionTitle: "Vision Console",
-                        visionSubtitle: "WebGPU template matching for OBS camera feeds",
+                        visionSubtitle: "OBS camera recognition with WebGPU templates and battle message OCR",
                         visionStatusIdle: "idle",
                         visionStatusReady: "ready",
                         visionStatusWatching: "watching",
@@ -277,7 +277,7 @@
                         title: "DQ9 Battle Emulator",
                         subtitle: "RTA向けWebAssemblyシードコンソール",
                         visionTitle: "映像認識コンソール",
-                        visionSubtitle: "OBSカメラ向けのWebGPUテンプレートマッチング",
+                        visionSubtitle: "OBSカメラの映像をテンプレートと戦闘メッセージの文字認識で判定",
                         visionStatusIdle: "待機",
                         visionStatusReady: "準備完了",
                         visionStatusWatching: "認識中",
@@ -620,7 +620,7 @@
             <div class="panel-header">
                 <div>
                     <h2 data-i18n="visionTitle">Vision Console</h2>
-                    <div class="hint" data-i18n="visionSubtitle">WebGPU template matching for OBS camera feeds</div>
+                    <div class="hint" data-i18n="visionSubtitle">OBS camera recognition with WebGPU templates and battle message OCR</div>
                 </div>
                 <span id="visionStatus" class="chip" data-i18n="visionStatusIdle">idle</span>
             </div>
@@ -675,6 +675,7 @@
                             <span data-i18n="visionMatches">Current Matches</span>
                             <span id="visionEngine" class="chip chip-muted">WebGPU</span>
                         </div>
+                        <output id="visionMessageText" class="vision-match-name" hidden>-</output>
                         <div id="visionMatches" class="vision-matches">
                             <div class="vision-match-card" data-slot="main">
                                 <div class="vision-match-label">main</div>
@@ -1307,6 +1308,7 @@
 <script src="app.js" defer></script>
 <script src="white-screen-timer.js" defer></script>
 <script src="bgm-timer.js" defer></script>
+<script src="vision_new.js" defer></script>
 <script src="vision.js" defer></script>
 </body>
 </html>

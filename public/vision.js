@@ -40,6 +40,8 @@
         numberWhiteDebugCopy: document.getElementById("visionNumberWhiteDebugCopy"),
         imageDebugToggle: document.getElementById("visionImageDebugToggle"),
         imageDebugMount: document.getElementById("visionImageDebugMount"),
+        matchGrid: document.getElementById("visionMatches"),
+        messageText: document.getElementById("visionMessageText"),
         matches: Array.from(document.querySelectorAll("#visionMatches .vision-match-card")),
         copyMarkdown: document.getElementById("visionCopyMarkdown"),
         copyCsv: document.getElementById("visionCopyCsv")
@@ -529,6 +531,10 @@
     }
 
     const LEGACY_VISION_MODE_DEFINITIONS = Object.freeze({
+        ocr: Object.freeze({
+            id: "ocr",
+            names: {ja: "文字認識（OCR）", en: "Battle text (OCR)"}
+        }),
         ganasadai: Object.freeze({
             id: "ganasadai",
             turnActions: Object.freeze({
@@ -573,6 +579,8 @@
         loopToken: 0,
         detached: false,
         matcher: null,
+        reader: null,
+        templateRate: null,
         templatesBySlot: new Map(),
         lastFrameAt: 0,
         lastFpsAt: 0,
@@ -652,7 +660,7 @@
     }
 
     function resolveModeTurnActions(mode) {
-        return normalizeTurnActions(mode?.turnActions);
+        return normalizeTurnActions(mode?.turnActions, state.reader?.profile?.turnActions);
     }
 
     function getActiveThresholds() {
@@ -969,7 +977,7 @@
             const [h, m, s] = getBattleStartTime();
             const command = buildConsoleCommand(snapshot.history, h, m, s);
             const payload = {
-                emulator: activeMode?.battleEmulator || null,
+                emulator: state.reader ? window.getVisionBattleEmulator?.() : activeMode?.battleEmulator || null,
                 visionMode: activeMode?.id || "identify",
                 sentAt: new Date().toISOString(),
                 currentTurn: snapshot.currentTurn,
@@ -2504,12 +2512,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         renderVisionImageDebugCrops();
     }
 
+    function getActionDefinition(actionId) {
+        return state.reader ? state.reader.profile?.actions[actionId] : ACTIONS_BY_ID[actionId];
+    }
+
     function getActionLabel(actionId) {
-        const action = ACTIONS_BY_ID[actionId];
+        const action = getActionDefinition(actionId);
         if (!action) {
             return `#${actionId}`;
         }
-        return action.names[state.lang] || action.names.ja || action.names.en;
+        return action.names?.[state.lang] || action.names?.ja || action.names?.en || `#${actionId}`;
     }
 
     function setStatus(key) {
@@ -2547,7 +2559,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             state.lastFrameAt = 0;
             state.lastFpsAt = 0;
             state.processedFrames = 0;
-            setStatus(state.matcherKind === "webgpu" ? "visionStatusWatching" : "visionStatusFallback");
+            setStatus(state.reader || state.matcherKind === "webgpu" ? "visionStatusWatching" : "visionStatusFallback");
             startLoop();
         }
         updateDetachButton();
@@ -2602,7 +2614,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         };
     }
 
-    function updateMatchCards(matches) {
+    function updateMatchCards(matches, text = "") {
+        if (state.reader) {
+            ui.messageText.textContent = text || "-";
+            return;
+        }
         ui.matches.forEach((card) => {
             const slot = card.dataset.slot;
             const match = matches[slot] || emptyMatch(slot);
@@ -2647,7 +2663,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 overlayContext.fillText(valueLabel, config.x + 5, valueLabelY);
 
                 // 桁ごと：実際の検出位置（positions[i]）をオレンジ枠で囲む
-                reading.digits.forEach((digit, index) => {
+                reading.digits?.forEach((digit, index) => {
                     if (digit === -1) return;
                     const pos = reading.positions ? reading.positions[index] : null;
                     if (!pos) return;
@@ -2673,6 +2689,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     overlayContext.fillText(digitLabel, bx + 4, labelY);
                 });
             }
+        }
+
+        if (state.reader) {
+            const {x, y, w, h} = VisionNew.crop;
+            overlayContext.strokeStyle = "rgba(230, 230, 230, 0.72)";
+            overlayContext.strokeRect(x, y, w, h);
+            return;
         }
 
         // --- テンプレートマッチング枠（既存） ---
@@ -2983,10 +3006,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     function getScaledFpsTarget() {
         const parsed = Number.parseInt(ui.inspectRate.value, 10);
-        if (!Number.isFinite(parsed)) {
-            return 3;
-        }
-        return Math.min(12, Math.max(1, parsed));
+        return Math.min(12, Math.max(Number(ui.inspectRate.min), Number.isFinite(parsed) ? parsed : 3));
     }
 
     function updateFps(now) {
@@ -3392,6 +3412,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     function resetConsoleState() {
+        state.reader?.reset();
+        if (state.reader) ui.messageText.textContent = "-";
         cancelDamageEdit();
         state.history = [];
         state.turnIndex = 1;
@@ -3470,6 +3492,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         state.templatesBySlot = await loadTemplates(state.matcher, mode, state.assetPack);
     }
 
+    function getOcrBattleState() {
+        return {
+            turn: state.turnIndex,
+            slot: state.actionIndex + 1,
+            history: state.history.map(entry => ({...entry}))
+        };
+    }
+
+    function updateEngineLabel() {
+        if (!state.reader) {
+            ui.engine.textContent = state.matcherKind === "cpu" ? "CPU" : "WebGPU";
+            return;
+        }
+        ui.engine.textContent = state.reader.profile ? "OCR" :
+            (state.lang === "ja" ? "OCR・ルール未登録（表示のみ）" : "OCR · preview only (no rules)");
+    }
+
     async function setVisionMode(modeId, options = {}) {
         const {
             reset = true,
@@ -3482,6 +3521,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         state.modeId = nextMode.id;
         state.activeMode = nextMode;
+        state.reader = nextMode.id === "ocr"
+            ? VisionNew.createBattleReader(window.getVisionBattleEmulator?.(), getOcrBattleState) : null;
+        updateEngineLabel();
+        ui.matchGrid.hidden = Boolean(state.reader);
+        ui.messageText.hidden = !state.reader;
+        // Two distinct frames within 350 ms are required even on brief messages.
+        ui.inspectRate.min = state.reader ? "10" : "1";
+        if (state.reader) {
+            state.templateRate ??= ui.inspectRate.value;
+            ui.inspectRate.value = String(getScaledFpsTarget());
+        } else if (state.templateRate != null) {
+            ui.inspectRate.value = state.templateRate;
+            state.templateRate = null;
+        }
         state.activeThresholds = resolveModeThresholds(nextMode);
         state.activeMatchRois = resolveModeMatchRois(nextMode);
         state.activeRecognizedCrops = resolveModeRecognizedCrops(nextMode);
@@ -3526,7 +3579,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     function maybeReturnToIdentifyMode(matches) {
         const mode = getActiveMode();
-        if (!mode || mode.id === "identify") {
+        if (!mode || mode.id === "identify" || state.reader) {
             return false;
         }
 
@@ -3554,11 +3607,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     function canEditHistoryDamage(slot) {
-        const action = ACTIONS_BY_ID[slot.actionId];
+        const action = getActionDefinition(slot.actionId);
         return Boolean(
             action?.damage &&
             typeof slot.damage === "number" &&
-            slot.damage >= 0 &&
+            (slot.damage >= 0 || state.reader) &&
             Number.isInteger(slot.sourceTurn) &&
             Number.isInteger(slot.sourceSlot)
         );
@@ -3659,7 +3712,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         const turn = edit.turn;
         const slot = edit.slot;
         const entry = state.history.find((item) => item.turn === turn && item.slot === slot);
-        if (!entry || !ACTIONS_BY_ID[entry.actionId]?.damage || entry.damage < 0) {
+        if (!entry || !getActionDefinition(entry.actionId)?.damage || (entry.damage < 0 && !state.reader)) {
             flashDamageEditDeniedCursor();
             input.value = edit.originalValue;
             return;
@@ -3802,7 +3855,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             return;
         }
         if (ui.applyFormatButton) {
-            ui.applyFormatButton.disabled = false;
+            ui.applyFormatButton.disabled = Boolean(state.reader && !state.reader.profile?.encode);
         }
         ui.historyEmpty.hidden = true;
         ui.historyScroll.hidden = false;
@@ -3875,6 +3928,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             [h, m, s] = getBattleStartTime();
         }
         const modeId = getActiveMode()?.id;
+        if (state.reader) {
+            return state.reader.profile?.encode?.(historyEntries, h, m, s) || "";
+        }
         if (modeId === "erugiosu") {
             return encodeDefaultBattleActionFormat(historyEntries, h, m, s);
         }
@@ -3941,6 +3997,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 
     function getDamageChannel(actionId) {
+        if (state.reader) {
+            const damage = getActionDefinition(actionId)?.damage;
+            return damage === "total" ? 2 : damage ? 1 : 0;
+        }
         if (actionId === ACTION_IDS.MULTISLASH || actionId === ACTION_IDS.MULTITHRUST_ENEMY || actionId === ACTION_IDS.ULTRA_HIGH_SPEED_COMBO || actionId === ACTION_IDS.MULTITHRUST || actionId === ACTION_IDS.SCEPTER_BALL) {
             return 2;
         }
@@ -3999,6 +4059,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     function applyResolvedDamageEffects(turn, slotIndex, damage) {
+        if (state.reader) return; // Template action IDs have no meaning in an OCR profile.
         // C#のUpdateDamage内の処理を移植:
         // 攻撃系ダメージ確定時、Act3(slotIndex==2)またはActionTaken済みならSleepingを解除
         if (damage > 0 && state.sleeping) {
@@ -4065,6 +4126,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         const candidateLargestDamage = (needsLargestDamage || confirmingLargestDamage)
             ? pickLargestDamageValue(candidateDamage1, candidateDamage2)
             : -1;
+
+        if (state.reader) {
+            // The reader already confirmed the number. Do not apply template
+            // retries or let a single hit overwrite a pending total.
+            if (!needsDamage1) return false;
+            const value = needsDamage2 ? candidateDamage2 : candidateDamage1;
+            const guarded = ["guard.png", "miss.png", "miss2.png", "mikawasi.png"].includes(main.file);
+            if (value < 0 && !guarded) return false;
+            const ref = state.pendingDamage1;
+            clearPendingDamageConfirmation("damage1");
+            clearPendingDamageConfirmation("damage2");
+            resolvePendingDamage(ref, guarded ? 0 : value);
+            return false;
+        }
 
         // maybeCritical: critical.png検出時に攻撃(敵)→痛恨(6)に上書き
         if (state.maybeCritical !== -1) {
@@ -4209,7 +4284,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             return;
         }
 
-        if (candidate.actionId === state.preAction) {
+        // Registry candidates are edges, not per-frame template matches.
+        if (!state.reader && candidate.actionId === state.preAction) {
             // 同一アクション検知中はタイマーをリセットしない
             // → nullが3秒続いたときだけpreActionがクリアされる
             // C#: action==preActionのとき ActionIndex==0ならActionTakenリセット
@@ -4234,6 +4310,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         state.pendingDamage1ConfirmUntil = 0;
         state.pendingDamage2ConfirmUntil = 0;
 
+        if (!state.reader) applyTemplateActionEffects(candidate, pendingSlotRef);
+        appendHistoryAction(candidate, damageChannel);
+    }
+
+    function applyTemplateActionEffects(candidate, pendingSlotRef) {
         // maybeCritical: 攻撃(敵)のとき記録
         if (candidate.actionId === ACTION_IDS.ATTACK_ENEMY || candidate.maybeCritical === true) {
             state.maybeCritical = pendingSlotRef;
@@ -4298,7 +4379,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (setsActionTaken.includes(candidate.actionId)) {
             state.actionTaken = true;
         }
+    }
 
+    function appendHistoryAction(candidate, damageChannel) {
         normalizeDisplayPointer();
         const entry = {
             turn: state.turnIndex,
@@ -4313,7 +4396,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         state.history.push(entry);
         advanceDisplayPointer();
 
-        if (state.actionIndex === 2) {
+        const limit = state.reader ? getTurnActionLimit(state.displayTurnActions, state.turnIndex) : 3;
+        if (state.actionIndex + 1 >= limit) {
             state.actionIndex = 0;
             state.turnIndex += 1;
             state.actionTaken = false;
@@ -4678,10 +4762,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             await ensureVisionAssetPackLoaded();
             if (!state.matcher) {
                 state.matcher = await createMatcher({
-                    warnOnCpuFallback: true,
+                    warnOnCpuFallback: !state.reader,
                     onWebGpuLost: recoverWebGpuMatcher
                 });
             }
+            state.reader?.reset();
+            updateEngineLabel();
             state.templatesBySlot = await loadTemplates(state.matcher, getActiveMode(), state.assetPack);
             state.numberTemplates = loadNumberTemplates(state.assetPack);
             state.lastFrameAt = 0;
@@ -4716,11 +4802,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 
+    function readMessagePixels() {
+        const {x, y, w, h} = VisionNew.crop;
+        return processingContext.getImageData(x, y, w, h).data;
+    }
+
     function startLoop() {
         state.loopToken += 1;
         const token = state.loopToken;
-        const runFrame = async (now) => {
-            const {actionThreshold} = getActiveThresholds();
+        const runFrame = async (now, mediaTime) => {
             if (token !== state.loopToken || !state.stream || !state.matcher || state.detached) {
                 return;
             }
@@ -4730,32 +4820,40 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 try {
                     drawProcessingFrame(ui.video);
                     if (window.whiteScreenTimer?.shouldSuspendRecognition()) {
+                        if (state.reader) {
+                            ui.messageText.textContent = state.lang === "ja"
+                                ? "白画面でのタイマー開始待ち（認識停止中）"
+                                : "Waiting for white-screen timer start (OCR paused)";
+                        }
                         drawOverlay({}, {});
                         updateFps(now);
                         queueLoop(runFrame);
                         return;
                     }
                     updateNumberWhiteDebug(now);
-                    const matches = await state.matcher.match(processingCanvas, state.templatesBySlot);
+                    const mode = getActiveMode();
+                    const {actionThreshold} = getActiveThresholds();
+                    const message = state.reader?.readFrame(readMessagePixels(), mediaTime);
+                    const matches = message ? message.matches : await state.matcher.match(processingCanvas, state.templatesBySlot);
                     if (token !== state.loopToken || state.detached) {
                         return;
                     }
-                    if (window.whiteScreenTimer?.shouldSuspendRecognition()) {
+                    if (mode !== getActiveMode() || window.whiteScreenTimer?.shouldSuspendRecognition()) {
                         queueLoop(runFrame);
                         return;
                     }
                     state.lastMatches = matches;
-                    const damageReadings = recognizePendingDamageValues();
+                    const damageReadings = message ? message.damageReadings : recognizePendingDamageValues();
                     state.lastDamageReadings = damageReadings;
                     updateVisionImageDebug(now);
-                    updateMatchCards(matches);
+                    updateMatchCards(matches, message?.text);
                     drawOverlay(matches, damageReadings);
                     if (maybeReturnToIdentifyMode(matches)) {
                         updateFps(now);
                         queueLoop(runFrame);
                         return;
                     }
-                    const candidate = pickCandidate(matches);
+                    const candidate = message ? message.candidate : pickCandidate(matches);
                     const nextActionDetected = candidate && candidate.kind === "action" && candidate.score >= actionThreshold;
                     if (handlePendingDamages(matches, damageReadings, nextActionDetected)) {
                         updateFps(now);
@@ -4778,7 +4876,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     }
                 } catch (error) {
                     console.error("vision matcher error:", error);
-                    if (state.matcherKind === "webgpu") {
+                    if (!state.reader && state.matcherKind === "webgpu") {
                         await recoverWebGpuMatcher();
                         return;
                     } else {
@@ -4795,15 +4893,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     function queueLoop(callback) {
         if ("requestVideoFrameCallback" in HTMLVideoElement.prototype) {
-            ui.video.requestVideoFrameCallback((_, meta) => callback(meta.expectedDisplayTime || performance.now()));
+            ui.video.requestVideoFrameCallback((_, meta) => callback(
+                meta.expectedDisplayTime || performance.now(), meta.mediaTime ?? ui.video.currentTime
+            ));
         } else {
-            window.requestAnimationFrame(callback);
+            window.requestAnimationFrame(now => callback(now, ui.video.currentTime));
         }
     }
 
     function syncLanguage() {
         state.lang = document.documentElement.dataset.lang || "ja";
         populateModeOptions();
+        updateEngineLabel();
         setStatus(state.statusKey);
         setBridgeStatus(state.bridgeStatusKey, ui.encodedPayload.value);
         updateDetachButton();
@@ -4839,6 +4940,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         });
         ui.resetButton.addEventListener("click", () => {
             openResetDialog();
+        });
+        window.addEventListener("vision-emulator-change", () => {
+            if (state.reader) setVisionMode("ocr").catch(error => console.error("OCR profile change failed:", error));
         });
         ui.modeSelect?.addEventListener("change", (event) => {
             setVisionMode(event.target.value, {reset: true, syncEmulator: true}).catch((error) => {
@@ -4956,6 +5060,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         window.setVisionTurnActionCountsForMode = (oddOrDefinition, even, ally = 1) =>
             setVisionTurnActionCounts(oddOrDefinition, even, ally, {persistReset: true});
         window.getVisionTurnActionCounts = () => ({...(state.displayTurnActions || DEFAULT_TURN_ACTIONS)});
+        // Make OCR selectable before camera permission or template download.
+        state.modes = normalizeVisionAssetPack(null).modes.filter(mode =>
+            mode.id === "identify" || mode.id === "ocr");
         populateModeOptions();
         updateTurnChip();
         renderHistory();
