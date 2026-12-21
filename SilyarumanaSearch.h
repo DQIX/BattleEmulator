@@ -14,6 +14,7 @@ struct Result {
     bool inputValid = true;
     int prefixLength = 0;
     int equipmentChanges = 0;
+    int cursorMoves = -1;
     int prefixHP = 0;
     int prefixMP = 0;
     int prefixDazzle = 0;
