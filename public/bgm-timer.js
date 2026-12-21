@@ -2,12 +2,10 @@
     'use strict';
     const timer = window.battleAutoTimer;
     const input = document.getElementById('bgmInput');
-    const allow = document.getElementById('bgmAllow');
     const toggle = document.getElementById('bgmToggle');
     const level = document.getElementById('bgmLevel');
     const status = document.getElementById('bgmStatus');
     let session = null;
-    let permitted = false;
     let generation = 0;
 
     function label(element, key, suffix = '') {
@@ -20,8 +18,7 @@
     }
 
     function controls(busy = false) {
-        allow.disabled = input.disabled = busy || !!session;
-        toggle.disabled = !permitted || busy;
+        input.disabled = toggle.disabled = busy;
         label(toggle, session ? 'bgmStop' : 'bgmStart');
     }
 
@@ -29,15 +26,12 @@
         stream?.getTracks().forEach(track => track.stop());
     }
 
-    // Do not prompt on page load. Browser device labels are normally redacted
-    // until permission is granted. Do not keep the permission probe open.
-    allow.addEventListener('click', async () => {
-        const id = ++generation;
-        controls(true);
-        let probe;
+    // Listing devices does not request permission. Refresh labels once the
+    // actual detection stream is open, without opening a second stream.
+    async function refreshInputs() {
+        if (!navigator.mediaDevices?.enumerateDevices) return;
+        const id = generation;
         try {
-            probe = await navigator.mediaDevices.getUserMedia({audio: true, video: false});
-            if (id !== generation) return;
             const devices = await navigator.mediaDevices.enumerateDevices();
             if (id !== generation) return;
             const selected = input.value;
@@ -48,17 +42,10 @@
             }
             input.value = selected;
             if (input.selectedIndex < 0) input.selectedIndex = 0;
-            permitted = true;
-            label(status, 'bgmReady');
         } catch (error) {
-            if (id !== generation) return;
-            permitted = false;
-            showError(error);
-        } finally {
-            release(probe);
-            if (id === generation) controls();
+            console.warn('Audio input list unavailable:', error);
         }
-    });
+    }
 
     function stop() {
         generation++;
@@ -100,6 +87,7 @@
             const stream = await navigator.mediaDevices.getUserMedia({audio, video: false});
             if (id !== generation) return release(stream);
             current.stream = stream;
+            void refreshInputs();
             stream.getAudioTracks()[0].addEventListener('ended', fail);
             const node = current.node = new AudioWorkletNode(context, 'battle-bgm', {numberOfOutputs: 0});
             node.onprocessorerror = fail;
@@ -130,7 +118,15 @@
         }
     }
 
-    input.addEventListener('change', () => timer.clearAudioBase());
+    void refreshInputs();
+    navigator.mediaDevices?.addEventListener('devicechange', refreshInputs);
+    input.addEventListener('change', () => {
+        timer.clearAudioBase();
+        if (session) {
+            stop();
+            void start();
+        }
+    });
     toggle.addEventListener('click', () => session ? stop() : start());
     window.addEventListener('battle-auto-timer-change', waiting);
     window.addEventListener('pagehide', stop);

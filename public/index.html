@@ -141,7 +141,10 @@
                         phaseMode: "Phase filter",
                         phaseFallback: "Retry full range on zero matches",
                         phaseRunning: "Checking phase bands",
-                        phaseEstimate: "Estimate: turn off filter to confirm",
+                        memoMatch: "Match",
+                        memoMatch_fixed: "Fixed estimate",
+                        memoMatch_relative: "Relative estimate",
+                        memoMatch_full: "Full range: unique",
                         seedPhase: "Phase (ticks)",
                         reserved: "reserved",
                         seedHex: "Hex",
@@ -154,7 +157,7 @@
                         memoSeed: "Seed",
                         memoInternalTimer: "Timer at detection (s)",
                         memoCopyTimer: "Copy raw auto timer (s)",
-                        memoSaveOnly: "Saved only when a single seed is found",
+                        memoSaveOnly: "Same seed: new row after 10 minutes",
                         memoEmpty: "No memo entries yet",
                         memoTime: "Time",
                         memoFraction: "Fraction",
@@ -204,8 +207,6 @@
                         autoTimerStatusReady: "Timer is running. It will be corrected automatically when a search result is confirmed.",
                         autoTimerStatusUnsafe: "Pointer just re-entered the window. Wait 1.5s and try again.",
                         autoTimerUseHint: "Press Use Current Time the moment the boss BGM starts or the screen rotates.",
-                        bgmAllow: "Allow audio input",
-                        bgmReady: "Select an input and start listening",
                         bgmDenied: "Microphone access denied. Allow it in site settings and try again.",
                         bgmRaw: "Music onset (uncalibrated)",
                         bgmInput: "Microphone / line in",
@@ -248,8 +249,6 @@
                         autoTimerStatusReady: "タイマーが動作中です。検索結果が確定すると自動的に補正されます。",
                         autoTimerStatusUnsafe: "ポインタがウィンドウに戻ったばかりです。1.5秒待ってから操作してください。",
                         autoTimerUseHint: "ボスBGMまたは画面回転の瞬間に今の時刻を使うを押してください。",
-                        bgmAllow: "音声入力を許可",
-                        bgmReady: "入力機器を選び、BGM検出を開始してください",
                         bgmDenied: "マイク権限が拒否されました。サイト設定で許可して再試行してください。",
                         bgmRaw: "BGM開始時刻（未校正）",
                         bgmInput: "マイク / ライン入力",
@@ -346,7 +345,10 @@
                         phaseMode: "位相絞り込み",
                         phaseFallback: "0件のとき全範囲で再検索",
                         phaseRunning: "位相帯を検索中",
-                        phaseEstimate: "推定（絞り込みOFFで再検索して確認）",
+                        memoMatch: "判定",
+                        memoMatch_fixed: "固定推定",
+                        memoMatch_relative: "相対推定",
+                        memoMatch_full: "全範囲一意",
                         seedPhase: "位相 (tick)",
                         reserved: "予約",
                         seedHex: "Hex",
@@ -359,7 +361,7 @@
                         memoSeed: "シード",
                         memoInternalTimer: "自動採取時の内部値（秒）",
                         memoCopyTimer: "自動タイマー内部値（秒）をコピー",
-                        memoSaveOnly: "シードが1件のときのみ保存",
+                        memoSaveOnly: "同じシードは初回保存から10分未満なら上書き",
                         memoEmpty: "メモがありません",
                         memoTime: "時間",
                         memoFraction: "小数",
@@ -471,7 +473,7 @@
                     Press Start Timer when the in-game timer begins.
                 </div>
                 <label class="toggle">
-                    <input id="phaseMode" type="checkbox" />
+                    <input id="phaseMode" type="checkbox" checked />
                     <span class="toggle-ui"></span>
                     <span data-i18n="phaseMode">Phase filter</span>
                 </label>
@@ -487,8 +489,7 @@
                             <select id="bgmInput"><option value="" data-i18n="bgmDefault">Default input</option></select>
                         </label>
                         <div class="bgm-buttons">
-                            <button id="bgmAllow" class="run-button run-button-secondary" type="button" data-i18n="bgmAllow">Allow audio input</button>
-                            <button id="bgmToggle" class="run-button" type="button" data-i18n="bgmStart" disabled>Listen for BGM</button>
+                            <button id="bgmToggle" class="run-button" type="button" data-i18n="bgmStart">Listen for BGM</button>
                         </div>
                     </div>
                     <meter id="bgmLevel" min="0" max="1" value="0" aria-label="Audio level"></meter>
@@ -794,7 +795,7 @@
             <div class="panel-header">
                 <div class="memo-title">
                     <h2 data-i18n="memoTable">Seed Memo</h2>
-                    <span class="chip chip-muted" data-i18n="memoSaveOnly">Saved only when a single seed is found</span>
+                    <span class="chip chip-muted" data-i18n="memoSaveOnly">Same seed: new row after 10 minutes</span>
                 </div>
                 <div class="memo-actions">
                     <a id="memoCopyMarkdown" class="chip chip-muted" href="#" data-i18n="memoCopyMd">Copy Markdown</a>
@@ -807,6 +808,8 @@
                     <table class="memo-grid">
                         <colgroup>
                             <col style="width: 130px"/>
+                            <col style="width: 155px"/>
+                            <col style="width: 110px"/>
                             <col style="width: 190px"/>
                             <col style="width: 80px"/>
                             <col style="width: 70px"/>
@@ -822,6 +825,8 @@
                         <thead>
                         <tr>
                             <th data-i18n="memoSeed">Seed</th>
+                            <th data-i18n="memoMatch">Match</th>
+                            <th data-i18n="seedPhase">Phase (ticks)</th>
                             <th data-i18n="memoInternalTimer">Timer at detection (s)</th>
                             <th data-i18n="memoTime">Time</th>
                             <th data-i18n="memoFraction">Fraction</th>
@@ -841,6 +846,8 @@
                 <template id="memoRowTemplate">
                     <tr class="memo-row">
                         <td data-memo-field="seed"></td>
+                        <td data-memo-field="match"></td>
+                        <td data-memo-field="phase"></td>
                         <td><button type="button" class="memo-timer-copy" data-memo-field="internal-timer"></button></td>
                         <td data-memo-field="time"></td>
                         <td data-memo-field="fraction"></td>
