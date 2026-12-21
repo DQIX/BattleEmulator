@@ -1411,7 +1411,7 @@ h2 {
   transition: transform 0.2s ease;
 }
 
-.panel-emulator .toggle input:disabled + .toggle-ui {
+.panel-auto-timer .toggle input:disabled + .toggle-ui {
   opacity: 0.5;
   cursor: not-allowed;
 }

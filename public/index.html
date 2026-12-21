@@ -138,7 +138,7 @@
                         found: "Full range: unique",
                         notFound: "No unique seed",
                         error: "Error",
-                        phaseMode: "Phase filter (Bilyouma)",
+                        phaseMode: "Phase filter",
                         phaseFallback: "Retry full range on zero matches",
                         phaseRunning: "Checking phase bands",
                         phaseEstimate: "Estimate: turn off filter to confirm",
@@ -204,8 +204,6 @@
                         autoTimerStatusReady: "Timer is running. It will be corrected automatically when a search result is confirmed.",
                         autoTimerStatusUnsafe: "Pointer just re-entered the window. Wait 1.5s and try again.",
                         autoTimerUseHint: "Press Use Current Time the moment the boss BGM starts or the screen rotates.",
-                        bgmTitle: "Capture time on boss music (experimental)",
-                        bgmHint: "Start the timer as usual. First capture uses music onset. After a unique full search, subsequent captures use elapsed DS frames. Audio stays on your device. Reset the timer after restarting the DS.",
                         bgmAllow: "Allow audio input",
                         bgmReady: "Select an input and start listening",
                         bgmDenied: "Microphone access denied. Allow it in site settings and try again.",
@@ -250,8 +248,6 @@
                         autoTimerStatusReady: "タイマーが動作中です。検索結果が確定すると自動的に補正されます。",
                         autoTimerStatusUnsafe: "ポインタがウィンドウに戻ったばかりです。1.5秒待ってから操作してください。",
                         autoTimerUseHint: "ボスBGMまたは画面回転の瞬間に今の時刻を使うを押してください。",
-                        bgmTitle: "ボスBGMで時刻を自動採取（実験）",
-                        bgmHint: "通常どおりタイマーを開始してください。初回はBGM開始時刻、全範囲でシードが一意になった後は経過フレーム数から推定した時刻を入力します。音声は端末内で処理します。DS再起動時はタイマーをリセットしてください。",
                         bgmAllow: "音声入力を許可",
                         bgmReady: "入力機器を選び、BGM検出を開始してください",
                         bgmDenied: "マイク権限が拒否されました。サイト設定で許可して再試行してください。",
@@ -347,7 +343,7 @@
                         found: "全範囲で一意",
                         notFound: "特定できません",
                         error: "エラー",
-                        phaseMode: "位相絞り込み（病魔）",
+                        phaseMode: "位相絞り込み",
                         phaseFallback: "0件のとき全範囲で再検索",
                         phaseRunning: "位相帯を検索中",
                         phaseEstimate: "推定（絞り込みOFFで再検索して確認）",
@@ -474,9 +470,17 @@
                 <div id="autoTimerStatus" class="auto-timer-status" data-i18n="autoTimerStatusIdle">No timer anchor yet.
                     Press Start Timer when the in-game timer begins.
                 </div>
+                <label class="toggle">
+                    <input id="phaseMode" type="checkbox" />
+                    <span class="toggle-ui"></span>
+                    <span data-i18n="phaseMode">Phase filter</span>
+                </label>
+                <label class="toggle">
+                    <input id="phaseFallback" type="checkbox" disabled />
+                    <span class="toggle-ui"></span>
+                    <span data-i18n="phaseFallback">Retry full range on zero matches</span>
+                </label>
                 <div class="bgm-capture">
-                    <strong data-i18n="bgmTitle">Capture time on boss music (experimental)</strong>
-                    <p class="hint" data-i18n="bgmHint"></p>
                     <div class="field-row">
                         <label class="field">
                             <span data-i18n="bgmInput">Microphone / line in</span>
@@ -521,16 +525,6 @@
                         inputmode="decimal"
                         value="6"
                 />
-            </label>
-            <label class="toggle">
-                <input id="phaseMode" type="checkbox" disabled />
-                <span class="toggle-ui"></span>
-                <span data-i18n="phaseMode">Phase filter (Bilyouma)</span>
-            </label>
-            <label class="toggle">
-                <input id="phaseFallback" type="checkbox" disabled />
-                <span class="toggle-ui"></span>
-                <span data-i18n="phaseFallback">Retry full range on zero matches</span>
             </label>
             <div id="emulatorMeta" class="meta-line">manifest not loaded</div>
         </section>
