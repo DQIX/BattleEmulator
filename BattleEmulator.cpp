@@ -286,6 +286,19 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         if (!logicalTurnStart && genePosition != -1) {
             genePosition = counterJ - 1;
         }
+        // Equipment requests, as in gilyumei2, take effect before initiative.
+        int equipmentChange = 0;
+        if (genePosition >= 0 && Gene[genePosition] > 0 && !players[0].sleeping && !players[0].paralysis) {
+            const int command = Gene[genePosition];
+            const int id = command & ACTION_ID_MASK;
+            const bool bare = (command & ACTION_BARE_HANDS) &&
+                (id == DEFENCE || id == FLEE_ALLY || id == HEAL || id == MEDICINAL_HERBS);
+            const int requested = bare ? BareHandsATK : EquippedATK;
+            if (players[0].defaultATK != requested && (bare || players[0].defaultATK == BareHandsATK)) {
+                players[0].defaultATK = players[0].atk = requested;
+                equipmentChange = ACTION_EQUIPMENT_CHANGED | (bare ? ACTION_BARE_HANDS : 0);
+            }
+        }
         //現在ターンを保存
         (*NowState) &= ~0xFFFFF000;
         (*NowState) |= (counterJ << 12);
@@ -375,7 +388,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
             actionTable = SLEEPING;
         }
 
-        if (actionTable == DEFENCE) {
+        if ((actionTable & ACTION_ID_MASK) == DEFENCE) {
             players[0].defence = 0.5;
         }
 
@@ -528,7 +541,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                     actions[actionsPosition++] = action;
 
                     if (mode == -1) {
-                        BattleResult::add(result, action, basedamage, false,
+                        BattleResult::add(result, action | equipmentChange, basedamage, false,
                                           counterJ - 1,
                                           player0_has_initiative, ehp, ahp,
                                           tmpState, players[0].specialChargeTurn, players[0].mp);
@@ -588,7 +601,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                         }
                     }
                 } else if (mode == -1) {
-                    BattleResult::add(result, action, 0, false, counterJ - 1,
+                    BattleResult::add(result, action | equipmentChange, 0, false, counterJ - 1,
                                       player0_has_initiative, ehp, ahp,
                                       tmpState, players[0].specialChargeTurn, players[0].mp);
                 }
