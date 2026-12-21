@@ -11,7 +11,7 @@ const VisionNew = (() => {
         for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
         return true;
     }
-    // Public classifier: counts in 2x2 blocks from sampled video, not the source bitmaps.
+    // Public classifier: foreground counts in 2x2 blocks, not the source bitmaps.
     function signature(cols, x, out) {
         let i = 0;
         for (let j=x; j<x+12; j+=2) {
@@ -126,6 +126,93 @@ const VisionNew = (() => {
     // One scan covers the two 12px message lines in the upper-left 960x720 capture.
     const crop = {x:64,y:568,w:864,h:136};
     const pitch = 3.75, width = 216;
+    // D-uw5B9n3_8: calibrated from the entrance, lit floor and dimmed attack
+    // frames. Keys are emulator branch prefixes, not action definitions.
+    // [display name, dim below (0..255), lit stroke, lit overlap, dim stroke, dim overlap]
+    // Stroke/overlap thresholds are fractions of the local background-to-white range.
+    const battleThresholds = {
+        burudoga:    ['ブルドーガ',          118, .48, .68, .54, .50],
+        reokonn:     ['なぞの黒騎士',         85, .44, .48, .52, .48],
+        yo2:         ['妖女イシュダル',       80, .63, .53, .52, .48],
+        bilyouma:    ['病魔パンデルム',       96, .60, .51, .53, .49],
+        zilyadama:   ['魔神ジャダーマ',      135, .46, .58, .54, .50],
+        nusisama1:   ['ぬしさま',            128, .43, .64, .62, .51],
+        isinobanninn:['石の番人',             99, .51, .56, .54, .48],
+        zuo:         ['妖毒虫ズオー',         86, .56, .53, .52, .49],
+        anonn:       ['アノン',               43, .53, .52, .55, .50],
+        silyarumana: ['呪幻師シャルマナ',     93, .55, .55, .53, .50],
+        erusionn:    ['魔教師エルシオン',     81, .50, .51, .54, .49],
+        gadonnko:    ['大怪像ガドンゴ',       86, .51, .51, .55, .50],
+        gureinaru:   ['グレイナル',           87, .52, .52, .50, .47],
+        goreonn:     ['ゴレオン将軍',         63, .54, .50, .53, .49],
+        gerunikku1:  ['ゲルニック将軍',       74, .55, .51, .54, .49],
+        gilyumei1:   ['ギュメイ将軍',        105, .50, .53, .54, .49],
+        ganasadai1:  ['暗黒皇帝ガナサダイ',   40, .49, .47, .48, .45],
+        ganasadai2:  ['暗黒皇帝ガナサダイ',   53, .50, .48, .50, .46],
+        erugiosu1:   ['堕天使エルギオス',    127, .43, .70, .53, .50],
+        erugiosu:    ['堕天使エルギオス',     84, .56, .52, .52, .48],
+        gilyumei2:   ['ギュメイ将軍',        106, .55, .54, .53, .50],
+        goreonn2:    ['ゴレオン将軍',        103, .56, .52, .70, .51],
+        baruborosu:  ['闇竜バルボロス',       99, .50, .55, .54, .50],
+        metalSlime:  ['メタルスライム',       94, .54, .52, .53, .49],
+        metalBros:   ['メタルブラザーズ',     80, .55, .30, .53, .48],
+        liquidMetal: ['はぐれメタル',        127, .51, .54, .54, .49],
+        early:       ['メラゴースト',        176, .48, .68, .53, .56], // 00:27, cyan tiles
+        gerunikku2:  ['ゲルニック将軍',      163, .47, .58, .54, .51]
+    };
+    function sceneForBranch(branch) {
+        const key = typeof branch==='string' ? branch.split('_')[0] : '';
+        return Object.hasOwn(battleThresholds,key) ? battleThresholds[key] : null;
+    }
+    // Sample the margins above, between and below the two text lines. A
+    // median keeps white lettering and isolated effects out of the dim switch.
+    function backgroundLevel(pixels, channels) {
+        const levels = new Uint8Array(3*Math.ceil(crop.w/16));
+        let n = 0;
+        for (const y of [3,63,128]) for (let x=0; x<crop.w; x+=16) {
+            const i = (y*crop.w+x)*channels;
+            levels[n++] = (pixels[i]+pixels[i+1]+pixels[i+2])/3;
+        }
+        return levels.sort()[n>>1];
+    }
+    // Detect the entire entrance independently of the previous boss's mask.
+    // The fixed crop starts at x=0; there is a 9-cell gap after が.
+    const sceneKeys = new Map(Object.entries(battleThresholds).map(([key,scene])=>[scene,key]));
+    const entranceNames = [...new Set(Object.values(battleThresholds).map(([name])=>name))];
+    function entranceName(dict, cols) {
+        if (inkAt(cols,0)<3) return null;
+        for (const name of entranceNames) {
+            const line = name+'があらわれた！';
+            let score = 0;
+            for (let i=0; i<line.length; i++) {
+                const x = i*12 + (i>name.length ? 9 : 0);
+                const g = dict.nearest(cols,x,inkAt(cols,x),[dict.idx.get(line[i])]);
+                if (!g || g.iou<.50) {score=0; break;}
+                score += g.iou;
+            }
+            if (score/line.length>=.72) return name;
+        }
+        return null;
+    }
+    function sceneForEntrance(name, selected, pixels, channels) {
+        const matches = Object.values(battleThresholds).filter(([n])=>n===name);
+        if (matches.length<2) return matches[0];
+        if (matches.includes(selected)) return selected;
+        // Same name, different floors in the rematches. Only inspect the
+        // entrance, not subsequent flashes. The active branch takes priority.
+        let r=0, g=0, b=0, count=0;
+        for (let i=0; i<pixels.length; i+=channels*113) {
+            r+=pixels[i]; g+=pixels[i+1]; b+=pixels[i+2]; count++;
+        }
+        const t = battleThresholds;
+        switch (name) {
+            case 'ゴレオン将軍': return b>r ? t.goreonn2 : t.goreonn;
+            case 'ゲルニック将軍': return g>r ? t.gerunikku2 : t.gerunikku1;
+            case 'ギュメイ将軍': return r-b>25*count ? t.gilyumei2 : t.gilyumei1;
+            case '暗黒皇帝ガナサダイ': return g>70*count ? t.ganasadai2 : t.ganasadai1;
+            case '堕天使エルギオス': return g>130*count ? t.erugiosu1 : t.erugiosu;
+        }
+    }
     function grid(pixels, channels, rect, xStart, yStart, w, h, opts) {
         const bits = new Uint8Array(w*h);
         const x0 = xStart*pitch - rect.x + (opts.dx ?? -0.25);
@@ -154,8 +241,56 @@ const VisionNew = (() => {
         for (let y=0; y<12; y++) for (let x=0; x<w; x++) cols[x] |= bits[(y+y0)*w+x] << y;
         return cols;
     }
-    function sample(pixels, channels, row, opts) {
-        return columns(grid(pixels, channels, crop, 22, 154+18*row, width, 12, opts),width,0);
+    // Battle text casts a one-cell shadow down and right. Keep a border for
+    // that shadow, including the last stroke of the last character.
+    function sample(pixels, channels, row, opts={}) {
+        const w = width+1, h = 13;
+        const gray = new Float32Array(w*h), means = new Float32Array(w);
+        const hist = new Uint16Array(256);
+        const x0 = 22*pitch - crop.x + (opts.dx ?? -.25);
+        const y0 = (154+18*row)*pitch - crop.y + (opts.dy ?? 0);
+        for (let y=0; y<h; y++) {
+            const sy = Math.floor(y0 + (y+.5)*pitch - .5);
+            for (let x=0; x<w; x++) {
+                const sx = Math.floor(x0 + (x+.5)*pitch - .5);
+                const i = (sy*crop.w+sx)*channels, k = i+crop.w*channels;
+                let sum = 0;
+                for (let c=0; c<3; c++) sum += pixels[i+c]+pixels[i+channels+c]+pixels[k+c]+pixels[k+channels+c];
+                const level = sum/12;
+                gray[y*w+x] = level;
+                means[x] += level/h;
+                hist[Math.round(level)]++;
+            }
+        }
+        // Estimate the tonal range independently for each line and frame.
+        // Trim the tails so a few highlights or dark specks don't set the scale.
+        let lo=0, hi=255, n=0;
+        while (lo<255 && (n+=hist[lo]) < w*h*.03) lo++;
+        n=0;
+        while (hi>0 && (n+=hist[hi]) < w*h*.009) hi--;
+        const range = hi-lo, drop = Math.max(25,.34*range);
+        const scene = opts.scene;
+        const dim = scene && (opts.dim ?? (backgroundLevel(pixels,channels)<scene[1]));
+        const bias = ((opts.light ?? 180)-180)/255;
+        const cutRatio = (scene ? scene[dim ? 4 : 2] : .55) + bias;
+        const overlapRatio = (scene ? scene[dim ? 5 : 3] : .51) + bias;
+        const cols = new Uint16Array(width);
+        // Work right to left: if the next stroke covers the shadow, its
+        // foreground bit is already known. Row zero is blank in the battle font.
+        for (let x=width-1; x>=0; x--) {
+            const left = Math.max(0,x-2), right = Math.min(w,x+3);
+            let base = 0;
+            for (let j=left; j<right; j++) base += means[j];
+            base /= right-left;
+            const cut = base + (hi-base)*cutRatio - .05*range;
+            const overlap = base + (hi-base)*overlapRatio;
+            for (let y=1; y<12; y++) {
+                const i = y*w+x, level = gray[i], shadow = gray[i+w+1];
+                if ((level>=cut && level-shadow>drop && shadow<lo+.63*range) ||
+                    (level>=overlap && (cols[x+1] & (2<<y)))) cols[x] |= 1<<y;
+            }
+        }
+        return cols;
     }
     const screen = {x:0,y:0,w:960,h:720};
     // Rank stripes across the entire screen. Most 12px glyphs have a blank first row.
@@ -250,6 +385,8 @@ const VisionNew = (() => {
         for (let x=0; x<=n-12; x++) {
             const g = pick[x];
             if (!g) continue;
+            // A distant speck after a line of battle text is not punctuation.
+            if (!opts.auto && x-last>9 && dict.ink[g.idx]<8) continue;
             if (sum[x]-sum[last] >= 8) text += '□';
             else if (x-last >= 5 && last) text += ' ';
             text += g.char;
@@ -258,7 +395,9 @@ const VisionNew = (() => {
             last = x+12;
             x += 11;
         }
-        if (sum[n]-sum[last] >= 8 && text) text += '□';
+        // Don't accumulate unrelated background noise across the rest of the screen.
+        const tail = opts.auto ? n : Math.min(n,last+12);
+        if (sum[tail]-sum[last] >= 8 && text && !/[！？。]$/.test(text)) text += '□';
         return {text, glyphs, cols, coverage:matched/Math.max(1,sum[n])};
     }
     // Match the whole name against the original pixels, not a wildcard in the OCR text.
@@ -301,7 +440,9 @@ const VisionNew = (() => {
                 }
                 const r=prev[y];
                 let high;
-                const contrast=()=>high??=columns(grid(pixels,channels,rect,opts.auto?0:22,y,cols.length,12,contrastOpts),cols.length,0);
+                const contrast=()=>high??=opts.auto
+                    ? columns(grid(pixels,channels,rect,0,y,cols.length,12,contrastOpts),cols.length,0)
+                    : sample(pixels,channels,(y-154)/18,contrastOpts);
                 return {...r,damage:damage(r,contrast)};
             }
             if (pixels.length !== rect.w*rect.h*channels) throw Error('入力サイズが不正です');
@@ -324,8 +465,13 @@ const VisionNew = (() => {
             return hits>=2 ? hit.damage : null;
         };
     }
+    // All kana in the 12px battle font, including small and voiced forms.
     const battle = {
- "目": "000000223323202202202202202202122222",
+ "ぁ": "000000002122013312002320002202000021",
+ "ぃ": "000000002222000012000000001100000120",
+ "ぅ": "000000000200020202011202001221000000",
+ "ぇ": "000000000101020211011321001202000001",
+ "ぉ": "000000002022013322002200001202001021",
  "あ": "010121021102133221023211022002011221",
  "い": "022220000002000022000000010000002220",
  "う": "001000102000202002112002012011000210",
@@ -334,6 +480,7 @@ const VisionNew = (() => {
  "か": "001001003221122001002002011221012000",
  "が": "001001003221122001002002122221111100",
  "き": "001000022122022202122202033211012110",
+ "ぎ": "001000022122022202122202133211111110",
  "く": "000000001200002110020020110002000000",
  "ぐ": "000000001200002110020020112002002000",
  "け": "122221000000002000002002123221002000",
@@ -346,12 +493,14 @@ const VisionNew = (() => {
  "じ": "000000122220000002000002110002110120",
  "す": "010000020000022211022021132220020000",
  "ず": "010000021200022022133231220000110000",
+ "せ": "001000123221002002002012123212002001",
  "ぜ": "001000123221002002002012123212112001",
  "そ": "001000203020222202222102202002002000",
  "ぞ": "001000203020223202222102122002021000",
  "た": "010002132220020011020202020202000102",
  "だ": "010002132220020011020202120202110102",
  "ち": "010000022300130202020202020202010020",
+ "ぢ": "010000022300130202020202130202120020",
  "っ": "000000000200002001002002001102000120",
  "つ": "010000020000020002020002020020012210",
  "づ": "010000020000020002020002120020122210",
@@ -366,18 +515,30 @@ const VisionNew = (() => {
  "の": "001220011002020220032001020002002220",
  "は": "122222000000020022020022132232020011",
  "ば": "122222000000020022020022132232130010",
+ "ぱ": "122222000000020022020022032232120011",
  "ひ": "010220032002110002000002121221001000",
  "び": "010220032002110002000002122220112000",
+ "ぴ": "010220032002110002000002022221122000",
  "ふ": "000011100210202002120202010021000221",
+ "ぶ": "000011100210202002120202021021011221",
+ "ぷ": "000011100210202002120202020021021221",
+ "へ": "000020002200020000002100000110000011",
+ "べ": "000020002200020000002100011110011011",
+ "ぺ": "000020002200020000002100001110012011",
+ "ほ": "122222000000202022202022223232202011",
  "ぼ": "122222000000202022202022223232112011",
+ "ぽ": "122222000000202022202022123232120011",
  "ま": "001000022022022022133232022020012001",
  "み": "000021020202021321021200000212001220",
  "む": "010210022021132212020002100002020021",
  "め": "000221022212020121132101020002002221",
  "も": "001000022000133222022002012002000121",
+ "ゃ": "000100002300002022013100002020001210",
  "や": "001000013100002122130010022120012210",
  "ゅ": "000000003310002011013232002020001210",
+ "ゆ": "022220002100020022132231020020012210",
  "ょ": "000000000012000022013231002002000000",
+ "よ": "000000000022000022122232020020020011",
  "ら": "002210020200202002202002021102000120",
  "り": "000000123200021001200002110011012210",
  "る": "000100201111203022222023101102000120",
@@ -386,6 +547,11 @@ const VisionNew = (() => {
  "わ": "010020132422011000020000020002012221",
  "を": "010100022111132022022202021312012001",
  "ん": "000012002310120200000221000002000022",
+ "ァ": "000000002000002012002110002110002100",
+ "ィ": "000000000100000200000322002000000000",
+ "ゥ": "000000001200002001013002002220000000",
+ "ェ": "000000001002002002003222002002000001",
+ "ォ": "000000001010002020002201013222001000",
  "ア": "010000020001020002021220020200032100",
  "イ": "000100000200002000003222020000100000",
  "ウ": "000000022100020001130002020011012210",
@@ -397,50 +563,111 @@ const VisionNew = (() => {
  "ギ": "000100020200130200022322130200120200",
  "ク": "000100122001020002020002020120012100",
  "グ": "000100122001020002020002130120122100",
+ "ケ": "000100122000020001020002022220020000",
+ "ゲ": "000100122000020001020002132220130000",
  "コ": "010001020002020002020002020002022222",
  "ゴ": "010001020002020002020002120002132222",
- "ザ": "001000133200002002002002133221112000",
+ "サ": "001000123200002002002002123221002000",
+ "ザ": "001000123200002002002002123221112000",
  "シ": "001000021101010002000002000020012200",
  "ジ": "001000021102010002000011110210112000",
  "ス": "000001020002020011020110032120000002",
  "ズ": "000001020002020011020110132120110002",
+ "セ": "001000123221002002011102020202022101",
+ "ゼ": "001000123221002002011102130202132101",
  "ソ": "010000012001000002000011000210022000",
  "ゾ": "010000012001000002000011110210112000",
  "タ": "000100002101130202020112020120012100",
  "ダ": "000100002101130202020112130120122100",
  "チ": "000100020201020202022321020200010200",
+ "ヂ": "000100020201020202022321120200110200",
  "ッ": "001000000201002102000002001220000000",
+ "ツ": "010000002001021002000002000020012200",
+ "ヅ": "010000002001021002000002110020112200",
  "テ": "001000022000022002022221022000012000",
  "デ": "001000022000022002022221122000112000",
  "ト": "000000122222002000000200000200000010",
  "ド": "000000122222002000000200110200110010",
  "ナ": "001000002001002002123220002000002000",
  "ニ": "000001020002020002020002020002010002",
+ "ヌ": "000001020002022002020220021210021011",
+ "ネ": "000010020020020020130222021120011020",
  "ノ": "000001000002000011000110022100000000",
  "ハ": "000001000221022000000000022210000012",
  "バ": "000001000221022000000000132210110012",
  "パ": "000001000221022000000000032210120012",
  "ヒ": "000000123222002002002002011002010001",
  "ビ": "000000123222002002002002112002111001",
+ "ピ": "000000123222002002002002012002120001",
+ "フ": "010000020001020002020002020120022100",
  "ブ": "010000020001020002020011132210110000",
+ "プ": "010000020002020002020011032210120000",
+ "ヘ": "000110002100020000002000000200000020",
  "ベ": "000110002100020000002000020200020020",
+ "ペ": "000110002100020000002000021200010020",
  "ホ": "010001020220020000132222020200020021",
  "ボ": "010001020220020000132222130200130021",
- "ポ": "010001020220020000132222030200140021",
+ "ポ": "010001020220020000132222030200130021",
  "マ": "010000020100020110020020020112032100",
  "ミ": "100010202020111111020202020202000001",
  "ム": "000001000122122102000011000220000022",
  "メ": "000001002002002011000210122120000001",
+ "モ": "000100020200032321020202020202010201",
  "ャ": "000000002200000322001100002110001100",
  "ヤ": "001000123000002222002000020210022100",
  "ュ": "000001002002002002002022002202000001",
+ "ユ": "000001020002020002020002032222000002",
  "ョ": "000000001001002202002202003322000000",
+ "ヨ": "000000020102020202020202020202022221",
  "ラ": "001000202000202002202002202021002200",
  "リ": "000000122200000001000002000011122210",
  "ル": "000001122221000000122222000002000120",
  "レ": "000000122223000002000002000020000200",
+ "ロ": "022222020002020002020002020002022222",
+ "ワ": "022100020000020002020002020120022100",
+ "ヲ": "010000020201020202020202020221022200",
  "ン": "010000020002011002000011000210002000",
+ "ヴ": "012100020000130002020002130021122200",
+ "ヶ": "000000000110002201000202000320000000",
  "ー": "000000001100000200000200000200000100",
+ "・": "000000000000001100001100000000000000",
+ "、": "000010000002000000000000000000000000",
+ "。": "000011000022000011000000000000000000",
+ "…": "001100001100001100001100001100001100",
+ "？": "000000020000200000200212022000000000",
+ "「": "000000000000000000122220200000100000",
+ "」": "000000000002012223000000000000000000",
+ "『": "000000000000000000222230222220120000",
+ "』": "000000000023022222012222000000000000",
+ "（": "000000000000000000000000022221100001",
+ "）": "000000120012002210000000000000000000",
+ "～": "000100002000002000000200000200000100",
+ "♪": "000000000002000024142221013200000000",
+ "★": "001000002312013441134430002433002100",
+ "―": "000100000200000200000200000200000200",
+ "将": "010011133332020100032211022201212322",
+ "軍": "120001203212202222213333203322221002",
+ "暗": "022221032322011000033233133222022122",
+ "皇": "000101033322122222022233022222022312",
+ "帝": "011100032221023200122322033201022221",
+ "堕": "122201210122113122033233122222023312",
+ "天": "100001202002202120223210202011201002",
+ "使": "001000122222012201022212133322023302",
+ "闇": "122222222100123333003322233222233223",
+ "竜": "011000032330023220122333033222022223",
+ "上": "000001000002122223002002002002001002",
+ "空": "021001020222032022132133020222032112",
+ "目": "000000223323202202202202202202122222",
+ "文": "010001022002020211130120022102020002",
+ "効": "011001131221032112020012132210022223",
+ "果": "000101233211222210233322222220122202",
+ "白": "012222020202130202020202020202012222",
+ "光": "000101021202000320122200001323020213",
+ "波": "101001011022033222022212133021031202",
+ "向": "022222020000222230022020021221032223",
+ "必": "000011001202102233020202022023001210",
+ "殺": "011101022342111220121101221221012212",
+ "技": "010101132322010001022112133021021202",
  "人": "000001000011001210122100000120000002",
  "像": "001000122222022111222222223333133121",
  "合": "001000012033022022112022022022002022",
@@ -485,6 +712,12 @@ const VisionNew = (() => {
  "９": "000000022010200202200202122321000000",
  "Ａ": "000000000121012120121020001220000011",
  "Ｂ": "000000122221202002202002122221000000",
+ "Ｃ": "000000012210110011200002110011010010",
+ "Ｄ": "000000122221200002200002110011012210",
+ "Ｅ": "000000122221202002202002202002000000",
+ "Ｆ": "000000122221200200200200200100000000",
+ "Ｇ": "000000012210110011200002110211010210",
+ "Ｈ": "000000122221002000002000123221000000",
  "Ｍ": "000000142221002210000221022000122221",
  "Ｐ": "000000122221200200200200122100000000"
 };
@@ -592,19 +825,27 @@ const VisionNew = (() => {
 
     // readRows accepts GlyphLab rows and a video timestamp in seconds. Return
     // inputs for handlePendingDamages / acceptCandidate; never write history here.
-    function createReader(mode, pickErugiosuCandidate, getBattleState) {
+    function createReader(mode, pickErugiosuCandidate, getBattleState, branch) {
         const profile = typeof mode === 'object' ? mode : null;
         const legacy = mode === 'erugiosu';
         if (!profile && !legacy && mode !== 'bilyouma') throw Error('Unknown vision mode: ' + mode);
         const bossName = mode === 'bilyouma' ? '病魔パンデルム' : profile?.bossName;
         if (legacy && typeof pickErugiosuCandidate !== 'function') throw Error('Erugiosu needs its original picker');
         const dict = new BattleSet(battle);
-        const recognize = recognizer(dict, {bossName});
-        const brighter = legacy ? null : recognizer(dict, {bossName, light:195});
+        const selected = sceneForBranch(branch ?? mode);
+        let scene, dim, pendingScene, recognize, brighter;
+        function useScene(next, dark=false) {
+            scene = next;
+            dim = dark;
+            recognize = recognizer(dict, {bossName, scene, dim});
+            brighter = legacy ? null : recognizer(dict, {bossName, scene, dim, light:195});
+        }
         let registry, numeric, previous, lastTime, shown, candidate, matches, text, lastAction, lastActionAt;
         const hit = (slot, file) => { matches[slot] = {slot, file, score:1}; };
         function reset() {
             registry?.cancel();
+            useScene(selected);
+            pendingScene = null;
             numeric = tracker();
             previous = shown = '';
             lastAction = null;
@@ -661,6 +902,20 @@ const VisionNew = (() => {
         }
         // Same 864x136 crop as vision_solver.html, from the unscaled camera frame.
         function readFrame(pixels, time, templateMatches, channels = 4) {
+            if (time < lastTime) reset();
+            if (pixels.length !== crop.w*crop.h*channels) throw Error('入力サイズが不正です');
+            const level = backgroundLevel(pixels,channels);
+            if (time!==lastTime) {
+                const name = entranceName(dict,sample(pixels,channels,1)) || entranceName(dict,sample(pixels,channels,0));
+                const next = name && sceneForEntrance(name,selected,pixels,channels);
+                if (next && next!==scene && next===pendingScene && time-lastTime<=.35) {
+                    useScene(next,level<next[1]);
+                }
+                pendingScene = next;
+            }
+            // Hysteresis: a few levels of video noise must not flip presets.
+            const margin = lastTime===-Infinity ? 0 : 5;
+            if (scene && (dim ? level>=scene[1]+margin : level<scene[1]-margin)) useScene(scene,!dim);
             const rows = recognize(pixels,channels);
             // Bright backgrounds can obscure the suffix. Retry the pixel check,
             // never substitute digits parsed from the recognized string.
@@ -668,7 +923,8 @@ const VisionNew = (() => {
                 const retry = brighter(pixels,channels);
                 rows.forEach((row,i) => { row.damage = retry[i].damage; });
             }
-            return readRows(rows,time,templateMatches);
+            const result = readRows(rows.filter(r=>r.glyphs.length>=2 || r.damage),time,templateMatches);
+            return {...result, scene:sceneKeys.get(scene) ?? null, dim, backgroundLevel:level};
         }
         return {readFrame, readRows, reset};
     }
@@ -676,11 +932,11 @@ const VisionNew = (() => {
     // Without a definition the GUI is a read-only OCR preview.
     function createBattleReader(emulator, getBattleState) {
         const profile = getBoss(emulator);
-        const reader = createReader(profile || {actions:{}, setup() {}}, null, getBattleState);
+        const reader = createReader(profile || {actions:{}, setup() {}}, null, getBattleState, emulator?.branch);
         return {...reader, profile};
     }
 
-    return {BattleSet, Dictionary, signature, crop, screen, recognizer, decode, sample, tracker, battle,
+    return {BattleSet, Dictionary, signature, crop, screen, recognizer, decode, sample, tracker, battle, battleThresholds,
         createRegistry, createReader, registerBoss, getBoss, createBattleReader};
 })();
 
