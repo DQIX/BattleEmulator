@@ -351,8 +351,8 @@ Genome ActionOptimizer::RunAlgorithm(const Player players[2], uint64_t seed, int
                         insufficientMP = insufficientMP || log.amp[r] < 0;
                     if (a == 0 && child.players[0].hp == 0 && !log.initiative[0]) lethal = true;
                     if (insufficientMP || child.players[0].hp <= 0) continue;
-                    // The dummy hit on Star consumes two fewer rolls unarmed
-                    // against Buff. Ignore identical rolls and conservatively
+                    // Star's self-targeted damage calculation can consume
+                    // fewer rolls unarmed. Ignore identical rolls and conservatively
                     // exclude any zero-damage physical that could be a counter.
                     if (child.action == BattleEmulator::ACROBATIC_STAR) starCursor = child.rngPosition;
                     if (child.action & BattleEmulator::ACTION_BARE_HANDS) {

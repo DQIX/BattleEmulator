@@ -50,6 +50,8 @@ constexpr double ShieldGuardP = 1.0;
 constexpr int baseHP = 93;
 #endif
 constexpr double DragonSlashKaisinnP = kaisinnP / 2;
+constexpr int BareHandsAttack = 47;
+constexpr int BareHandsCriticalRate = 200; // 10000分率
 constexpr int WooshSlashKaisinnP = 100;
 
 void constexpr inline BattleEmulator::resetCombo(uint64_t *NowState) {
@@ -293,8 +295,8 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
             constexpr int weapon = 119;
 #endif
             const bool bare = Gene[genePosition] == (ACROBATIC_STAR | ACTION_BARE_HANDS);
-            const int attack = bare ? 47 : weapon;
-            if ((bare || players[0].defaultATK == 47) && players[0].defaultATK != attack) {
+            const int attack = bare ? BareHandsAttack : weapon;
+            if ((bare || players[0].defaultATK == BareHandsAttack) && players[0].defaultATK != attack) {
                 players[0].atk = players[0].defaultATK = attack;
                 if (mode == -1 && result) changeRow = result->position;
             }
@@ -1051,9 +1053,12 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             baseDamage = 0;
             resetCombo(NowState);
             break;
-        case BattleEmulator::COUNTER:
+        case BattleEmulator::COUNTER: {
             (*position)++; //0x02158584 会心(無効)
-            if (lcg::getPercent<10000>(position) < kaisinnP) {
+            // 素手では剣の会心率補正が付かない。
+            const auto criticalRate = players[attacker].defaultATK == BareHandsAttack
+                ? BareHandsCriticalRate : kaisinnP;
+            if (lcg::getPercent<10000>(position) < criticalRate) {
                 kaisinn = true;
             }
             (*position)++; //みかわし(無効) xxx0x021587b0
@@ -1065,6 +1070,8 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             if (kaisinn) {
                 tmp = players[attacker].atk * lcg::floatRand<95, 105, 100>(position);
                 baseDamage = static_cast<int>((tmp));
+            } else if (baseDamage == 0) {
+                baseDamage = lcg::getPercent<2>(position); // 0x021e81a0
             }
         //if (!kaihi) {
             ProcessRage(position, baseDamage, players, kaisinn);
@@ -1073,6 +1080,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
 
             baseDamage = 0;
             break;
+        }
         case BattleEmulator::ACROBATSTAR_KAIHI:
             //(*position) += 2;
             //(*position)++;//アクロバットスター判定
@@ -1097,7 +1105,8 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             (*position)++; //関係ない
             (*position)++; //会心
             (*position)++; //回避
-            FUN_0207564c(position, players[attacker].defaultATK, players[defender].def);
+            // アクロバットスターの対象は使用者自身。
+            FUN_0207564c(position, players[attacker].defaultATK, players[attacker].def);
             (*position)++; //不明
             break;
         case BattleEmulator::ATTACK_ENEMY:
