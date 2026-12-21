@@ -13,6 +13,7 @@ struct Statistics {
     int prefixLength = 0;
     int exactPosition = -1;
     int equipmentChanges = -1;
+    int cursorMoves = -1;
     int replayRejected = 0;
     uint32_t expanded = 0;
     double elapsedMs = 0;

@@ -573,7 +573,8 @@ namespace {
                   << " equipment_changes=" << searchStats.equipmentChanges
                   << " elapsed_ms=" << searchStats.elapsedMs
                   << " expanded=" << searchStats.expanded
-                  << " replay_rejected=" << searchStats.replayRejected << '\n';
+                  << " replay_rejected=" << searchStats.replayRejected
+                  << " cursor_moves=" << searchStats.cursorMoves << '\n';
         if (!searchStats.victory || !genome.Initialized || genome.EnemyPlayer.hp != 0) {
             return false;
         }
