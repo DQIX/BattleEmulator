@@ -50,13 +50,14 @@ const PHASE_MODE_STORAGE_KEY = "dq9BilyoumaPhaseMode";
 const PHASE_FALLBACK_STORAGE_KEY = "dq9BilyoumaPhaseFallback";
 // 560190 / 64 = 280095 / 32 ticks per DS display frame. Keep both parities.
 const FRAME_TICKS_32 = 280095n;
-const PHASE_RADIUS = 32n;
+const INITIAL_PHASE = {center32: -40n * 32n, radius: 32n};
 const SHORTCUT_STORAGE_KEY = "dq9ButtonShortcuts";
 const AUTO_TIMER_MAX_SECONDS = 30 * 60 * 60;
 const AUTO_TIMER_CORRECTION_LIMIT_MS = 5 * 60 * 1000;
 const AUTO_TIMER_FRACTION_SCALE = 10000;//これはUI表示上の精度
 const SEED_MEMO_STORAGE_KEY = "dq9SeedMemoList";
 const SEED_MEMO_LIMIT = 1000;
+const MEMO_WINDOW_MS = 10 * 60 * 1000;
 const DS_TIMER_CLOCK_HZ = 33513982n; // 重要定数、変更するな
 const DS_TIMER_PRESCALER = 64n; //重要定数、変更するな
 const DS_FRAME_SECONDS = Number(FRAME_TICKS_32 * DS_TIMER_PRESCALER) / (32 * Number(DS_TIMER_CLOCK_HZ));
@@ -315,13 +316,11 @@ function restoreAutoTimerFractionForInput(inputText) {
     setAutoTimerFractionDigits(null, "");
 }
 
-async function hashStringSHA256(text) {
-    const data = new TextEncoder().encode(text);
-    const buf = await crypto.subtle.digest("SHA-256", data);
-    const hashArray = Array.from(new Uint8Array(buf));
-    return hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
+function sameMemoWindow(entry, seed, now) {
+    if (!entry || entry.seed !== seed) return false;
+    const age = now - Date.parse(entry.savedAt);
+    return age >= 0 && age < MEMO_WINDOW_MS;
 }
-
 
 function loadSeedMemos() {
     const stored = localStorage.getItem(SEED_MEMO_STORAGE_KEY);
@@ -330,7 +329,29 @@ function loadSeedMemos() {
     }
     try {
         const parsed = JSON.parse(stored);
-        return Array.isArray(parsed) ? parsed : [];
+        if (!Array.isArray(parsed)) return [];
+        // Legacy rows were keyed by input. Group oldest first so later edits
+        // never extend the ten-minute window from the first observation.
+        const bySeed = new Map();
+        const rows = [];
+        for (const entry of parsed.reverse()) {
+            if (/^\d+$/.test(entry.seed)) {
+                entry.seed = BigInt(entry.seed).toString();
+                entry.matchType ??= "full";
+                const previous = bySeed.get(entry.seed);
+                if (sameMemoWindow(previous, entry.seed, Date.parse(entry.savedAt))) {
+                    const notes = [...new Set([previous.memo, entry.memo].filter(Boolean))];
+                    Object.assign(previous, entry, {
+                        id: previous.id, savedAt: previous.savedAt, memo: notes.join(" / "),
+                        autoTimerInternalSec: entry.autoTimerInternalSec ?? previous.autoTimerInternalSec
+                    });
+                    continue;
+                }
+                bySeed.set(entry.seed, entry);
+            }
+            rows.push(entry);
+        }
+        return rows.reverse();
     } catch (err) {
         console.error("seed memo load failed:", err);
         return [];
@@ -338,20 +359,11 @@ function loadSeedMemos() {
 }
 
 function saveSeedMemos(list) {
-    localStorage.setItem(SEED_MEMO_STORAGE_KEY, JSON.stringify(list));
-}
-
-async function buildMemoFingerprint(entry) {
-    const payload = {
-        seed: entry.seed ?? "",
-        input: entry.input,
-        timeText: entry.timeText,
-        fractionDigits: entry.fractionDigits || 0,
-        driftText: entry.driftText || "",
-        offsetSeconds: entry.offsetSeconds,
-        searchRangeSeconds: entry.searchRangeSeconds
-    };
-    return await hashStringSHA256(JSON.stringify(payload));
+    try {
+        localStorage.setItem(SEED_MEMO_STORAGE_KEY, JSON.stringify(list));
+    } catch (err) {
+        appendLog(`seed memo save failed: ${err.message}`);
+    }
 }
 
 function buildOverrideUrl(entry) {
@@ -428,6 +440,8 @@ function renderSeedMemos(list) {
         entry.fractionDigits = normalizeFractionDigits(entry.fractionDigits) || 0;
         const row = ui.memoRowTemplate.content.firstElementChild.cloneNode(true);
         row.querySelector("[data-memo-field='seed']").textContent = entry.seed;
+        row.querySelector("[data-memo-field='match']").textContent = entry.matchType ? t(`memoMatch_${entry.matchType}`, entry.matchType) : "-";
+        row.querySelector("[data-memo-field='phase']").textContent = memoPhase(entry) || "-";
         const timerButton = row.querySelector("[data-memo-field='internal-timer']");
         const timerText = formatInternalTimer(entry.autoTimerInternalSec);
         timerButton.textContent = timerText || "-";
@@ -463,28 +477,27 @@ function renderSeedMemos(list) {
     });
 }
 
-async function recordSeedMemo(parsed, inputText, driftText, seedText, preciseTimeUnits, autoTimerInternalSec) {
-    if (!state.active || !parsed) {
-        return;
-    }
+function recordSeedMemo(seed, matchType, parsed, input, preciseTimeUnits, autoTimerInternalSec) {
+    const now = Date.now();
+    const seedText = seed.toString();
+    const index = state.memoList.findIndex(item => sameMemoWindow(item, seedText, now));
+    const previous = state.memoList[index];
+    // Re-checking with the filter on must not downgrade a full-range hit.
+    if (previous?.matchType === "full" && matchType !== "full") return;
     const entry = {
-        seed: seedText ?? "",
-        autoTimerInternalSec,
+        id: previous?.id ?? `${seedText}:${now}`,
+        seed: seedText, matchType, input,
+        memo: previous?.memo || "",
+        autoTimerInternalSec: autoTimerInternalSec ?? previous?.autoTimerInternalSec,
         emulatorLabel: state.active.label,
-        input: inputText,
         timeText: formatInputTime(parsed),
-        // Timer correction may already have changed the fraction in the UI.
         fractionDigits: splitScaledTimeUnits(preciseTimeUnits).fraction,
-        driftText: driftText || "",
+        driftText: computeSeedDriftText(seed, parsed, preciseTimeUnits),
         offsetSeconds: state.offsetSeconds,
         searchRangeSeconds: state.searchRangeSeconds,
-        savedAt: new Date().toISOString()
+        savedAt: previous?.savedAt ?? new Date(now).toISOString()
     };
-    entry.id = await buildMemoFingerprint(entry);
-    const exists = state.memoList.some((item) => item.id === entry.id);
-    if (exists) {
-        return;
-    }
+    if (previous) state.memoList.splice(index, 1);
     state.memoList.unshift(entry);
     if (state.memoList.length > SEED_MEMO_LIMIT) {
         state.memoList.length = SEED_MEMO_LIMIT;
@@ -498,7 +511,11 @@ function formatInternalTimer(seconds) {
     return Number.isFinite(seconds) ? seconds.toFixed(6) : "";
 }
 
-const MEMO_COLUMNS = ["Seed", "AutoTimerInternalSec", "Time", "Fraction", "Real", "Emu", "Offset", "Range", "Drift", "Input", "Memo"];
+function memoPhase(entry) {
+    return /^\d+$/.test(entry.seed) ? String(Number(seedPhase32(BigInt(entry.seed))) / 32) : "";
+}
+
+const MEMO_COLUMNS = ["Seed", "AutoTimerInternalSec", "Time", "Fraction", "Real", "Emu", "Offset", "Range", "Drift", "Input", "Memo", "Match", "PhaseTicks"];
 
 function memoExportRow(entry) {
     return [
@@ -512,7 +529,9 @@ function memoExportRow(entry) {
         entry.searchRangeSeconds,
         entry.driftText || "-",
         entry.input.replace(/\n/g, " "),
-        entry.memo || ""
+        entry.memo || "",
+        entry.matchType || "",
+        memoPhase(entry)
     ];
 }
 
@@ -1404,14 +1423,14 @@ function splitRange(start, end, threads) {
 
 // Scan every frame in the configured range. Keeping the signed phase in
 // 1/32 ticks is exactly equivalent to seed + k * 280095/32, without rounding.
-function phaseSeedWindows({start, end}, center32) {
+function phaseSeedWindows({start, end}, {center32, radius}) {
     const windows = [];
     const first = start * 32n / FRAME_TICKS_32;
     const last = end * 32n / FRAME_TICKS_32 + 1n;
     for (let frame = first; frame <= last; frame++) {
         const base = frame * FRAME_TICKS_32 + center32;
-        const lo = ((base + 31n) >> 5n) - PHASE_RADIUS;
-        const hi = (base >> 5n) + PHASE_RADIUS + 1n;
+        const lo = ((base + 31n) >> 5n) - radius;
+        const hi = (base >> 5n) + radius + 1n;
         const from = lo < start ? start : lo;
         const to = hi > end ? end : hi;
         if (from < to) windows.push([from, to]);
@@ -1678,7 +1697,7 @@ function initSettings() {
     ui.themeSelect.value = state.theme;
     ui.langSelect.value = state.lang;
     ui.preloadToggle.checked = state.preload;
-    ui.phaseMode.checked = ["auto", "negative", "both", "positive"].includes(localStorage.getItem(PHASE_MODE_STORAGE_KEY));
+    ui.phaseMode.checked = localStorage.getItem(PHASE_MODE_STORAGE_KEY) !== "full";
     ui.phaseFallback.checked = localStorage.getItem(PHASE_FALLBACK_STORAGE_KEY) === "1";
     updatePhaseOptions();
     state.shortcutBindings = loadShortcutBindings();
@@ -1690,8 +1709,8 @@ function initSettings() {
     renderShortcutSettings();
 }
 
-async function scanSeedRanges(clients, ranges, moduleKey, center32) {
-    const status = center32 !== null ? "phaseRunning" : "running";
+async function scanSeedRanges(clients, ranges, moduleKey, phase) {
+    const status = phase ? "phaseRunning" : "running";
     setSeedState(status, 0);
     let totalFound = 0;
     let foundSeed = "";
@@ -1700,7 +1719,7 @@ async function scanSeedRanges(clients, ranges, moduleKey, center32) {
     let candidates = 0n;
     await Promise.all(clients.map(async (client, index) => {
         const range = ranges[index];
-        const seedWindows = center32 !== null ? phaseSeedWindows(range, center32) : undefined;
+        const seedWindows = phase ? phaseSeedWindows(range, phase) : undefined;
         if (seedWindows) {
             for (const [from, to] of seedWindows) candidates += to - from;
         }
@@ -1724,7 +1743,7 @@ async function scanSeedRanges(clients, ranges, moduleKey, center32) {
         if (speed > bestSpeed) bestSpeed = speed;
         appendLog(`worker ${index + 1} turns=${turns} elapsed=${elapsedMs}ms speed=${speed} (m turns/s)`);
     }));
-    if (center32 !== null) appendLog(`phase: ${candidates} seeds checked, ${totalFound} matched`);
+    if (phase) appendLog(`phase: ${candidates} seeds checked, ${totalFound} matched`);
     return {totalFound, foundSeed, foundIndex, bestSpeed};
 }
 
@@ -1761,10 +1780,16 @@ async function runSearch() {
         state.offsetSeconds,
         preciseTimeUnits
     );
-    const usePhase = ui.phaseMode.checked;
+    // Additional actions for the same capture must use the original reference,
+    // never the seed just inferred from those actions.
     const base = state.phaseBase;
-    const relative = base && preciseTimeUnits > base.timeUnits;
-    const center32 = relative ? seedPhase32(base.seed) : -40n * 32n;
+    let referenceSeed = null;
+    if (base && preciseTimeUnits > base.timeUnits) referenceSeed = base.seed;
+    if (base && preciseTimeUnits === base.timeUnits) referenceSeed = base.referenceSeed;
+    let phase = null;
+    if (ui.phaseMode.checked) {
+        phase = referenceSeed === null ? INITIAL_PHASE : {center32: seedPhase32(referenceSeed), radius: 16n};
+    }
     const fallback = ui.phaseFallback.checked;
     const ranges = splitRange(start < 1n ? 1n : start, end, threads);
     if (!ranges.length) {
@@ -1777,9 +1802,12 @@ async function runSearch() {
     ui.runButton.disabled = true;
     updatePhaseOptions();
     updateAutoTimerButtons();
-    setSeedState(usePhase ? "phaseRunning" : "running", 0);
+    setSeedState(phase ? "phaseRunning" : "running", 0);
     appendLog(`range ${ranges[0].start} -> ${end} using ${ranges.length} workers`);
-    if (usePhase) appendLog(`phase: ${Number(center32) / 32} ±${PHASE_RADIUS} ticks${relative ? ` from seed ${base.seed}` : ""}`);
+    if (phase) {
+        const source = referenceSeed === null ? "" : ` from seed ${referenceSeed}`;
+        appendLog(`phase: ${Number(phase.center32) / 32} ±${phase.radius} ticks${source}`);
+    }
     const inputActions = parsed.actions.join(" ");
 
     const moduleUrl = new URL(state.active.module, window.location.href).toString();
@@ -1812,11 +1840,10 @@ async function runSearch() {
         }
 
         const scanStart = performance.now();
-        let estimated = usePhase;
-        let scan = await scanSeedRanges(clients, ranges, moduleUrl, usePhase ? center32 : null);
-        if (estimated && scan.totalFound === 0 && fallback) {
+        let scan = await scanSeedRanges(clients, ranges, moduleUrl, phase);
+        if (phase && scan.totalFound === 0 && fallback) {
             appendLog("phase miss: retrying full range");
-            estimated = false;
+            phase = null;
             scan = await scanSeedRanges(clients, ranges, moduleUrl, null);
         }
         const {totalFound, foundSeed, foundIndex, bestSpeed} = scan;
@@ -1831,9 +1858,14 @@ async function runSearch() {
             return;
         }
 
+        const seed = BigInt(foundSeed);
+        const matchType = !phase ? "full" : referenceSeed === null ? "fixed" : "relative";
+        state.phaseBase = {seed, timeUnits: preciseTimeUnits, referenceSeed};
         setSeedValues(foundSeed, parsed, preciseTimeUnits);
-        setSeedState(estimated ? "phaseEstimate" : "found", totalFound);
-        appendLog(`${estimated ? "estimated" : "found"} seed ${foundSeed}, phase ${ui.seedPhase.textContent}`);
+        setSeedState(phase ? `memoMatch_${matchType}` : "found", totalFound);
+        appendLog(`${phase ? "estimated" : "found"} seed ${foundSeed}, phase ${ui.seedPhase.textContent}`);
+        // Persist before requesting tactics: that worker can fail or be interrupted.
+        recordSeedMemo(seed, matchType, parsed, input, preciseTimeUnits, timerSample?.autoTimerInternalSec);
 
         clients.forEach((client, index) => {
             if (index !== foundIndex) {
@@ -1878,16 +1910,8 @@ async function runSearch() {
             `searcher worker turns=${turns} elapsed=${elapsedMs}ms speed=${speed} (m turns/s)`
         );
 
-        // An in-band singleton can still have matches outside the band.
-        if (!estimated) {
-            const seed = BigInt(foundSeed);
-            const driftText = computeSeedDriftText(seed, parsed, preciseTimeUnits);
-            state.phaseBase = {seed, timeUnits: preciseTimeUnits};
-            if (shouldCorrectAutoTimer) {
-                applySearchResultAutoTimerCorrection(seed);
-            }
-            recordSeedMemo(parsed, input, driftText, foundSeed, preciseTimeUnits, timerSample?.autoTimerInternalSec);
-        }
+        // Estimates inform the next phase window but never move the clock.
+        if (!phase && shouldCorrectAutoTimer) applySearchResultAutoTimerCorrection(seed);
 
         appendLog("dump table ready");
         searchClient.terminate();
