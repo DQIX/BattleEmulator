@@ -40,6 +40,8 @@ constexpr int baseHP = 79;
 constexpr int kaisinnP = 500;
 constexpr int baseHP = 89;
 #endif
+constexpr int BareHandsATK = 45;
+constexpr int BareHandsCriticalRate = 200; // 10000分率
 constexpr int DragonSlashKaisinnP = kaisinnP / 2;
 constexpr int WooshSlashKaisinnP = 100;
 
@@ -500,11 +502,11 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         // Weapon requests precede both actors. A sleeping player keeps the old weapon.
         const int weapon = actionTable & ACTION_BARE_HANDS;
         actionTable &= ~ACTION_BARE_HANDS;
-        const int requestedATK = weapon ? 45 : 82;
+        const int requestedATK = weapon ? BareHandsATK : 82;
         auto &hero = players[0];
         int changeAt = -1;
         if (genePosition != -1 && !hero.sleeping && !hero.paralysis &&
-            (hero.defaultATK == 82 || hero.defaultATK == 45) && hero.defaultATK != requestedATK) {
+            (hero.defaultATK == 82 || hero.defaultATK == BareHandsATK) && hero.defaultATK != requestedATK) {
             hero.atk = hero.defaultATK = requestedATK;
             if (mode == -1 && result) changeAt = result->position;
         }
@@ -1154,7 +1156,9 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             baseDamage = 0;
             resetCombo(NowState);
             break;
+        case BattleEmulator::ACROBATIC_STAR:
         case BattleEmulator::DEFENCE:
+            // 防御・アクロバットスターは使用者自身が対象。
             (*position) += 2;
             (*position)++; //関係ない
             (*position)++; //会心
@@ -1165,6 +1169,13 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             }
             if (baseDamage != 0) {
                 (*position)++; //不明 0x021e54fc
+            }
+            if ((Id & 0xffff) == ACROBATIC_STAR) {
+                players[0].acrobaticStar = true;
+                players[0].acrobaticStarTurn = 6;
+                players[0].specialCharge = false;
+                players[0].specialChargeTurn = 0;
+                return 0;
             }
             if (!players[attacker].specialCharge && !players[attacker].sleeping && !players[attacker].paralysis) {
                 (*position)++; //必殺チャージ(敵) 0x021ed7a8
@@ -1177,14 +1188,15 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             baseDamage = 0;
             resetCombo(NowState);
             break;
-        case BattleEmulator::COUNTER:
+        case BattleEmulator::COUNTER: {
             if (transitionEvents != nullptr && transitionEventCount != nullptr && *transitionEventCount < 8) {
                 transitionEvents[(*transitionEventCount)++] = BattleEmulator::COUNTER;
             }
             (*position)++; //0x02158584 会心(無効)
-            if (lcg::getPercent<10000>(position) < kaisinnP) {
-                kaisinn = true;
-            }
+            // 素手では剣の会心率補正が付かない。
+            const auto criticalRate = players[attacker].defaultATK == BareHandsATK
+                ? BareHandsCriticalRate : kaisinnP;
+            kaisinn = lcg::getPercent<10000>(position) < criticalRate;
             (*position)++; //みかわし(無効) xxx0x021587b0
         // if (!kaihi) {
             (*position)++; //盾ガード
@@ -1202,6 +1214,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
 
             baseDamage = 0;
             break;
+        }
         case BattleEmulator::ACROBATSTAR_KAIHI:
             if (transitionEvents != nullptr && transitionEventCount != nullptr && *transitionEventCount < 8) {
                 transitionEvents[(*transitionEventCount)++] = BattleEmulator::ACROBATSTAR_KAIHI;
@@ -1218,19 +1231,6 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
                 (*position)++; //0x021ed7a8
             }
             baseDamage = 0;
-            break;
-        case BattleEmulator::ACROBATIC_STAR:
-            players[0].acrobaticStar = true;
-            players[0].acrobaticStarTurn = 6;
-            players[0].specialCharge = false;
-            players[0].specialChargeTurn = 0;
-
-            (*position) += 2;
-            (*position)++; //関係ない
-            (*position)++; //会心
-            (*position)++; //回避
-            FUN_0207564c(position, players[attacker].defaultATK, players[defender].def);
-            (*position)++; //不明
             break;
         case BattleEmulator::ATTACK_ENEMY:
         case BattleEmulator::SKY_ATTACK:
