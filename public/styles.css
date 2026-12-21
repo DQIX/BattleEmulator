@@ -448,7 +448,7 @@ body::before {
   gap: 12px 32px;
 }
 
-.panel-white-start .toggle input:focus-visible + .toggle-ui {
+.toggle input:focus-visible + .toggle-ui {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
@@ -536,10 +536,6 @@ h2 {
   grid-column: 1 / -1;
   min-width: 0;
   font-size: 14px;
-}
-
-.bgm-capture summary {
-  cursor: pointer;
 }
 
 .bgm-buttons {
@@ -1413,6 +1409,11 @@ h2 {
   left: 4px;
   top: 3px;
   transition: transform 0.2s ease;
+}
+
+.panel-emulator .toggle input:disabled + .toggle-ui {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .toggle input:checked + .toggle-ui {
