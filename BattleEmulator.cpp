@@ -755,26 +755,28 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             return 0;
             break;
         case BattleEmulator::ACROBATIC_STAR:
-            players[0].acrobaticStar = true;
-            players[0].acrobaticStarTurn = 6;
-            players[0].specialCharge = false;
-            players[0].specialChargeTurn = 0;
-
-            (*position) += 2;
-            (*position)++; //関係ない
-            (*position)++; //会心
-            (*position)++; //回避
-            FUN_0207564c(position, players[attacker].defaultATK, players[attacker].def);
-            (*position)++; //不明
-            break;
         case BattleEmulator::DEFENCE:
-        case BattleEmulator::CURE_PARALYSIS:
+        case BattleEmulator::CURE_PARALYSIS: {
+            const int action = Id & 0xffff;
             (*position) += 2;
             (*position)++; //関係ない
             (*position)++; //会心
             (*position)++; //回避
-            FUN_0207564c(position, players[attacker].defaultATK, players[attacker].def);
-            (*position)++; //不明
+            // 防御・アクロバットスターは使用者自身が対象。麻痺解除は従来どおり固定1消費。
+            int selfDamage = FUN_0207564c(position, players[attacker].defaultATK, players[attacker].def);
+            if (action != CURE_PARALYSIS && selfDamage == 0) {
+                selfDamage = lcg::getPercent<2>(position); //0x021e81a0
+            }
+            if (action == CURE_PARALYSIS || selfDamage != 0) {
+                (*position)++; //0x021e54fc
+            }
+            if (action == ACROBATIC_STAR) {
+                players[0].acrobaticStar = true;
+                players[0].acrobaticStarTurn = 6;
+                players[0].specialCharge = false;
+                players[0].specialChargeTurn = 0;
+                return 0;
+            }
             if (!players[attacker].specialCharge) {
                 (*position)++; //必殺チャージ(敵)
                 if (lcg::getPercent<100>(position) < 1) {
@@ -784,6 +786,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
                 }
             }
             break;
+        }
         case BattleEmulator::VICTIMISER:
             (*position) += 2;
             (*position)++; //アクロバットスターは絶対に発動しない
