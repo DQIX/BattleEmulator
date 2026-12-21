@@ -1550,7 +1550,6 @@ function setActiveEmulator(index) {
         return;
     }
     state.active = emulator;
-    updatePhaseOptions();
     ui.emulatorMeta.textContent = `${emulator.branch} :: ${emulator.module}`;
     appendLog(`selected emulator ${emulator.label}`);
     if (state.preload) {
@@ -1662,7 +1661,7 @@ function applyTheme(theme) {
 }
 
 function updatePhaseOptions() {
-    ui.phaseMode.disabled = state.running || state.active?.branch !== "bilyouma_new_arugo";
+    ui.phaseMode.disabled = state.running;
     ui.phaseFallback.disabled = ui.phaseMode.disabled || !ui.phaseMode.checked;
 }
 
@@ -1762,8 +1761,7 @@ async function runSearch() {
         state.offsetSeconds,
         preciseTimeUnits
     );
-    const supportsPhase = state.active.branch === "bilyouma_new_arugo";
-    const usePhase = supportsPhase && ui.phaseMode.checked;
+    const usePhase = ui.phaseMode.checked;
     const base = state.phaseBase;
     const relative = base && preciseTimeUnits > base.timeUnits;
     const center32 = relative ? seedPhase32(base.seed) : -40n * 32n;
@@ -1884,9 +1882,7 @@ async function runSearch() {
         if (!estimated) {
             const seed = BigInt(foundSeed);
             const driftText = computeSeedDriftText(seed, parsed, preciseTimeUnits);
-            if (supportsPhase) {
-                state.phaseBase = {seed, timeUnits: preciseTimeUnits};
-            }
+            state.phaseBase = {seed, timeUnits: preciseTimeUnits};
             if (shouldCorrectAutoTimer) {
                 applySearchResultAutoTimerCorrection(seed);
             }
