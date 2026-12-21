@@ -1000,7 +1000,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
 
             baseDamage = FUN_021e8458_typeD<10>(position, CalculateMidHealBase(players));
             if (kaisinn) {
-                tmp1 *= lcg::floatRand<15, 20, 10>(position); //TODO
+                tmp1 = baseDamage * lcg::floatRand<15, 20, 10>(position); //TODO
             } else {
                 tmp1 = baseDamage;
             }
