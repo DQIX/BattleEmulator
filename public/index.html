@@ -138,15 +138,10 @@
                         found: "Full range: unique",
                         notFound: "No unique seed",
                         error: "Error",
-                        phaseMode: "Seed search (experimental phase filter)",
-                        phaseOff: "Normal: full range",
-                        phaseBoth: "Fast: both bands (−40 / +266)",
-                        phaseNegative: "Fast: −40 ±32 ticks",
-                        phasePositive: "Fast: +266 ±48 ticks",
+                        phaseMode: "Phase filter (Bilyouma)",
+                        phaseFallback: "Retry full range on zero matches",
                         phaseRunning: "Checking phase bands",
-                        phaseEstimate: "Estimated seed",
-                        phaseNotice: "Only the selected bands were checked. No memo or timer correction. Add more actions to confirm.",
-                        phaseVerify: "Run full search",
+                        phaseEstimate: "Estimate: turn off filter to confirm",
                         seedPhase: "Phase (ticks)",
                         reserved: "reserved",
                         seedHex: "Hex",
@@ -352,15 +347,10 @@
                         found: "全範囲で一意",
                         notFound: "特定できません",
                         error: "エラー",
-                        phaseMode: "シード検索（位相絞り込みは実験機能）",
-                        phaseOff: "通常：全範囲",
-                        phaseBoth: "高速：両方の位相帯（−40 / +266）",
-                        phaseNegative: "高速：−40 ±32 tick",
-                        phasePositive: "高速：+266 ±48 tick",
+                        phaseMode: "位相絞り込み（病魔）",
+                        phaseFallback: "0件のとき全範囲で再検索",
                         phaseRunning: "位相帯を検索中",
-                        phaseEstimate: "推定シード",
-                        phaseNotice: "選択した位相帯のみで一致。メモ保存・タイマー補正は行いません。必要に応じて行動を追加入力し、全範囲で確認してください。",
-                        phaseVerify: "全範囲で再検索",
+                        phaseEstimate: "推定（絞り込みOFFで再検索して確認）",
                         seedPhase: "位相 (tick)",
                         reserved: "予約",
                         seedHex: "Hex",
@@ -484,8 +474,8 @@
                 <div id="autoTimerStatus" class="auto-timer-status" data-i18n="autoTimerStatusIdle">No timer anchor yet.
                     Press Start Timer when the in-game timer begins.
                 </div>
-                <details class="bgm-capture">
-                    <summary data-i18n="bgmTitle">Capture time on boss music (experimental)</summary>
+                <div class="bgm-capture">
+                    <strong data-i18n="bgmTitle">Capture time on boss music (experimental)</strong>
                     <p class="hint" data-i18n="bgmHint"></p>
                     <div class="field-row">
                         <label class="field">
@@ -499,7 +489,7 @@
                     </div>
                     <meter id="bgmLevel" min="0" max="1" value="0" aria-label="Audio level"></meter>
                     <output id="bgmStatus" class="auto-timer-status" role="status"></output>
-                </details>
+                </div>
             </div>
         </section>
 
@@ -532,14 +522,15 @@
                         value="6"
                 />
             </label>
-            <label id="phaseField" class="field" hidden>
-                <span data-i18n="phaseMode">Seed search (experimental phase filter)</span>
-                <select id="phaseMode">
-                    <option value="full" data-i18n="phaseOff">Normal: full range</option>
-                    <option value="both" data-i18n="phaseBoth">Fast: both bands (−40 / +266)</option>
-                    <option value="negative" data-i18n="phaseNegative">Fast: −40 ±32 ticks</option>
-                    <option value="positive" data-i18n="phasePositive">Fast: +266 ±48 ticks</option>
-                </select>
+            <label class="toggle">
+                <input id="phaseMode" type="checkbox" disabled />
+                <span class="toggle-ui"></span>
+                <span data-i18n="phaseMode">Phase filter (Bilyouma)</span>
+            </label>
+            <label class="toggle">
+                <input id="phaseFallback" type="checkbox" disabled />
+                <span class="toggle-ui"></span>
+                <span data-i18n="phaseFallback">Retry full range on zero matches</span>
             </label>
             <div id="emulatorMeta" class="meta-line">manifest not loaded</div>
         </section>
@@ -567,10 +558,6 @@
             <div class="panel-header">
                 <h2 data-i18n="dump">Dump Table</h2>
                 <span id="seedState" class="chip chip-accent" role="status">waiting</span>
-            </div>
-            <div id="phaseWarning" hidden>
-                <span class="meta-line" data-i18n="phaseNotice"></span>
-                <button id="phaseVerify" type="button" class="run-button run-button-secondary" data-i18n="phaseVerify">Run full search</button>
             </div>
             <textarea
                     id="dumpOutput"

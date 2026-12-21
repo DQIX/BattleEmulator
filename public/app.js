@@ -4,10 +4,8 @@ const ui = {
     emulatorStatus: document.getElementById("emulatorStatus"),
     offsetSeconds: document.getElementById("offsetSeconds"),
     searchRangeSeconds: document.getElementById("searchRangeSeconds"),
-    phaseField: document.getElementById("phaseField"),
     phaseMode: document.getElementById("phaseMode"),
-    phaseWarning: document.getElementById("phaseWarning"),
-    phaseVerify: document.getElementById("phaseVerify"),
+    phaseFallback: document.getElementById("phaseFallback"),
     seedPhase: document.getElementById("seedPhase"),
     threads: document.getElementById("threads"),
     actionInput: document.getElementById("actionInput"),
@@ -49,12 +47,10 @@ const OFFSET_STORAGE_KEY = "dq9OffsetSeconds";
 const DEFAULT_SEARCH_RANGE_SECONDS = 6;
 const SEARCH_RANGE_STORAGE_KEY = "dq9SearchRangeSeconds";
 const PHASE_MODE_STORAGE_KEY = "dq9BilyoumaPhaseMode";
+const PHASE_FALLBACK_STORAGE_KEY = "dq9BilyoumaPhaseFallback";
 // 560190 / 64 = 280095 / 32 ticks per DS display frame. Keep both parities.
 const FRAME_TICKS_32 = 280095n;
-const PHASE_BANDS = [
-    {mode: "negative", center: -40n, radius: 32n},
-    {mode: "positive", center: 266n, radius: 48n}
-];
+const PHASE_RADIUS = 32n;
 const SHORTCUT_STORAGE_KEY = "dq9ButtonShortcuts";
 const AUTO_TIMER_MAX_SECONDS = 30 * 60 * 60;
 const AUTO_TIMER_CORRECTION_LIMIT_MS = 5 * 60 * 1000;
@@ -108,6 +104,7 @@ const state = {
     autoTimerFractionSourceTimeText: "",
     autoTimerCorrectionCount: 0,
     bgmFrameBase: null,
+    phaseBase: null,
     shortcutBindings: {},
     shortcutCaptureTarget: "",
     shortcutPointerInsideWindow: true
@@ -241,7 +238,8 @@ function setAutoTimerFractionDigits(value, timeText = "") {
     }
     const digits = normalizeFractionDigits(value);
     ui.autoTimerFractionInput.value = digits === null || digits === 0 ? "" : formatFractionDigits(digits);
-    state.autoTimerFractionSourceTimeText = digits === null || digits === 0 ? "" : timeText;
+    // An exact .0000 capture must not inherit a nonzero fraction from a memo.
+    state.autoTimerFractionSourceTimeText = digits === null ? "" : timeText;
     updateAutoTimerFractionVisibility();
 }
 
@@ -306,8 +304,7 @@ function restoreAutoTimerFractionForInput(inputText) {
         setAutoTimerFractionDigits(null, "");
         return;
     }
-    const currentDigits = getAutoTimerFractionDigits();
-    if (state.autoTimerFractionSourceTimeText === timeText && currentDigits !== null) {
+    if (state.autoTimerFractionSourceTimeText === timeText) {
         return;
     }
     const digits = findMemoFractionDigitsForInput(inputText);
@@ -723,6 +720,11 @@ function computeSeedDriftText(seed, parsed, preciseTimeUnits = null) {
     return formatScaledSeconds(driftUs, displayScale);
 }
 
+function seedPhase32(seed) {
+    const half = FRAME_TICKS_32 / 2n;
+    return (seed * 32n + half) % FRAME_TICKS_32 - half;
+}
+
 function setSeedValues(seedText, parsedTime, preciseTimeUnits = null) {
     if (!seedText) {
         ui.seedHex.textContent = "-";
@@ -734,14 +736,12 @@ function setSeedValues(seedText, parsedTime, preciseTimeUnits = null) {
     }
     const seed = BigInt(seedText);
     ui.seedHex.textContent = `0x${seed.toString(16)}`;
-    const half = FRAME_TICKS_32 / 2n;
-    const phase = (seed * 32n + half) % FRAME_TICKS_32 - half;
+    const phase = seedPhase32(seed);
     ui.seedPhase.textContent = `${phase > 0n ? "+" : ""}${Number(phase) / 32}`;
     ui.seedDrift.textContent = parsedTime ? computeSeedDriftText(seed, parsedTime, preciseTimeUnits) : "-";
 }
 
 function clearOutputs() {
-    ui.phaseWarning.hidden = true;
     ui.dumpOutput.value = "";
     setSeedValues("");
     setSeedState("waiting");
@@ -1282,6 +1282,7 @@ function setAutoTimerAnchor(parsed, perfNow) {
 }
 
 function startManualAutoTimer(perfNow = performance.now()) {
+    state.phaseBase = null;
     setAutoTimerAnchorSeconds(normalizeOffsetSeconds(state.offsetSeconds), perfNow);
 }
 
@@ -1323,6 +1324,7 @@ window.battleAutoTimer = Object.freeze({
 function clearAutoTimerAnchor() {
     state.autoTimerAnchor = null;
     state.bgmFrameBase = null;
+    state.phaseBase = null;
     state.autoTimerAppliedPrefix = "";
     state.autoTimerLastUse = null;
     state.autoTimerCorrectionCount = 0;
@@ -1400,22 +1402,19 @@ function splitRange(start, end, threads) {
     return ranges;
 }
 
-// Intersect each inclusive phase band with this worker's half-open seed range.
-// Round the lower endpoint up and the upper endpoint down, without rounding
-// the frame period itself. The last frame can contribute a negative phase.
-function phaseSeedWindows({start, end}, bands) {
+// Scan every frame in the configured range. Keeping the signed phase in
+// 1/32 ticks is exactly equivalent to seed + k * 280095/32, without rounding.
+function phaseSeedWindows({start, end}, center32) {
     const windows = [];
     const first = start * 32n / FRAME_TICKS_32;
     const last = end * 32n / FRAME_TICKS_32 + 1n;
     for (let frame = first; frame <= last; frame++) {
-        for (const {center, radius} of bands) {
-            const base = frame * FRAME_TICKS_32 + center * 32n;
-            const lo = ((base + 31n) >> 5n) - radius;
-            const hi = (base >> 5n) + radius + 1n;
-            const from = lo < start ? start : lo;
-            const to = hi > end ? end : hi;
-            if (from < to) windows.push([from, to]);
-        }
+        const base = frame * FRAME_TICKS_32 + center32;
+        const lo = ((base + 31n) >> 5n) - PHASE_RADIUS;
+        const hi = (base >> 5n) + PHASE_RADIUS + 1n;
+        const from = lo < start ? start : lo;
+        const to = hi > end ? end : hi;
+        if (from < to) windows.push([from, to]);
     }
     return windows;
 }
@@ -1551,7 +1550,7 @@ function setActiveEmulator(index) {
         return;
     }
     state.active = emulator;
-    ui.phaseField.hidden = emulator.branch !== "bilyouma_new_arugo";
+    updatePhaseOptions();
     ui.emulatorMeta.textContent = `${emulator.branch} :: ${emulator.module}`;
     appendLog(`selected emulator ${emulator.label}`);
     if (state.preload) {
@@ -1662,6 +1661,11 @@ function applyTheme(theme) {
     localStorage.setItem("dq9Theme", theme);
 }
 
+function updatePhaseOptions() {
+    ui.phaseMode.disabled = state.running || state.active?.branch !== "bilyouma_new_arugo";
+    ui.phaseFallback.disabled = ui.phaseMode.disabled || !ui.phaseMode.checked;
+}
+
 function initSettings() {
     const config = window.APP_CONFIG || {};
     const themes = config.themes || [];
@@ -1675,8 +1679,9 @@ function initSettings() {
     ui.themeSelect.value = state.theme;
     ui.langSelect.value = state.lang;
     ui.preloadToggle.checked = state.preload;
-    ui.phaseMode.value = localStorage.getItem(PHASE_MODE_STORAGE_KEY) || "full";
-    if (!ui.phaseMode.value) ui.phaseMode.value = "full";
+    ui.phaseMode.checked = ["auto", "negative", "both", "positive"].includes(localStorage.getItem(PHASE_MODE_STORAGE_KEY));
+    ui.phaseFallback.checked = localStorage.getItem(PHASE_FALLBACK_STORAGE_KEY) === "1";
+    updatePhaseOptions();
     state.shortcutBindings = loadShortcutBindings();
     applyLanguage(state.lang);
     applyTheme(state.theme);
@@ -1686,8 +1691,8 @@ function initSettings() {
     renderShortcutSettings();
 }
 
-async function scanSeedRanges(clients, ranges, moduleKey, bands) {
-    const status = bands ? "phaseRunning" : "running";
+async function scanSeedRanges(clients, ranges, moduleKey, center32) {
+    const status = center32 !== null ? "phaseRunning" : "running";
     setSeedState(status, 0);
     let totalFound = 0;
     let foundSeed = "";
@@ -1696,7 +1701,7 @@ async function scanSeedRanges(clients, ranges, moduleKey, bands) {
     let candidates = 0n;
     await Promise.all(clients.map(async (client, index) => {
         const range = ranges[index];
-        const seedWindows = bands ? phaseSeedWindows(range, bands) : undefined;
+        const seedWindows = center32 !== null ? phaseSeedWindows(range, center32) : undefined;
         if (seedWindows) {
             for (const [from, to] of seedWindows) candidates += to - from;
         }
@@ -1720,11 +1725,11 @@ async function scanSeedRanges(clients, ranges, moduleKey, bands) {
         if (speed > bestSpeed) bestSpeed = speed;
         appendLog(`worker ${index + 1} turns=${turns} elapsed=${elapsedMs}ms speed=${speed} (m turns/s)`);
     }));
-    if (bands) appendLog(`phase: ${candidates} seeds checked, ${totalFound} matched`);
+    if (center32 !== null) appendLog(`phase: ${candidates} seeds checked, ${totalFound} matched`);
     return {totalFound, foundSeed, foundIndex, bestSpeed};
 }
 
-async function runSearch(forceFull = false) {
+async function runSearch() {
     if (state.running || !state.active) {
         return;
     }
@@ -1757,8 +1762,12 @@ async function runSearch(forceFull = false) {
         state.offsetSeconds,
         preciseTimeUnits
     );
-    const mode = forceFull || ui.phaseField.hidden ? "full" : ui.phaseMode.value;
-    const bands = PHASE_BANDS.filter(band => mode === "both" || band.mode === mode);
+    const supportsPhase = state.active.branch === "bilyouma_new_arugo";
+    const usePhase = supportsPhase && ui.phaseMode.checked;
+    const base = state.phaseBase;
+    const relative = base && preciseTimeUnits > base.timeUnits;
+    const center32 = relative ? seedPhase32(base.seed) : -40n * 32n;
+    const fallback = ui.phaseFallback.checked;
     const ranges = splitRange(start < 1n ? 1n : start, end, threads);
     if (!ranges.length) {
         appendLog("invalid time range");
@@ -1768,11 +1777,11 @@ async function runSearch(forceFull = false) {
     clearOutputs();
     state.running = true;
     ui.runButton.disabled = true;
-    ui.phaseVerify.disabled = true;
-    ui.phaseMode.disabled = true;
+    updatePhaseOptions();
     updateAutoTimerButtons();
-    setSeedState(bands.length ? "phaseRunning" : "running", 0);
-    appendLog(`range ${ranges[0].start} -> ${end} using ${ranges.length} workers (${mode})`);
+    setSeedState(usePhase ? "phaseRunning" : "running", 0);
+    appendLog(`range ${ranges[0].start} -> ${end} using ${ranges.length} workers`);
+    if (usePhase) appendLog(`phase: ${Number(center32) / 32} ±${PHASE_RADIUS} ticks${relative ? ` from seed ${base.seed}` : ""}`);
     const inputActions = parsed.actions.join(" ");
 
     const moduleUrl = new URL(state.active.module, window.location.href).toString();
@@ -1805,9 +1814,9 @@ async function runSearch(forceFull = false) {
         }
 
         const scanStart = performance.now();
-        let estimated = bands.length > 0;
-        let scan = await scanSeedRanges(clients, ranges, moduleUrl, estimated ? bands : null);
-        if (estimated && scan.totalFound === 0) {
+        let estimated = usePhase;
+        let scan = await scanSeedRanges(clients, ranges, moduleUrl, usePhase ? center32 : null);
+        if (estimated && scan.totalFound === 0 && fallback) {
             appendLog("phase miss: retrying full range");
             estimated = false;
             scan = await scanSeedRanges(clients, ranges, moduleUrl, null);
@@ -1825,7 +1834,6 @@ async function runSearch(forceFull = false) {
         }
 
         setSeedValues(foundSeed, parsed, preciseTimeUnits);
-        ui.phaseWarning.hidden = !estimated;
         setSeedState(estimated ? "phaseEstimate" : "found", totalFound);
         appendLog(`${estimated ? "estimated" : "found"} seed ${foundSeed}, phase ${ui.seedPhase.textContent}`);
 
@@ -1874,9 +1882,13 @@ async function runSearch(forceFull = false) {
 
         // An in-band singleton can still have matches outside the band.
         if (!estimated) {
-            const driftText = computeSeedDriftText(BigInt(foundSeed), parsed, preciseTimeUnits);
+            const seed = BigInt(foundSeed);
+            const driftText = computeSeedDriftText(seed, parsed, preciseTimeUnits);
+            if (supportsPhase) {
+                state.phaseBase = {seed, timeUnits: preciseTimeUnits};
+            }
             if (shouldCorrectAutoTimer) {
-                applySearchResultAutoTimerCorrection(BigInt(foundSeed));
+                applySearchResultAutoTimerCorrection(seed);
             }
             recordSeedMemo(parsed, input, driftText, foundSeed, preciseTimeUnits, timerSample?.autoTimerInternalSec);
         }
@@ -1891,8 +1903,7 @@ async function runSearch(forceFull = false) {
         clients.forEach((client) => client.terminate());
         state.running = false;
         ui.runButton.disabled = false;
-        ui.phaseVerify.disabled = false;
-        ui.phaseMode.disabled = false;
+        updatePhaseOptions();
         updateAutoTimerButtons();
     }
 }
@@ -2002,9 +2013,12 @@ ui.emulatorSelect.addEventListener("change", (event) => {
 });
 
 ui.phaseMode.addEventListener("change", () => {
-    localStorage.setItem(PHASE_MODE_STORAGE_KEY, ui.phaseMode.value);
+    localStorage.setItem(PHASE_MODE_STORAGE_KEY, ui.phaseMode.checked ? "auto" : "full");
+    updatePhaseOptions();
 });
-ui.phaseVerify.addEventListener("click", () => runSearch(true));
+ui.phaseFallback.addEventListener("change", () => {
+    localStorage.setItem(PHASE_FALLBACK_STORAGE_KEY, ui.phaseFallback.checked ? "1" : "0");
+});
 
 ui.runButton.addEventListener("click", () => {
     focusActionInputAtTop();
@@ -2021,13 +2035,7 @@ ui.actionInput.addEventListener("keydown", (event) => {
 
 if (ui.autoTimerFractionInput) {
     ui.autoTimerFractionInput.addEventListener("input", () => {
-        const digits = normalizeFractionDigits(ui.autoTimerFractionInput.value);
-        if (digits === null || digits === 0) {
-            setAutoTimerFractionDigits(null, "");
-            return;
-        }
-        ui.autoTimerFractionInput.value = formatFractionDigits(digits);
-        updateAutoTimerFractionVisibility();
+        state.autoTimerFractionSourceTimeText = extractInputTimeText(ui.actionInput.value);
     });
 }
 
