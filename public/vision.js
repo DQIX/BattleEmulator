@@ -4104,7 +4104,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 actionId: item.actionId,
                 actionLabel: getActionLabel(item.actionId),
                 detail: item.detail,
-                damage: item.damage
+                damage: item.damage,
+                target: item.target
             }))
         });
         setBridgeStatus(sync.key, sync.encoded);
@@ -4199,6 +4200,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             const ref = state.pendingDamage1;
             clearPendingDamageConfirmation("damage1");
             clearPendingDamageConfirmation("damage2");
+            if (entry && !guarded && damageReadings.damage1?.target) entry.target = damageReadings.damage1.target;
             resolvePendingDamage(ref, guarded ? 0 : value);
             return false;
         }
@@ -4492,7 +4494,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 actionId: item.actionId,
                 actionLabel: getActionLabel(item.actionId),
                 detail: item.detail,
-                damage: item.damage
+                damage: item.damage,
+                target: item.target
             }))
         });
         setBridgeStatus(sync.key, sync.encoded);

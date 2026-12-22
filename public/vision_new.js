@@ -131,6 +131,7 @@ const VisionNew = (() => {
     // [display name, dim below (0..255), lit stroke, lit overlap, dim stroke, dim overlap]
     // Stroke/overlap thresholds are fractions of the local background-to-white range.
     const battleThresholds = {
+        slime:       ['スライム＋ズッキーニャ', 100, .55, .51, .55, .51],
         burudoga:    ['ブルドーガ',          118, .48, .68, .54, .50],
         reokonn:     ['なぞの黒騎士',         85, .44, .48, .52, .48],
         yo2:         ['妖女イシュダル',       80, .63, .53, .52, .48],
@@ -178,7 +179,8 @@ const VisionNew = (() => {
     // Detect the entire entrance independently of the previous boss's mask.
     // The fixed crop starts at x=0; there is a 9-cell gap after が.
     const sceneKeys = new Map(Object.entries(battleThresholds).map(([key,scene])=>[scene,key]));
-    const entranceNames = [...new Set(Object.values(battleThresholds).map(([name])=>name))];
+    const entranceNames = [...new Set(Object.values(battleThresholds)
+        .filter(scene => scene !== battleThresholds.slime).map(([name])=>name))];
     function entranceName(dict, cols) {
         if (inkAt(cols,0)<3) return null;
         for (const name of entranceNames) {
@@ -195,6 +197,10 @@ const VisionNew = (() => {
         return null;
     }
     function sceneForEntrance(lines, selected, pixels, channels, dict) {
+        // Only the scripted opening encounter uses this party and enemy order.
+        if (lines.includes('スライムがあらわれた！') && lines.includes('ズッキーニャがあらわれた！')) {
+            return battleThresholds.slime;
+        }
         // The first Gernick battle announces the escorts and the boss on separate lines.
         if (lines.includes('てっこうまじんがあらわれた！') && lines.includes('ゲルニック将軍があらわれた！')) {
             return battleThresholds.gerunikku1;
@@ -1037,6 +1043,63 @@ const VisionNew = (() => {
         });
     }
 
+    // Slime.dst: targets 1..3 are A, Cruelcumber, B. The guest acts on AI;
+    // his hits belong in the damage stream but never in the hero command list.
+    const slimeEnemies = ['スライムＡ', 'ズッキーニャ', 'スライムＢ'];
+    registerBoss('slime_new_arugo', {
+        bossName: battleThresholds.slime[0],
+        phrases: [...slimeEnemies, 'イザヤール', 'をたおした', 'はにげだした'],
+        turnActions: {enemyOdd:3, enemyEven:2, ally:2},
+        actions: {
+            1: {names:{ja:'攻撃（スライムＡ）'}, ally:false, damage:true},
+            1001: {names:{ja:'攻撃（ズッキーニャ）'}, ally:false, damage:true, commandId:1},
+            1002: {names:{ja:'攻撃（スライムＢ）'}, ally:false, damage:true, commandId:1},
+            195: {names:{ja:'にげる（敵）'}, ally:false, damage:false},
+            25: {names:{ja:'攻撃（あ）'}, ally:true, damage:true},
+            27: {names:{ja:'ぼうぎょ（あ）'}, ally:true, damage:false},
+            53: {names:{ja:'にげる（あ）'}, ally:true, damage:false},
+            1003: {names:{ja:'攻撃（イザヤール）'}, ally:true, damage:true, guest:true},
+            26: {names:{ja:'ホイミ（イザヤール）'}, ally:true, damage:false, guest:true}
+        },
+        actionFor(text) {
+            if (allyHit[2].test(text)) return 25;
+            if (text.startsWith('あは') && text.includes(defend[2])) return 27;
+            if (text.includes(failedFlee)) return 53;
+            if (text.startsWith('イザヤールはホイミを')) return 26;
+            if (text.startsWith('イザヤールの') && enemyHit[2].test(text)) return 1003;
+            const i = slimeEnemies.findIndex(name => text.startsWith(name));
+            if (i < 0) return null;
+            if (text.includes('はにげだした')) return 195;
+            return enemyHit[2].test(text) ? [1,1001,1002][i] : null;
+        },
+        setup({register, submit, finishBattle}) {
+            const gone = new Set();
+            register(text => {
+                const id = this.actionFor(text);
+                if (id != null) submit(id);
+                const enemy = slimeEnemies.find(name => text.startsWith(name+'をたおした') || text.startsWith(name+'はにげだした'));
+                if (enemy) gone.add(enemy);
+                if (gone.size === slimeEnemies.length) finishBattle();
+            });
+        },
+        targetFor(text) {
+            return slimeEnemies.findIndex(name => text.startsWith(name+'に')) + 1;
+        },
+        encode(history, h='?', m='?', s='?') {
+            const enemies = [], hero = [], damages = [];
+            for (const {actionId, damage, target} of history) {
+                const action = this.actions[actionId];
+                if (!action || (action.damage && (!Number.isInteger(damage) || damage < 0))) break;
+                if (!action.ally) enemies.push(action.commandId ?? actionId);
+                else if (!action.guest) hero.push(actionId === 25 && target ? `25:${target}` : actionId);
+                if (action.damage) damages.push(damage);
+            }
+            // Unlike buildGroupedInput, prepare() expects exactly two separators.
+            if (!hero.length || (!enemies.length && !damages.length)) return '';
+            return `${h} ${m} ${s} ${enemies.join(' ')}-${hero.join(' ')}-${damages.join(' ')}`;
+        }
+    });
+
     registerTextBattle('reokonn_lv8_new_arugo', [1], [
         [78,'いなずまづき','いなずまづき',true], [79,'ホイミ','ホイミを'],
         [80,'さみだれづき','さみだれづき','total']
@@ -1304,7 +1367,7 @@ const VisionNew = (() => {
                 candidate = {kind:'action', actionId:id, score:1, detail:text};
             });
             const guard = (file = 'guard.png') => hit('main', file);
-            if (profile) profile.setup({...registry, guard, getBattleState});
+            if (profile) profile.setup({...registry, guard, getBattleState, finishBattle:() => { defeated = true; }});
             else if (legacy) erugiosu(registry, hit);
             else if (mode === 'bilyouma') bilyouma({...registry, guard});
         }
@@ -1388,7 +1451,8 @@ const VisionNew = (() => {
                     }
                 }
             }
-            const damageReadings = damage ? {[damage.sum ? 'damage2' : 'damage1']:damage} : {};
+            const target = damage && stable && profile?.targetFor?.(text);
+            const damageReadings = damage ? {[damage.sum ? 'damage2' : 'damage1']:target ? {...damage, target} : damage} : {};
             return {text, candidate, matches, damageReadings, entrance, scene:sceneKeys.get(scene) ?? null};
         }
         // Same 864x136 crop as vision_solver.html, from the unscaled camera frame.
