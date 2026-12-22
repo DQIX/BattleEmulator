@@ -1566,14 +1566,24 @@ function populateEmulators() {
     setActiveEmulator(0);
 }
 
-function setActiveEmulator(index) {
-    const emulator = state.emulators[index];
+const PAIRED_BRANCHES = new Set(["burudoga_v9_new_arugo", "zilyadama_new_arugo", "nusisama1_v2_new_arugo"]);
+
+function searchVariants(active) {
+    if (!PAIRED_BRANCHES.has(active.branch)) return [active];
+    const other = state.emulators.find(e => e.branch === active.branch && e.module !== active.module);
+    return other ? [active, other] : [active];
+}
+
+function setActiveEmulator(index, keepBattle = false) {
+    const selected = state.emulators[index];
+    const emulator = state.emulators.find(e => e.branch === selected?.branch && e.id?.endsWith("_gouketu")) || selected;
     if (!emulator) {
         return;
     }
     const changed = state.active !== emulator;
+    ui.emulatorSelect.selectedIndex = state.emulators.indexOf(emulator);
     state.active = emulator;
-    if (changed) {
+    if (changed && !keepBattle) {
         state.visionSearch = null;
         window.dispatchEvent(new Event("vision-emulator-change"));
     }
@@ -1717,45 +1727,52 @@ function initSettings() {
     renderShortcutSettings();
 }
 
-async function scanSeedRanges(clients, ranges, moduleKey, phase) {
-    const status = phase ? "phaseRunning" : "running";
-    setSeedState(status, 0);
+// Each variant covers the entire interval. Only partitions within one
+// variant are disjoint; matching the same seed twice is still one seed.
+function mergeSeedMatches(jobs, paired) {
+    const matches = jobs.filter(job => job.result.found > 0);
+    const count = matches.reduce((n, job) => n + job.result.found, 0);
+    if (!count) return {totalFound: 0, matches};
+    const seed = matches[0].result.seed;
+    if (seed && matches.every(job => job.result.found === 1 && job.result.seed === seed)) {
+        return {totalFound: 1, foundSeed: seed, matches};
+    }
+    if (!paired || matches.every(job => job.emulator === matches[0].emulator)) return {totalFound: count, matches};
+    // A build without seed stdout still proves ambiguity, not an exact count.
+    if (matches.some(job => !job.result.bits)) return {totalFound: null, matches};
+    const origin = jobs[0].range.start;
+    const seen = new Uint8Array(Number(jobs.at(-1).range.end - origin));
     let totalFound = 0;
-    let foundSeed = "";
-    let foundIndex = -1;
-    let bestSpeed = 0n;
-    let candidates = 0n;
-    await Promise.all(clients.map(async (client, index) => {
-        const range = ranges[index];
-        const seedWindows = phase ? phaseSeedWindows(range, phase) : undefined;
-        if (seedWindows) {
-            for (const [from, to] of seedWindows) candidates += to - from;
+    for (const {range, result} of matches) {
+        const offset = Number(range.start - origin);
+        for (let i = 0; i < result.bits.length; i++) {
+            let bits = result.bits[i];
+            while (bits) {
+                const index = offset + i * 8 + 31 - Math.clz32(bits);
+                if (!seen[index]) totalFound++;
+                seen[index] = 1;
+                bits ^= 1 << (31 - Math.clz32(bits));
+            }
         }
-        // prepare has already loaded the module in this worker.
-        const result = await client.call("bruteforce", {
-            moduleKey, resultIndex: 0, seedWindows,
-            startSeed: range.start.toString(), endSeed: range.end.toString()
-        });
-        if (result.type !== "bruteforce-done" || typeof result.found !== "number") {
-            throw new Error(result.message || "seed search failed");
-        }
-        totalFound += result.found;
-        setSeedState(status, totalFound);
-        if (result.seed) {
-            foundSeed = result.seed;
-            foundIndex = index;
-        }
-        const turns = BigInt(result.turns);
-        const elapsedMs = BigInt(result.elapsedMs || 1);
-        const speed = (turns * 1000n) / (elapsedMs * 10000n);
-        if (speed > bestSpeed) bestSpeed = speed;
-        appendLog(`worker ${index + 1} turns=${turns} elapsed=${elapsedMs}ms speed=${speed} (m turns/s)`);
-    }));
-    if (phase) appendLog(`phase: ${candidates} seeds checked, ${totalFound} matched`);
-    return {totalFound, foundSeed, foundIndex, bestSpeed};
+    }
+    return {totalFound, matches};
 }
 
-window.resetVisionSearch = () => { state.visionSearch = null; };
+async function runJobs(jobs, serial, task) {
+    if (!serial) return Promise.all(jobs.map(task));
+    const results = [];
+    for (const job of jobs) results.push(await task(job));
+    return results;
+}
+
+window.resetVisionSearch = ({clearActions = false} = {}) => {
+    state.visionSearch = null;
+    if (!clearActions) return;
+    // Keep the sample (including its fraction) independent of OCR actions.
+    const time = extractInputTimeText(ui.actionInput.value);
+    ui.actionInput.value = /^\d+ \d+ \d+$/.test(time) ? `${time} ` : "";
+    restoreAutoTimerFractionForInput(ui.actionInput.value);
+};
 
 window.requestVisionSearch = (command, target) => {
     if (!state.active || !target || command !== ui.actionInput.value || parseInput(command).error) return;
@@ -1828,75 +1845,94 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
         phase = referenceSeed === null ? INITIAL_PHASE : {center32: seedPhase32(referenceSeed), radius: 24n};
     }
     const fallback = ui.phaseFallback.checked;
-    const ranges = splitRange(start < 1n ? 1n : start, end, threads);
-    if (!ranges.length) {
+    const firstSeed = start < 1n ? 1n : start;
+    if (end <= firstSeed) {
         appendLog("invalid time range");
         return;
     }
 
     const battle = state.visionSearch?.command === rawInput ? state.visionSearch : null;
-    const branch = state.active.branch;
+    const variants = searchVariants(state.active);
+    const paired = variants.length === 2;
+    const serial = paired && threads === 1;
+    const jobs = variants.flatMap((emulator, i) => {
+        const slots = paired ? Math.max(1, Math.floor((threads + 1 - i) / 2)) : threads;
+        const moduleKey = new URL(emulator.module, window.location.href).href;
+        return splitRange(firstSeed, end, slots).map(range => ({emulator, moduleKey, range}));
+    });
     clearOutputs();
     state.running = true;
     ui.runButton.disabled = true;
     updatePhaseOptions();
     updateAutoTimerButtons();
     setSeedState(phase ? "phaseRunning" : "running", 0);
-    appendLog(`range ${ranges[0].start} -> ${end} using ${ranges.length} workers`);
+    appendLog(`range ${firstSeed} -> ${end} using ${serial ? 1 : jobs.length} workers: ${variants.map(v => v.label).join(" / ")}`);
     if (phase) {
         const source = referenceSeed === null ? "" : ` from seed ${referenceSeed}`;
         appendLog(`phase: ${Number(phase.center32) / 32} ±${phase.radius} ticks${source}`);
     }
     const inputActions = parsed.actions.join(" ");
 
-    const moduleUrl = new URL(state.active.module, window.location.href).toString();
-    const clients = [];
+    async function prepare(job) {
+        if (job.client) return;
+        job.client = createWorkerClient("worker.js");
+        const result = await job.client.call("prepare", {
+            moduleKey: job.moduleKey, moduleSource: state.moduleCache.get(job.moduleKey).jsText, input: inputActions
+        });
+        if (!result.count) throw new Error(result.message || result.error || "input parse failed");
+        if (result.count > 1) appendLog(`multiple combinations detected (${result.count}), using first`);
+    }
+    function release(job) {
+        job.client?.terminate();
+        job.client = null;
+    }
+    let bestSpeed = 0n;
+    async function scan() {
+        setSeedState(phase ? "phaseRunning" : "running", 0);
+        await runJobs(jobs, serial, async job => {
+            if (serial) await prepare(job);
+            const {client, moduleKey, range} = job;
+            const result = await client.call("bruteforce", {
+                moduleKey, resultIndex: 0, collectMatches: paired,
+                seedWindows: phase ? phaseSeedWindows(range, phase) : undefined,
+                startSeed: String(range.start), endSeed: String(range.end)
+            });
+            if (serial) release(job);
+            if (result.type !== "bruteforce-done" || typeof result.found !== "number") {
+                throw new Error(result.message || "seed search failed");
+            }
+            job.result = result;
+            const speed = BigInt(result.turns) * 1000n / (BigInt(result.elapsedMs || 1) * 10000n);
+            if (speed > bestSpeed) bestSpeed = speed;
+            appendLog(`${job.emulator.label}: ${result.found} matches, ${result.turns} turns in ${result.elapsedMs}ms`);
+        });
+        return mergeSeedMatches(jobs, paired);
+    }
     try {
-        const payload = await ensureModulePayload(moduleUrl);
-        await ensureWorkerScript();
-        for (let i = 0; i < ranges.length; i++) clients.push(createWorkerClient("worker.js"));
-
-        const prepResults = await Promise.all(
-            clients.map((client) =>
-                client.call("prepare", {
-                    moduleKey: moduleUrl,
-                    moduleSource: payload.jsText,
-                    input: inputActions
-                })
-            )
-        );
-
-
-        const count = prepResults[0].count || 0;
-        const failed = prepResults.find(result => !result.count || result.count !== count);
-        if (failed) {
-            appendLog(failed.message || failed.error || "input parse failed");
-            setSeedState("error");
-            return;
-        }
-        if (count > 1) {
-            appendLog(`multiple combinations detected (${count}), using first`);
-        }
-
+        await Promise.all([ensureWorkerScript(), ...Array.from(new Set(jobs.map(j => j.moduleKey)), ensureModulePayload)]);
+        if (!serial) await Promise.all(jobs.map(prepare));
         const scanStart = performance.now();
-        let scan = await scanSeedRanges(clients, ranges, moduleUrl, phase);
-        if (phase && scan.totalFound === 0 && fallback) {
+        let result = await scan();
+        if (phase && result.totalFound === 0 && fallback) {
             appendLog("phase miss: retrying full range");
             phase = null;
-            scan = await scanSeedRanges(clients, ranges, moduleUrl, null);
+            result = await scan();
         }
-        const {totalFound, foundSeed, foundIndex, bestSpeed} = scan;
+        const {totalFound, foundSeed, matches} = result;
         ui.seedElapsed.textContent = `${Math.max(1, Math.round(performance.now() - scanStart))} ms`;
         if (bestSpeed) ui.seedSpeed.textContent = `${bestSpeed} (m turns/s)`;
         if (!foundSeed || totalFound !== 1) {
             setSeedState("notFound", totalFound);
-            if (totalFound > 1) {
+            if (totalFound !== 0) {
                 appendLog("multiple seeds found");
             }
             else appendLog("seed not found");
             return;
         }
 
+        if (paired && variants.includes(state.active) && matches.length === 1 && state.active !== matches[0].emulator) {
+            setActiveEmulator(state.emulators.indexOf(matches[0].emulator), true);
+        }
         const seed = BigInt(foundSeed);
         const matchType = !phase ? "full" : referenceSeed === null ? "fixed" : "relative";
         state.phaseBase = {seed, timeUnits: preciseTimeUnits, referenceSeed};
@@ -1907,62 +1943,34 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
         recordSeedMemo(seed, matchType, parsed, input, preciseTimeUnits, timerSample?.autoTimerInternalSec);
         if (seedOnly) return;
 
-        clients.forEach((client, index) => {
-            if (index !== foundIndex) {
-                client.terminate();
+        for (const job of jobs) if (!matches.includes(job)) release(job);
+        const outputs = await runJobs(matches, serial, async job => {
+            await prepare(job);
+            const request = {moduleKey: job.moduleKey, resultIndex: 0, seed: foundSeed,
+                numThreads: Math.max(1, Math.floor(threads / matches.length))};
+            let response = await job.client.call("search", {...request, dropbug: true});
+            if (response.output?.startsWith("SearchRequest failed")) {
+                response = await job.client.call("search", {...request, dropbug: false});
             }
+            if (response.type !== "search-done") throw new Error(response.message || "search failed");
+            release(job);
+            appendLog(`${job.emulator.label}: tactics ${response.turns} turns in ${response.elapsedMs}ms`);
+            return matches.length === 1 ? response.output : `=== ${job.emulator.label} ===\n${response.output}`;
         });
-
-        const searchClient = clients[foundIndex];
-        let searchResult = await searchClient.call("search", {
-            moduleUrl,
-            resultIndex: 0,
-            seed: foundSeed,
-            numThreads: threads,
-            dropbug: true,
-            moduleKey: moduleUrl,
-            moduleSource: payload.jsText,
-        });
-
-        if (searchResult.type === "error") {
-            console.info(searchResult.message);
-            throw new Error(searchResult.message);
-        }
-
-        if (searchResult.output.startsWith("SearchRequest failed")) {
-            searchResult = await searchClient.call("search", {
-                moduleUrl,
-                resultIndex: 0,
-                seed: foundSeed,
-                numThreads: threads,
-                dropbug: false,
-                moduleKey: moduleUrl,
-                moduleSource: payload.jsText,
-            });
-        }
-
-        ui.dumpOutput.value = searchResult.output;
-        // Only this request's output can finish its own battle, never a previous dump.
-        if (battle && visionSearchComplete(branch, searchResult.output)) battle.done = true;
-
-        const turns = BigInt(searchResult.turns);
-        const elapsedMs = BigInt(searchResult.elapsedMs || 1);
-        const speed = (turns * 1000n) / (elapsedMs * 10000n);
-        appendLog(
-            `searcher worker turns=${turns} elapsed=${elapsedMs}ms speed=${speed} (m turns/s)`
-        );
+        ui.dumpOutput.value = outputs.join("\n\n");
+        // Continue OCR until the equipment as well as the seed is resolved.
+        if (battle && matches.length === 1 && visionSearchComplete(matches[0].emulator.branch, outputs[0])) battle.done = true;
 
         // Estimates inform the next phase window but never move the clock.
         if (!phase && shouldCorrectAutoTimer) applySearchResultAutoTimerCorrection(seed);
 
         appendLog("dump table ready");
-        searchClient.terminate();
     } catch (err) {
         console.error("run failed:", err);
         appendLog(err ? String(err) : "run failed");
         setSeedState("error");
     } finally {
-        clients.forEach((client) => client.terminate());
+        jobs.forEach(release);
         state.running = false;
         ui.runButton.disabled = false;
         updatePhaseOptions();

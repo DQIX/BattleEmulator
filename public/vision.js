@@ -3417,7 +3417,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (candidate && candidate.kind === "reset") {
             if (!state.resetLatched) {
                 state.resetLatched = true;
-                resetConsoleState();
+                resetConsoleState({clearActions: true});
             }
             return true;
         }
@@ -3427,8 +3427,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         return false;
     }
 
-    function resetConsoleState({resetReader = true} = {}) {
-        window.resetVisionSearch?.();
+    function resetConsoleState({resetReader = true, clearActions = false} = {}) {
+        window.resetVisionSearch?.({clearActions});
+        if (clearActions) state.lastVisionInput = "";
         if (resetReader) state.reader?.reset();
         if (state.reader) ui.messageText.textContent = "-";
         cancelDamageEdit();
@@ -3542,14 +3543,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             window.selectVisionBattleEmulator?.(target.id || target.branch);
         }
         state.activeTurnActions = resolveModeTurnActions(getActiveMode());
-        resetConsoleState({resetReader: false});
+        resetConsoleState({resetReader: false, clearActions: true});
         updateEngineLabel();
     }
 
     async function setVisionMode(modeId, options = {}) {
         const {
             reset = true,
-            syncEmulator = false
+            syncEmulator = false,
+            clearActions = false
         } = options;
         const nextMode = getModeById(modeId) || getModeById("identify");
         if (!nextMode) {
@@ -3592,7 +3594,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             syncModeBattleEmulator(nextMode);
         }
         if (reset) {
-            resetConsoleState();
+            resetConsoleState({clearActions});
         }
         await refreshTemplatesForActiveMode();
         updateMatchCards(state.lastMatches);
@@ -4932,7 +4934,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                         return;
                     }
                     if (candidate && candidate.kind === "mode") {
-                        await setVisionMode(candidate.modeId, {reset: true, syncEmulator: true});
+                        await setVisionMode(candidate.modeId, {reset: true, syncEmulator: true, clearActions: true});
                         updateFps(now);
                         queueLoop(runFrame);
                         return;
@@ -5026,7 +5028,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         });
         ui.resetConfirm.addEventListener("click", () => {
             closeResetDialog();
-            resetConsoleState();
+            resetConsoleState({clearActions: true});
         });
         ui.gpuWarningCancel?.addEventListener("click", () => {
             closeGpuWarningDialog(false);

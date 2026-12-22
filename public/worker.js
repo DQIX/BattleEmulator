@@ -7,6 +7,7 @@
 
 let moduleReady = null;
 let moduleKey = "";
+let captureSeed = null;
 
 /**
  * Emscripten module をコード文字列から初期化する
@@ -19,6 +20,10 @@ function loadModuleFromSource(jsText, key) {
   moduleKey = key;
   moduleReady = new Promise((resolve, reject) => {
     self.Module = {
+      print(line) {
+        if (captureSeed) captureSeed(line);
+        else console.log(line);
+      },
       onRuntimeInitialized() {
         resolve(self.Module);
       }
@@ -48,6 +53,7 @@ self.onmessage = async (event) => {
     startSeed,
     endSeed,
     seedWindows,
+    collectMatches,
     seed,
     numThreads,
     dropbug
@@ -93,11 +99,30 @@ self.onmessage = async (event) => {
       let seedResult = 0n;
       let turns = 0n;
       let found = 0;
-      for (const [start, end] of seedWindows ?? [[BigInt(startSeed), BigInt(endSeed)]]) {
-        const hit = Module._wasm_bruteforce_range(resultIndex || 0, start, end);
-        turns += BigInt(Module._wasm_get_turn_processed());
-        found += Module._wasm_get_found_seeds();
-        if (hit) seedResult = hit;
+      // The three paired builds print each hit, but return only singleton
+      // hits via the ABI. Keep a compact bitmap for counting their union.
+      const origin = Number(startSeed);
+      const bits = collectMatches ? new Uint8Array(Math.ceil((Number(endSeed) - origin) / 8)) : null;
+      let captured = 0;
+      if (bits) captureSeed = line => {
+        const i = Number(line) - origin;
+        if (!Number.isInteger(i) || i < 0 || i >= bits.length * 8) return;
+        const mask = 1 << (i & 7);
+        if (!(bits[i >> 3] & mask)) captured++;
+        bits[i >> 3] |= mask;
+      };
+      try {
+        for (const [start, end] of seedWindows ?? [[BigInt(startSeed), BigInt(endSeed)]]) {
+          const hit = Module._wasm_bruteforce_range(resultIndex || 0, start, end);
+          turns += BigInt(Module._wasm_get_turn_processed());
+          found += Module._wasm_get_found_seeds();
+          if (hit) {
+            seedResult = hit;
+            captureSeed?.(hit);
+          }
+        }
+      } finally {
+        captureSeed = null;
       }
 
       const elapsedMs = Math.max(
@@ -110,9 +135,10 @@ self.onmessage = async (event) => {
         type: "bruteforce-done",
         seed: found === 1 && seedResult ? seedResult.toString() : "",
         found,
+        bits: captured === found ? bits : null,
         turns: turns.toString(),
         elapsedMs
-      });
+      }, bits && captured === found ? [bits.buffer] : []);
       return;
     }
 
