@@ -1,5 +1,6 @@
 #include <iostream>
 #include <cstring>
+#include <charconv>
 #include <cmath>
 #include <vector>
 #include <iomanip>
@@ -293,7 +294,8 @@ namespace {
     }
 
     void help(const char *program_name) {
-        std::cout << "Usage: " << program_name << " h m s [actions...]" << std::endl;;
+        std::cout << "Usage: " << program_name << " h m s [actions...]" << std::endl;
+        std::cout << "h35 = Ally Heal 35; herb31 = Medicinal Herbs 31" << std::endl;
         std::cerr << "error: Not enough argc!!" << std::endl;
     }
 
@@ -354,6 +356,7 @@ namespace {
                     break;
                 }
                 const char *token = argv[tokenIndex++];
+                const bool herb = std::strncmp(token, "herb", 4) == 0;
                 if (isMatchStrWithTrim(token, "x") || isMatchStrWithTrim(token, "ac")) {
                     enemyConsecutive += enemyActions;
                     pla(enemyConsecutive, aActions, valuesIndex, EnemyPresent);
@@ -362,16 +365,19 @@ namespace {
                         ? BattleEmulator::ACROBATIC_STAR : BattleEmulator::FLEE_ALLY;
                     allyPresent = true;
                     foundTurnOffset = 0;
-                } else if (isMatchStrWithTrim(token, "h") || isMatchStrWithTrim(token, "ah") ||
-                           isMatchStrWithTrim(token, "herb")) {
-                    // 回復は明示的な味方行動
+                } else if (isMatchStrWithTrim(token, "h") || isMatchStrWithTrim(token, "ah") || herb) {
+                    int amount = -2; // 数値なしの旧入力
+                    if (herb && token[4] != '\0') {
+                        const char *end = token + std::strlen(token);
+                        const auto [ptr, ec] = std::from_chars(token + 4, end, amount);
+                        if (ec != std::errc{} || ptr != end || amount < 0) return false;
+                    }
                     enemyConsecutive += enemyActions;
                     pla(enemyConsecutive, aActions, valuesIndex, EnemyPresent);
                     enemyActions = 0;
-                    aActions[valuesIndex++] = isMatchStrWithTrim(token, "herb")
-                        ? BattleEmulator::MEDICINAL_HERBS : BattleEmulator::HEAL;
+                    aActions[valuesIndex++] = herb ? BattleEmulator::MEDICINAL_HERBS : BattleEmulator::HEAL;
                     values[counter2++] = -2;
-                    values[counter2++] = -2;
+                    values[counter2++] = amount;
                     allyPresent = true;
                     foundTurnOffset = 0;
                 } else if (isMatchStrWithTrim(token, "y") || isMatchStrWithTrim(token, "i")) {
@@ -452,7 +458,7 @@ namespace {
 
         int valuesIndex = 0; // values[] の書き込み位置
 
-        ProcessInputBuilder(argc, argv, aActions, values, valuesIndex);
+        if (!ProcessInputBuilder(argc, argv, aActions, values, valuesIndex)) return 1;
 
         FoundSeed = 0;
         foundSeeds = 0;
