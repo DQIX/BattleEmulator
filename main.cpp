@@ -21,7 +21,7 @@
 
 namespace {
 using BE = BattleEmulator;
-std::string lastError, lastDump;
+std::string lastError;
 std::vector<int> enemyObservations, damageObservations;
 std::vector<BE::Command> preparedCommands;
 uint64_t foundSeed = 0, lastTurnProcessed = 0;
@@ -80,7 +80,7 @@ bool prepare(const char* text) {
             throw std::invalid_argument("enemy observations support common IDs 1 (attack) and 195 (flee)");
         if (enemyObservations.empty() && damageObservations.empty()) throw std::invalid_argument("at least one observed action or damage is required");
         return true;
-    } catch (const std::exception& e) { lastError = e.what(); return false; }
+    } catch (const std::exception& e) { preparedCommands.clear(); lastError = e.what(); return false; }
 }
 
 uint64_t advance(uint64_t seed, int consumed) {
@@ -196,9 +196,10 @@ EMSCRIPTEN_KEEPALIVE int wasm_prepare_input(const char* input) { return prepare(
 EMSCRIPTEN_KEEPALIVE const char* wasm_get_last_error() { return lastError.c_str(); }
 EMSCRIPTEN_KEEPALIVE uint64_t wasm_bruteforce_range(int resultIndex, uint64_t startSeed, uint64_t endSeed) {
     (void)resultIndex;
-    BE::ResetTurnProcessed(); foundSeeds = 0; foundSeed = 0;
-    if (preparedCommands.empty() || startSeed > endSeed || endSeed > (UINT64_C(1) << 22)) {
-        lastError = "prepare input first; seed interval must be [start,end) within 22 bits"; return 0;
+    BE::ResetTurnProcessed(); foundSeeds = 0; foundSeed = 0; lastTurnProcessed = 0;
+    // The worker passes absolute DS timer ticks, not the 22-bit calibration range.
+    if (preparedCommands.empty() || startSeed > endSeed) {
+        lastError = "prepare input first; seed interval must be [start,end)"; return 0;
     }
     BattleResult result; result.records.reserve(5);
     for (uint64_t seed = startSeed; seed < endSeed; ++seed) {
@@ -209,15 +210,8 @@ EMSCRIPTEN_KEEPALIVE uint64_t wasm_bruteforce_range(int resultIndex, uint64_t st
 }
 EMSCRIPTEN_KEEPALIVE uint64_t wasm_get_turn_processed() { return lastTurnProcessed; }
 EMSCRIPTEN_KEEPALIVE int wasm_get_found_seeds() { return foundSeeds; }
-EMSCRIPTEN_KEEPALIVE const char* wasm_search_dump(int resultIndex, uint64_t seed, int numThreads, int dropbug) {
-    (void)numThreads; (void)dropbug;
-    try {
-        if (resultIndex < 0 || preparedCommands.empty()) throw std::invalid_argument("invalid/unprepared input");
-        std::ostringstream output;
-        replay(output, seed, 0, preparedCommands, false);
-        lastDump = output.str();
-    } catch (const std::exception& e) { lastError = e.what(); lastDump.clear(); }
-    return lastDump.c_str();
+EMSCRIPTEN_KEEPALIVE const char* wasm_search_dump(int, uint64_t, int, int) {
+    return "";
 }
 }
 
@@ -231,7 +225,7 @@ int main(int argc, char** argv) {
                          "--calibrate-hp SEED HERO_HP COMMAND... (explicit modified-state observation)\n"
                          "--frontend-range START END enemyActions-heroActions-damages\n"
                          "Commands: attack/25[:1..3], defend/27, flee/53. Target 1=A,2=cruelcumber,3=B.\n"
-                         "No battle-path optimizer is implemented. Existing wasm_search_dump replays the supplied commands.\n";
+                         "No battle-path optimizer is implemented. wasm_search_dump returns an empty string.\n";
             return 0;
         }
         const std::string mode(argv[1]);

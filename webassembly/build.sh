@@ -66,7 +66,7 @@ SRC_FILES=(
 EMCC_FLAGS=(
   -std=c++20
   -O3
-  -pthread
+  # The frontend already partitions seed ranges across Web Workers.
   -sALLOW_MEMORY_GROWTH=1
   -sENVIRONMENT=worker,web
   -sWASM_BIGINT=1
@@ -76,7 +76,8 @@ EMCC_FLAGS=(
 
   -sWASM_ASYNC_COMPILATION=0
   -sSINGLE_FILE=1
-  -sPTHREAD_POOL_SIZE=8
+  -sSTACK_SIZE=512000
+  -fexceptions
 
   "-sEXPORTED_FUNCTIONS=['_wasm_prepare_input','_wasm_get_last_error','_wasm_bruteforce_range','_wasm_get_turn_processed','_wasm_get_found_seeds','_wasm_search_dump']"
   "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','UTF8ToString']"
