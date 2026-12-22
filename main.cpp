@@ -354,19 +354,22 @@ namespace {
                     break;
                 }
                 const char *token = argv[tokenIndex++];
-                if (isMatchStrWithTrim(token, "x")) {
+                if (isMatchStrWithTrim(token, "x") || isMatchStrWithTrim(token, "ac")) {
                     enemyConsecutive += enemyActions;
                     pla(enemyConsecutive, aActions, valuesIndex, EnemyPresent);
                     enemyActions = 0;
-                    aActions[valuesIndex++] = BattleEmulator::FLEE_ALLY;
+                    aActions[valuesIndex++] = isMatchStrWithTrim(token, "ac")
+                        ? BattleEmulator::ACROBATIC_STAR : BattleEmulator::FLEE_ALLY;
                     allyPresent = true;
                     foundTurnOffset = 0;
-                } else if (isMatchStrWithTrim(token, "h") || isMatchStrWithTrim(token, "ah")) {
+                } else if (isMatchStrWithTrim(token, "h") || isMatchStrWithTrim(token, "ah") ||
+                           isMatchStrWithTrim(token, "herb")) {
                     // 回復は明示的な味方行動
                     enemyConsecutive += enemyActions;
                     pla(enemyConsecutive, aActions, valuesIndex, EnemyPresent);
                     enemyActions = 0;
-                    aActions[valuesIndex++] = BattleEmulator::HEAL;
+                    aActions[valuesIndex++] = isMatchStrWithTrim(token, "herb")
+                        ? BattleEmulator::MEDICINAL_HERBS : BattleEmulator::HEAL;
                     values[counter2++] = -2;
                     values[counter2++] = -2;
                     allyPresent = true;
@@ -395,12 +398,13 @@ namespace {
 
                     foundTurnOffset = 0;
 
-                    // 味方行動の条件（今回は prefix == 'a' が味方とする）
-                    if (prefix == 'a') {
+                    // 通常攻撃・ヒャド・ドラゴン斬りは味方のダメージ付き行動。
+                    if (prefix == 'a' || prefix == 'k' || prefix == 'g') {
                         enemyConsecutive += enemyActions;
                         pla(enemyConsecutive, aActions, valuesIndex, EnemyPresent);
                         enemyActions = 0;
-                        aActions[valuesIndex++] = BattleEmulator::ATTACK_ALLY;
+                        aActions[valuesIndex++] = prefix == 'k' ? BattleEmulator::CRACK_ALLY :
+                            prefix == 'g' ? BattleEmulator::DRAGON_SLASH : BattleEmulator::ATTACK_ALLY;
                         values[counter2++] = -3;
                         values[counter2++] = tmp;
                         allyPresent = true;

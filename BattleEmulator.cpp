@@ -527,7 +527,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                     if (action == HEAL || action == MEDICINAL_HERBS || action == MORE_HEAL || action == MIDHEAL ||
                         action == FULLHEAL || action == SPECIAL_MEDICINE || action == GOSPEL_SONG || action ==
                         SPECIAL_ANTIDOTE) {
-                        if (action == HEAL) {
+                        if (action == HEAL || action == MEDICINAL_HERBS) {
                             if (mode != -1 && mode != -2) {
                                 if (damages[exCounter] == -1) {
                                     startTurn = counterJ;
@@ -562,7 +562,8 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                 startTurn = counterJ;
                                 return true;
                             }
-                            if (action != PARALYSIS && action != CURE_PARALYSIS && action != INACTIVE_ALLY) {
+                            if (action != PARALYSIS && action != CURE_PARALYSIS && action != INACTIVE_ALLY &&
+                                action != ACROBATIC_STAR) {
                                 if (damages[exCounter++] != -3) {
                                     return false;
                                 }
