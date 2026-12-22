@@ -460,7 +460,13 @@ static bool runObservedSearch(const Player players[4], uint64_t seed, std::vecto
 				PerformanceDebug(BattleEmulator::getTurnProcessed(), searchMs);
 			}
 #endif
-			return plan.validInput && plan.verified && plan.won;
+			const bool won = plan.validInput && plan.verified && plan.won;
+			// A verified win can still depend on an unobserved camera choice.
+			// Signal completion only after all single-outcome replans have finished.
+			if (!debugOutput && won && plan.cameraCoverageComplete && plan.firstUnconfirmedTurn < 0) {
+				out << "SEARCH_STATUS complete\n";
+			}
+			return won;
 		}
 		// Preserve every hidden route with the selected visible result.
 		searchLimits.observedPaths = std::move(groups[choice - 1].paths);
