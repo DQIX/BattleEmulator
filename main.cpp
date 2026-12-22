@@ -307,6 +307,14 @@ namespace {
     NOINLINE bool ProcessInputBuilder(const int argc, char *argv[]) {
         // 4番目以降の引数を `push()` に入れる
         for (int i = 4; i < argc; ++i) {
+            if (isMatchStrWithTrim(argv[i], "herb")) {
+                builder.push(-5, 'y'); // 回復量の表示なし
+                continue;
+            }
+            if (isMatchStrWithTrim(argv[i], "ac")) {
+                builder.push(0, 'z');
+                continue;
+            }
             if (isMatchStrWithTrim(argv[i], "x")) {
                 builder.push(0, 'x');
                 continue;
