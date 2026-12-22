@@ -21,6 +21,18 @@ void InputBuilder::push(int damage, const char prefix) {
 
     if (prefix == 'x' && damage == 0) {
         entry.candidates.push_back(BattleEmulator::FLEE_ALLY);
+    } else if (prefix == 'z' && damage == 0) {
+        entry.candidates.push_back(BattleEmulator::ACROBATIC_STAR);
+    } else if (prefix == 'k') {
+        entry.candidates.push_back(BattleEmulator::CRACK_ALLY);
+    } else if (prefix == 'l') {
+        entry.candidates.push_back(BattleEmulator::CRACKLE);
+    } else if (prefix == 'v') {
+        entry.candidates.push_back(BattleEmulator::WOOSH_ALLY);
+    } else if (prefix == 'g') {
+        entry.candidates.push_back(BattleEmulator::DRAGON_SLASH);
+    } else if (prefix == 'q') {
+        entry.candidates.push_back(BattleEmulator::MIRACLE_SLASH);
     } else if (prefix == 'd') {
         entry.candidates.push_back(BattleEmulator::SPECIAL_ANTIDOTE);
     }else if (damage == -5) {
@@ -35,9 +47,7 @@ void InputBuilder::push(int damage, const char prefix) {
         entry.candidates.push_back(BattleEmulator::ATTACK_ENEMY);
     } else if (prefix == 'm') {
         entry.candidates.push_back(BattleEmulator::SLEEPING);
-    } else
-
-    if (prefix == 'a') {
+    } else if (prefix == 'a') {
         entry.candidates.push_back(BattleEmulator::ATTACK_ALLY);
     } else {
         entry.candidates.push_back(BattleEmulator::ATTACK_ENEMY);
@@ -97,10 +107,11 @@ void InputBuilder::generateCombinations(size_t index, ResultStructure current, s
         return;
     }
 
-    // 逃げるは味方の行動枠だけを消費する。回避の 0 とは区別する。
+    // ダメージを伴わない味方行動。回避の 0 とは区別する。
     const auto &candidates = inputs[index].candidates;
-    if (candidates.size() == 1 && candidates.front() == BattleEmulator::FLEE_ALLY) {
-        current.Aactions[current.AactionsCounter++] = BattleEmulator::FLEE_ALLY;
+    if (candidates.size() == 1 && (candidates.front() == BattleEmulator::FLEE_ALLY ||
+                                   candidates.front() == BattleEmulator::ACROBATIC_STAR)) {
+        current.Aactions[current.AactionsCounter++] = candidates.front();
         return generateCombinations(index + 1, current, results);
     }
 

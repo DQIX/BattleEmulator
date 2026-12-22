@@ -826,55 +826,64 @@ const VisionNew = (() => {
     const number = n => String(n);
     const attack = n => `a${n}`;
     const multi = n => `m${n}`;
+    // Use distinct argv prefixes even on a miss (0). The same spells have
+    // different action IDs in Panderm and the other early battles.
+    const crack = n => `k${n}`;
+    const crackle = n => `l${n}`;
+    const woosh = n => `v${n}`;
+    const dragonSlash = n => `g${n}`;
+    const miracleSlash = n => `q${n}`;
+    const earlySkills = {54:miracleSlash, 56:'ac', 57:crackle, 58:woosh, 59:dragonSlash, 61:crack};
+    const boosts = {30:'b', 33:'u', 62:'at'};
     // The message キズがかいふくした does not report the amount. Both
     // early parsers accept a bare h for an unmeasured ally heal.
     const heal = n => n > 0 ? `h${n}` : 'h';
     const earlyInputs = {
         reokonn_lv8_new_arugo: {
-            1:number, 25:attack, 26:heal, 27:'b', 62:n=>`y${n}`,
+            ...earlySkills, 1:number, 25:attack, 26:heal, 27:'b', 62:n=>n > 0 ? `y${n}` : 'herb',
             78:n=>`i${n}`, 79:n=>n === 0 ? 'h0' : number(n), 80:n=>`s${n}`
         },
         yo2_lv5_algorithm_v4: {
-            1:number, 22:'y', 24:'', 25:attack, 26:heal, 28:'r',
+            1:number, 22:'y', 23:'herb', 24:'', 25:attack, 26:heal, 28:'r', 56:'ac', 59:dragonSlash, 61:crack,
             73:number, 74:'p', 75:number, 76:number, 77:number
         },
         bilyouma_new_arugo: {
-            1:number, 25:attack, 35:'', 50:'h', 55:'d', 69:number, 70:'b', 71:'r', 72:'a'
+            1:number, 25:attack, 35:'', 50:'h', 54:miracleSlash, 55:'d', 56:'ac', 57:crackle,
+            69:number, 70:'b', 71:'r', 72:'a', 73:dragonSlash, 75:crack, 85:woosh
         },
         zilyadama_new_arugo: {
-            1:number, 25:attack, 50:'h', 73:'m', 74:'b', 75:number, 76:number, 77:number
+            ...earlySkills, 1:number, 25:attack, 27:'def', 50:'h', 73:'m', 74:'b', 75:number, 76:number, 77:number
         },
         nusisama1_v2_new_arugo: {
-            1:number, 25:attack, 50:'h', 71:n=>`t${n}`, 72:n=>`n${n}`
+            ...earlySkills, 1:number, 25:attack, 27:'def', 50:'h', 71:n=>`t${n}`, 72:n=>`n${n}`
         },
         isinobanninn: {
-            1:number, 25:attack, 30:'b', 34:multi, 39:'t', 50:'h', 62:'at', 85:number, 86:number
+            ...boosts, 1:number, 25:attack, 34:multi, 39:'t', 50:'h', 85:number, 86:number
         },
         zuo_v2_new_arugo: {
-            1:number, 22:'y', 25:attack, 30:'b', 34:multi, 50:'h', 55:'d', 62:'at',
+            ...boosts, 1:number, 22:'y', 25:attack, 34:multi, 50:'h', 55:'d',
             83:'a', 84:number, 85:'r', 86:number
         },
         anonn_new_arugo: {
-            1:number, 22:'y', 25:attack, 30:'b', 34:multi, 50:'h', 62:'at', 83:number, 84:'r', 85:number
+            ...boosts, 1:number, 22:'y', 25:attack, 34:multi, 50:'h', 83:number, 84:'r', 85:number
         },
         silyarumana_new_arugo: {
-            1:number, 22:'y', 25:attack, 30:'b', 34:multi, 50:'h', 62:'at',
+            ...boosts, 1:number, 22:'y', 25:attack, 34:multi, 50:'h',
             83:'m', 84:n=>`i ${n}`, 85:'t', 86:'d'
         },
         erusionn_new_arugo: {
-            1:number, 25:attack, 30:'b', 34:multi, 39:'t', 50:'h', 62:'at', 80:number, 81:number, 82:number
+            ...boosts, 1:number, 25:attack, 34:multi, 39:'t', 50:'h', 80:number, 81:number, 82:number
         },
         gadonnko_new_arugo: {
-            1:number, 6:n=>`d${n}`, 17:'i', 22:'y', 24:'', 25:attack, 28:'r', 30:'b',
-            32:'m', 37:'f', 50:'h', 62:'at', 83:n=>`t${n}`, 84:n=>`n${n}`, 85:number
+            ...boosts, 1:number, 6:n=>`d${n}`, 17:'i', 22:'y', 24:'', 25:attack, 28:'r',
+            32:'m', 37:'f', 50:'h', 83:n=>`t${n}`, 84:n=>`n${n}`, 85:number
         },
         gureinaru_new_arugo: {
-            1:number, 25:attack, 30:'b', 34:multi, 39:'t', 50:'h', 62:'at',
-            82:number, 83:number, 85:number, 162:number
+            ...boosts, 1:number, 25:attack, 34:multi, 39:'t', 50:'h', 82:number, 83:number, 85:number, 162:number
         },
         goreonn_new_arugo: {
-            1:number, 6:n=>`d${n}`, 25:attack, 30:'b', 32:'m', 34:multi, 37:'f',
-            39:'t', 50:'h', 62:'at', 86:n=>`t${n}`
+            ...boosts, 1:number, 6:n=>`d${n}`, 25:attack, 32:'m', 34:multi, 37:'f',
+            39:'t', 50:'h', 86:n=>`t${n}`
         }
     };
     // Only chronological parsers need a token. Grouped input uses FLEE_ALLY (53) directly.
@@ -964,11 +973,12 @@ const VisionNew = (() => {
 
     // Keys are per-branch emulator IDs, not global OCR IDs. Keep the cue
     // separate from the label: こうげきりょく and spell results are not actions.
-    const enemyHit = [1, '通常攻撃', /の(?:こ[う□][げけ□]|□う[げけ])き[！!□１]?$/, true];
-    const allyHit = [25, '通常攻撃', /^あの(?:こ[う□][げけ□]|□う[げけ])き[！!□１]?$/, true];
-    // The older Any% recording uses skills not accepted by some current argv
-    // parsers. Record what happened, but don't turn a spell into an a<N> hit.
-    const oldSkills = [[56,'アクロバットスター','アクロバットスターになった'],
+    // Compression can add a dakuten to き. Anchor at the end so the
+    // こうげきりょく result after すてみ never becomes an attack.
+    const enemyHit = [1, '通常攻撃', /の(?:こ[う□][げけ□]|□う[げけ])[きぎ][！!□１]?$/, true];
+    const allyHit = [25, '通常攻撃', /^あの(?:こ[う□][げけ□]|□う[げけ])[きぎ][！!□１]?$/, true];
+    const oldSkills = [[54,'ミラクルソード','ミラクルソード',true],
+        [56,'アクロバットスター','アクロバットスターになった'],
         [57,'ヒャダルコ','ヒャダルコを',true], [58,'バギ','バギを',true],
         [59,'ドラゴン斬り','ドラゴン斬り',true], [61,'ヒャド','ヒャドを',true]];
     const failedFlee = 'まわりこまれてしまった';
@@ -1008,6 +1018,7 @@ const VisionNew = (() => {
         }
         registerBoss(branch, {
             bossName, actions,
+            phrases: [...enemyRules, ...allyRules].map(rule => rule[2]).filter(cue => typeof cue === 'string'),
             turnActions:{enemyOdd:turns[0], enemyEven:turns[1] ?? turns[0], ally:1},
             actionFor(text) {
                 const rules = /^あ[はの]/.test(text) || text.includes(failedFlee) ? allyRules : enemyRules;
@@ -1029,7 +1040,7 @@ const VisionNew = (() => {
     registerTextBattle('reokonn_lv8_new_arugo', [1], [
         [78,'いなずまづき','いなずまづき',true], [79,'ホイミ','ホイミを'],
         [80,'さみだれづき','さみだれづき','total']
-    ], [...oldSkills, [26,'ホイミ','ホイミを'], defend, [62,'やくそう','やくそうを',true]]);
+    ], [...oldSkills, [26,'ホイミ','ホイミを'], defend, [62,'やくそう','やくそうを']]);
     registerTextBattle('yo2_lv5_algorithm_v4', [1], [
         [73,'タナトスハント','タナトスハント',true], [74,'ぱふぱふ','ぱふぱふ'],
         [75,'ヒャド','ヒャドを',true], [76,'あやしいまなざし','あやしいまなざし',true],
@@ -1103,6 +1114,7 @@ const VisionNew = (() => {
     // emulator uses its ATTACK_ENEMY=1 / ATTACK_ALLY=25 numbering.
     registerBoss('burudoga_v9_new_arugo', {
         bossName: 'ブルドーガ',
+        phrases: ['ガレキを', 'やくそうを', 'ホイミを', 'せいすいを'],
         turnActions: {enemyOdd:1, enemyEven:1, ally:1},
         actions: {
             1:   {names:{ja:'攻撃（あ）', en:'Attack (ally)'}, ally:true, damage:true, commandId:25},
@@ -1136,8 +1148,14 @@ const VisionNew = (() => {
         encode: buildGroupedInput
     });
 
+    const pandermCues = [
+        ['ボミオス',70], ['ルカナン',71], ['あまいいき',72], ['特やくそう',50],
+        ['特どくけしそう',55], ['ねむっている',35], [failedFlee,53],
+        ['ミラクルソード',54], ['アクロバットスターになった',56], ['ドラゴン斬り',73]
+    ];
     registerBoss('bilyouma_new_arugo', {
         bossName: '病魔パンデルム',
+        phrases: [...pandermCues.map(([cue]) => cue), 'ヒャドを', 'ヒャダルコを', 'バギをとなえた'],
         turnActions: {enemyOdd:2, enemyEven:2, ally:1},
         actions: {
             1:  {names:{ja:'攻撃（病魔パンデルム）', en:'Attack (Ragin’ Contagion)'}, ally:false, damage:true},
@@ -1148,47 +1166,41 @@ const VisionNew = (() => {
             55: {names:{ja:'特どくけしそう', en:'Special antidote'}, ally:true, damage:false},
             54: {names:{ja:'ミラクルソード', en:'Miracle Slash'}, ally:true, damage:true},
             56: {names:{ja:'アクロバットスター', en:'Acrobat Star'}, ally:true, damage:false},
+            57: {names:{ja:'ヒャダルコ', en:'Crackle'}, ally:true, damage:true},
+            73: {names:{ja:'ドラゴン斬り', en:'Dragon Slash'}, ally:true, damage:true},
             75: {names:{ja:'ヒャド', en:'Crack'}, ally:true, damage:true},
             85: {names:{ja:'バギ', en:'Woosh'}, ally:true, damage:true},
             70: {names:{ja:'ボミオス', en:'Deceleratle'}, ally:false, damage:false},
             71: {names:{ja:'ルカナン', en:'Kasap'}, ally:false, damage:false},
             72: {names:{ja:'あまいいき', en:'Sweet breath'}, ally:false, damage:false}
         },
-        actionFor: pandermAttack,
+        actionFor: pandermAction,
         setup: bilyouma
     });
 
-    function pandermAttack(str) {
+    function pandermAction(str) {
         if (allyHit[2].test(str)) return 25;
         if (str.includes('パンデルムの') && enemyHit[2].test(str)) return 1;
-        return null;
+        if (str.startsWith('あは')) {
+            if (str.includes('ヒャドを')) return 75;
+            if (str.includes('ヒャダルコを')) return 57;
+            if (str.includes('バギを')) return 85;
+        }
+        return pandermCues.find(([cue]) => str.includes(cue))?.[1] ?? null;
     }
 
-    function bilyouma({register, contains, submit, guard}) {
-        register(contains('ボミオス', 70));
-        register(contains('ルカナン', 71));
-        register(contains('あまいいき', 72));
-        register(contains('特やくそう', 50));
-        register(contains('特どくけしそう', 55));
-        register(contains('ねむっている', 35));
-        register(contains(failedFlee, 53));
-        register(contains('ミラクルソード', 54));
-        register(contains('アクロバットスターになった', 56));
-        register(contains('あはヒャドを', 75));
-        register(contains('あはバギを', 85));
-
-        function attack(id) {
+    function bilyouma({register, submit, guard}) {
+        register(str => {
+            const id = pandermAction(str);
+            if (id == null) return;
             submit(id);
+            if (id !== 1 && id !== 25) return;
             register.await(str => {
                 if (str.includes('ひらりと')) guard('mikawasi.png');
                 else if (str.includes('はじきかえした')) guard('guard.png');
                 else return str.includes('のダメージ');
                 return true;
             });
-        }
-        register(str => {
-            const id = pandermAttack(str);
-            if (id != null) attack(id);
         });
     }
 
@@ -1211,6 +1223,34 @@ const VisionNew = (() => {
         });
     }
 
+    // Only repair holes, never overwrite a recognized glyph. A phrase must
+    // match at least 75% of its positions and all visible characters. Competing
+    // readings (e.g. ベホイ□を) and numeric positions stay unresolved.
+    function completeText(text, phrases, previous) {
+        if (!text.includes('□')) return text;
+        const votes = new Map();
+        function consider(phrase, start) {
+            let holes = 0;
+            for (let i=0; i<phrase.length; i++) {
+                const ch = text[start+i];
+                if (ch === '□') holes++;
+                else if (ch !== phrase[i]) return;
+            }
+            if (!holes || holes*4 > phrase.length) return;
+            for (let i=0; i<phrase.length; i++) {
+                const pos = start+i, ch = phrase[i];
+                if (text[pos] !== '□' || ch === '□') continue;
+                const conflict = votes.has(pos) && votes.get(pos) !== ch;
+                votes.set(pos, conflict || /[0-9０-９]/.test(ch) ? '□' : ch);
+            }
+        }
+        for (const phrase of phrases) {
+            for (let start=0; start<=text.length-phrase.length; start++) consider(phrase,start);
+        }
+        if (previous?.length === text.length) consider(previous,0);
+        return text.replace(/□/g, (_,pos) => votes.get(pos) ?? '□');
+    }
+
     // readRows accepts GlyphLab rows and a video timestamp in seconds. Return
     // inputs for handlePendingDamages / acceptCandidate; never write history here.
     function createReader(mode, pickErugiosuCandidate, getBattleState, branch, selectBattle) {
@@ -1230,12 +1270,18 @@ const VisionNew = (() => {
             shifted = legacy ? null : recognizer(dict, {bossName, scene, dim, dy:-.5});
         }
         let registry, numeric, previous, lastTime, shown, candidate, matches, text, lastAction, lastActionAt, defeated;
+        let phrases, lastRaw;
         const hit = (slot, file) => { matches[slot] = {slot, file, score:1}; };
         function resetRules() {
             registry?.cancel();
             numeric = tracker();
             defeated = false;
-            previous = shown = '';
+            previous = shown = lastRaw = '';
+            phrases = new Set([profile?.bossName, ...(profile?.phrases ?? []), failedFlee,
+                'のこうげき', 'こうげきりょく', 'しゅびりょく', 'をとなえた', 'をはなった',
+                'をつかった', 'のダメージ', 'ダメージをうけた', 'ダメージをうけない',
+                'ひらりと身をかわした', 'はじきかえした', 'あのカウンター！', 'キズがかいふくした'
+            ].filter(phrase => phrase?.length >= 4));
             lastAction = null;
             lastActionAt = lastTime = -Infinity;
             registry = createRegistry(id => {
@@ -1279,7 +1325,12 @@ const VisionNew = (() => {
                 }
                 pendingScene = next;
             }
-            text = lines.join('');
+            // Use only the raw adjacent frame, never propagate a correction.
+            // Entrance detection and numeric(rows,time) both use the original rows.
+            const raw = lines.join('');
+            const adjacent = time > lastTime && time-lastTime <= .35;
+            text = profile ? completeText(raw, phrases, adjacent ? lastRaw : '') : raw;
+            if (time !== lastTime) lastRaw = raw;
             // A failed pixel check is not permission to guess from 病魔 alone.
             if (mode === 'bilyouma' && text.includes('病魔') && !text.includes('病魔パンデルム')) text = '';
             matches = {...templateMatches};
@@ -1289,7 +1340,7 @@ const VisionNew = (() => {
             const counter = profile && /^あのカウンター！/.test(text);
             const guarded = counter || (profile && /ひらりと|はじきかえした|ミス！.*ダメージをうけない/.test(text));
             const key = counter ? 'counter' : guarded ? 'guard' : profile?.actionFor?.(text) ?? text;
-            const stable = time > lastTime && time-lastTime <= .35 && key === previous;
+            const stable = adjacent && key === previous;
             if (time !== lastTime) {
                 lastTime = time;
                 previous = key;

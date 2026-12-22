@@ -493,9 +493,10 @@ namespace {
             // 現ターン分のトークンを処理
             for (int j = 0; j < actionsThisTurn; j++) {
                 const char *token = argv[tokenIndex++];
-                bool isActionAlly = false;
-
-                if (isMatchStrWithTrim(token, "x")) {
+                if (isMatchStrWithTrim(token, "ac")) {
+                    builder.push(0, 'z'); // アクロバットスター
+                    allyPresent = true;
+                } else if (isMatchStrWithTrim(token, "x")) {
                     builder.push(0, 'x'); // Flee occupies an ally slot without a damage observation.
                     allyPresent = true;
                 } else if (isMatchStrWithTrim(token, "h") || isMatchStrWithTrim(token, "ah")) {
@@ -520,9 +521,8 @@ namespace {
                     // 上記以外は toABCint による分解処理
                     auto [prefix, tmp] = toABCint(token);
                     builder.push(tmp, prefix);
-                    // 味方行動の条件（今回は prefix == 'a' が味方とする）
-                    if (prefix == 'a') {
-                        isActionAlly = true;
+                    if (prefix == 'a' || prefix == 'k' || prefix == 'l' || prefix == 'v' ||
+                        prefix == 'g' || prefix == 'q') {
                         allyPresent = true;
                     } else {
                         enemyActions++;
