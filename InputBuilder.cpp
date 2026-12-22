@@ -19,7 +19,9 @@ void InputBuilder::push(int damage, const char prefix) {
     InputEntry entry;
     entry.damage = damage;
 
-    if (prefix == PREFIX_MAGIC_BARRIER) {
+    if (prefix == 'x' && damage == 0) {
+        entry.candidates.push_back(BattleEmulator::FLEE_ALLY);
+    } else if (prefix == PREFIX_MAGIC_BARRIER) {
         entry.candidates.push_back(BattleEmulator::MAGIC_BARRIER);
     } else if (prefix == PREFIX_WHIRLWIND) {
         entry.candidates.push_back(BattleEmulator::WHIRLWIND);
@@ -117,6 +119,13 @@ void InputBuilder::generateCombinations(size_t index, ResultStructure current, s
         return;
     }
 
+
+    // 逃げるは味方の行動枠だけを消費する。回避の 0 とは区別する。
+    const auto &candidates = inputs[index].candidates;
+    if (candidates.size() == 1 && candidates.front() == BattleEmulator::FLEE_ALLY) {
+        current.Aactions[current.AactionsCounter++] = BattleEmulator::FLEE_ALLY;
+        return generateCombinations(index + 1, current, results);
+    }
 
     // 入力の順番情報を保持するため、各入力のダメージを1度だけ追加
     current.AII_damage[current.AII_damageCounter++] = inputs[index].damage;
