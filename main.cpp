@@ -409,6 +409,10 @@ namespace {
     NOINLINE bool ProcessInputBuilder(const int argc, char *argv[]) {
         // 4番目以降の引数を `push()` に入れる
         for (int i = 4; i < argc; ++i) {
+            if (isMatchStrWithTrim(argv[i], "x")) {
+                builder.push(0, 'x');
+                continue;
+            }
             if (isMatchStrWithTrim(argv[i], "d") || isMatchStrWithTrim(argv[i], "D") || isMatchStrWithTrim(argv[i], "ad") || isMatchStrWithTrim(argv[i], "aD")) {
                 builder.push(InputBuilder::TYPE_PRE_SPECIAL_MEDICINE, InputBuilder::PREFIX_SPECIAL_MEDICINE);
                 builder.push(InputBuilder::TYPE_SPECIAL_ANTIDOTE, InputBuilder::PREFIX_SPECIAL_ANTIDOTE);
