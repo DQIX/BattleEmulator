@@ -29,7 +29,7 @@ done
 # ------------------------------------------------------------
 declare -A BRANCH_VARIANTS
 
-BRANCH_VARIANTS[erusionn_new_arugo]="
+BRANCH_VARIANTS[isinobanninn]="
 isinobannninn_v6:-Disinobannninn=1 -DMULTITHREADING=1
 "
 
