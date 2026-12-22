@@ -29,7 +29,7 @@ done
 # ------------------------------------------------------------
 declare -A BRANCH_VARIANTS
 
-BRANCH_VARIANTS[erusionn_new_arugo]="
+BRANCH_VARIANTS[gureinaru_new_arugo]="
 gureinaru_v6:-Dgureinaru=1 -DMULTITHREADING=1
 "
 
