@@ -1,5 +1,6 @@
 #include <iostream>
 #include <cstring>
+#include <charconv>
 #include <cmath>
 #include <vector>
 #include <iomanip>
@@ -293,6 +294,7 @@ namespace {
         std::cout  << R"(h0 = Enemy Heal 0)" << std::endl;
         std::cout  << R"(a13 = Ally Attack 13 damage)" << std::endl;
         std::cout  << R"(h35 = Ally Heal 35)" << std::endl;
+        std::cout  << R"(herb31 or y31 = Medicinal Herbs 31)" << std::endl;
         std::cout  << R"(35 = Enemy Heal 35)" << std::endl;
         std::cout  << R"(0 = Enemy Heal 0 or Enemy 0 Damage)" << std::endl;
         std::cout  << R"(b or d = Defense)" << std::endl;
@@ -307,8 +309,14 @@ namespace {
     NOINLINE bool ProcessInputBuilder(const int argc, char *argv[]) {
         // 4番目以降の引数を `push()` に入れる
         for (int i = 4; i < argc; ++i) {
-            if (isMatchStrWithTrim(argv[i], "herb")) {
-                builder.push(-5, 'y'); // 回復量の表示なし
+            if (std::strncmp(argv[i], "herb", 4) == 0) {
+                int amount = -5; // 数値なしの旧入力
+                if (argv[i][4] != '\0') {
+                    const char *end = argv[i] + std::strlen(argv[i]);
+                    const auto [ptr, ec] = std::from_chars(argv[i] + 4, end, amount);
+                    if (ec != std::errc{} || ptr != end || amount < 0) return false;
+                }
+                builder.push(amount, 'y'); // 既存の y数字 と同じ -15, 回復量
                 continue;
             }
             if (isMatchStrWithTrim(argv[i], "ac")) {
@@ -819,7 +827,7 @@ int main(int argc, char *argv[]) {
     }
 
 
-    ProcessInputBuilder(argc, argv);
+    if (!ProcessInputBuilder(argc, argv)) return 1;
     auto exitCode = ProgramMain(hours, minutes, seconds);
     std::cout << performanceLogger.rdbuf();
 #if defined(DEBUG)
