@@ -17,6 +17,7 @@
         engine: document.getElementById("visionEngine"),
         bridgeStatus: document.getElementById("visionBridgeStatus"),
         encodedPayload: document.getElementById("visionEncodedPayload"),
+        actionInput: document.getElementById("actionInput"),
         turnChip: document.getElementById("visionTurnChip"),
         historyColgroup: document.getElementById("visionHistoryColgroup"),
         historyHeaderRow: document.getElementById("visionHistoryHeaderRow"),
@@ -581,6 +582,7 @@
         matcher: null,
         reader: null,
         templateRate: null,
+        lastOcrInput: "",
         templatesBySlot: new Map(),
         lastFrameAt: 0,
         lastFpsAt: 0,
@@ -977,7 +979,7 @@
             const [h, m, s] = getBattleStartTime();
             const command = buildConsoleCommand(snapshot.history, h, m, s);
             const payload = {
-                emulator: state.reader ? window.getVisionBattleEmulator?.() : activeMode?.battleEmulator || null,
+                emulator: state.reader ? getOcrEmulator() : activeMode?.battleEmulator || null,
                 visionMode: activeMode?.id || "identify",
                 sentAt: new Date().toISOString(),
                 currentTurn: snapshot.currentTurn,
@@ -987,6 +989,7 @@
             };
             const encoded = encodeBridgePayload(payload);
             const formatted = command;
+            if (state.reader) syncOcrInput(command);
             window.postMessage(
                 {
                     type: "battle-emulator-vision-sync",
@@ -2532,6 +2535,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     function setBridgeStatus(key, encoded) {
         state.bridgeStatusKey = key;
         ui.bridgeStatus.textContent = t(key, key);
+        if (state.reader && key === "visionBridgeTurn") {
+            const blocked = state.history.find(entry => entry.damage < 0 || getActionDefinition(entry.actionId)?.historyOnly);
+            if (blocked) {
+                const label = `T${blocked.turn} / A${blocked.slot} ${getActionLabel(blocked.actionId)}`;
+                const unsupported = getActionDefinition(blocked.actionId)?.historyOnly;
+                ui.bridgeStatus.textContent = state.lang === "ja"
+                    ? `${label}：${unsupported ? "この入力形式では未対応" : "数値待ち"}（直前まで反映）`
+                    : `${label}: ${unsupported ? "unsupported by this input format" : "waiting for value"} (earlier actions only)`;
+            }
+        }
         ui.encodedPayload.value = encoded || "";
     }
 
@@ -2924,6 +2937,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 detail: entry.detail,
                 score: entry.score,
                 damage: entry.damage,
+                counterDamage: entry.counterDamage,
                 sourceTurn: entry.turn,
                 sourceSlot: entry.slot
             };
@@ -3411,8 +3425,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         return false;
     }
 
-    function resetConsoleState() {
-        state.reader?.reset();
+    function resetConsoleState({resetReader = true} = {}) {
+        if (resetReader) state.reader?.reset();
         if (state.reader) ui.messageText.textContent = "-";
         cancelDamageEdit();
         state.history = [];
@@ -3505,8 +3519,28 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             ui.engine.textContent = state.matcherKind === "cpu" ? "CPU" : "WebGPU";
             return;
         }
-        ui.engine.textContent = state.reader.profile ? "OCR" :
-            (state.lang === "ja" ? "OCR・ルール未登録（表示のみ）" : "OCR · preview only (no rules)");
+        const name = state.reader.profile?.bossName || VisionNew.battleThresholds[state.reader.scene]?.[0];
+        const label = name ? `OCR · ${name}` : "OCR";
+        ui.engine.textContent = state.reader.profile ? label : label +
+            (state.lang === "ja" ? "・ルール未登録（表示のみ）" : " · preview only (no rules)");
+    }
+
+    function getOcrEmulator() {
+        // A branch-level rule can serve multiple variants. Preserve the actual selection.
+        const active = window.getVisionBattleEmulator?.();
+        return state.reader.profile && VisionNew.getBoss(active) === state.reader.profile
+            ? active : state.reader.emulator;
+    }
+
+    function startOcrBattle() {
+        // The reader already switched rules and latched this entrance. Keep that latch.
+        const target = getOcrEmulator();
+        if (target && target !== window.getVisionBattleEmulator?.()) {
+            window.selectVisionBattleEmulator?.(target.id || target.branch);
+        }
+        state.activeTurnActions = resolveModeTurnActions(getActiveMode());
+        resetConsoleState({resetReader: false});
+        updateEngineLabel();
     }
 
     async function setVisionMode(modeId, options = {}) {
@@ -3527,7 +3561,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         ui.matchGrid.hidden = Boolean(state.reader);
         ui.messageText.hidden = !state.reader;
         // Two distinct frames within 350 ms are required even on brief messages.
-        ui.inspectRate.min = state.reader ? "10" : "1";
+        ui.inspectRate.min = state.reader ? "5" : "1";
         if (state.reader) {
             state.templateRate ??= ui.inspectRate.value;
             ui.inspectRate.value = String(getScaledFpsTarget());
@@ -3597,6 +3631,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             console.error("failed to return to identify mode:", error);
         });
         return true;
+    }
+
+    function getHistoryActionText(slot) {
+        if (!slot.actionId) return "";
+        const label = getActionLabel(slot.actionId);
+        if (slot.counterDamage == null) return label;
+        const counter = state.lang === "ja" ? "反撃" : "Counter";
+        return `${label} → ${counter} ${slot.counterDamage < 0 ? "..." : slot.counterDamage}`;
     }
 
     function getHistoryDamageText(slot) {
@@ -3809,11 +3851,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         const header = `| ${headerCells.join(" | ")} |`;
         const sep = `| ${headerCells.map(() => "---").join(" | ")} |`;
         const lines = rows.map((row) => {
-            const cells = row.slots.map((slot) => {
-                const act = slot.actionId ? getActionLabel(slot.actionId) : "";
-                const dmg = typeof slot.damage === "number" && slot.damage >= 0 ? String(slot.damage) : slot.actionId ? "..." : "";
-                return `${act} | ${dmg}`;
-            });
+            const cells = row.slots.map((slot) => `${getHistoryActionText(slot)} | ${getHistoryDamageText(slot)}`);
             return `| T${row.turn} | ${cells.join(" | ")} |`;
         });
         return [header, sep, ...lines].join("\n");
@@ -3829,11 +3867,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         const header = headerCells.join(",");
         const lines = rows.map((row) => {
-            const cells = row.slots.flatMap((slot) => {
-                const act = slot.actionId ? getActionLabel(slot.actionId) : "";
-                const dmg = typeof slot.damage === "number" && slot.damage >= 0 ? String(slot.damage) : slot.actionId ? "..." : "";
-                return [act, dmg];
-            });
+            const cells = row.slots.flatMap((slot) => [getHistoryActionText(slot), getHistoryDamageText(slot)]);
             return [`T${row.turn}`, ...cells].join(",");
         });
         return [header, ...lines].join("\n");
@@ -3855,7 +3889,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             return;
         }
         if (ui.applyFormatButton) {
-            ui.applyFormatButton.disabled = Boolean(state.reader && !state.reader.profile?.encode);
+            ui.applyFormatButton.disabled = Boolean(state.reader && !buildConsoleCommand());
         }
         ui.historyEmpty.hidden = true;
         ui.historyScroll.hidden = false;
@@ -3875,7 +3909,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     damageCell = document.createElement("td");
                     fragment.append(actionCell, damageCell);
                 }
-                actionCell.textContent = slot.actionId ? getActionLabel(slot.actionId) : "";
+                actionCell.textContent = getHistoryActionText(slot);
                 actionCell.title = slot.detail || "";
                 actionCell.dataset.visionActionIndex = String(index + 1);
                 const damageText = getHistoryDamageText(slot);
@@ -3917,10 +3951,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 
+    // Only read the input prefix. Recognition does not depend on a timer anchor.
+    const battleTimePrefix = /^(?:b\s+)?(\d+\s+\d+\s+\d+|\?\s+\?\s+\?|#\s+#\s+#)(?:\s+|$)/;
     function getBattleStartTime() {
-        const currentValue = document.getElementById("actionInput")?.value || "";
-        const prefixMatch = currentValue.match(/^\s*(?:b\s+)?(\d+)\s+(\d+)\s+(\d+)(?=\s|$)/);
-        return prefixMatch ? prefixMatch.slice(1) : ["?", "?", "?"];
+        const prefix = ui.actionInput?.value.trim().match(battleTimePrefix);
+        return prefix ? prefix[1].split(/\s+/) : ["?", "?", "?"];
+    }
+
+    function syncOcrInput(command) {
+        const input = ui.actionInput;
+        if (!command || !input || input.value === command) return;
+        // Allow time-only edits, but never replace manually entered actions.
+        const current = input.value.trim().replace(battleTimePrefix, "");
+        if (current && current !== state.lastOcrInput.replace(battleTimePrefix, "")) return;
+        input.value = command;
+        state.lastOcrInput = command;
+        input.dispatchEvent(new Event("input", {bubbles: true}));
     }
 
     function buildConsoleCommand(historyEntries = state.history, h, m, s) {
@@ -4128,10 +4174,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             : -1;
 
         if (state.reader) {
-            // The reader already confirmed the number. Do not apply template
-            // retries or let a single hit overwrite a pending total.
-            if (!needsDamage1) return false;
-            const value = needsDamage2 ? candidateDamage2 : candidateDamage1;
+            const entry = state.history.at(-1);
+            // A counter is a result of the enemy's action, not another turn slot
+            // or a damage token. Only its own following value belongs here.
+            if (!needsDamage1) {
+                if (entry?.counterDamage === -1 && !nextActionDetected && damageReadings.damage1) {
+                    entry.counterDamage = damageReadings.damage1.value;
+                    renderHistory();
+                }
+                return false;
+            }
+            if (main.counter && entry && !getActionDefinition(entry.actionId)?.ally) entry.counterDamage = -1;
+            // Only specific multi-hit actions can show a single result without 合計.
+            const allowSingle = getActionDefinition(entry?.actionId)?.allowSingle;
+            const value = needsDamage2 && !(allowSingle && candidateDamage2 < 0) ? candidateDamage2 : candidateDamage1;
             const guarded = ["guard.png", "miss.png", "miss2.png", "mikawasi.png"].includes(main.file);
             if (value < 0 && !guarded) return false;
             const ref = state.pendingDamage1;
@@ -4284,6 +4340,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             return;
         }
 
+        // A confirmed つうこん follows the attack announcement. Keep its
+        // original turn, slot and pending damage instead of adding a new action.
+        if (state.reader && candidate.replaces != null && state.pendingDamage1Enabled) {
+            const entry = state.history.at(-1);
+            if (entry?.actionId === candidate.replaces && entry.damage < 0) {
+                entry.actionId = candidate.actionId;
+                entry.detail = candidate.detail;
+                updateHistoryDamage(entry.turn, entry.slot - 1, entry.damage);
+                return;
+            }
+        }
         // Registry candidates are edges, not per-frame template matches.
         if (!state.reader && candidate.actionId === state.preAction) {
             // 同一アクション検知中はタイマーをリセットしない
@@ -4819,17 +4886,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 state.lastFrameAt = now;
                 try {
                     drawProcessingFrame(ui.video);
-                    if (window.whiteScreenTimer?.shouldSuspendRecognition()) {
-                        if (state.reader) {
-                            ui.messageText.textContent = state.lang === "ja"
-                                ? "白画面でのタイマー開始待ち（認識停止中）"
-                                : "Waiting for white-screen timer start (OCR paused)";
-                        }
-                        drawOverlay({}, {});
-                        updateFps(now);
-                        queueLoop(runFrame);
-                        return;
-                    }
                     updateNumberWhiteDebug(now);
                     const mode = getActiveMode();
                     const {actionThreshold} = getActiveThresholds();
@@ -4838,10 +4894,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     if (token !== state.loopToken || state.detached) {
                         return;
                     }
-                    if (mode !== getActiveMode() || window.whiteScreenTimer?.shouldSuspendRecognition()) {
+                    if (mode !== getActiveMode()) {
                         queueLoop(runFrame);
                         return;
                     }
+                    if (message?.entrance) startOcrBattle();
                     state.lastMatches = matches;
                     const damageReadings = message ? message.damageReadings : recognizePendingDamageValues();
                     state.lastDamageReadings = damageReadings;
@@ -4942,7 +4999,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             openResetDialog();
         });
         window.addEventListener("vision-emulator-change", () => {
-            if (state.reader) setVisionMode("ocr").catch(error => console.error("OCR profile change failed:", error));
+            if (!state.reader) return;
+            // Selecting the detected boss also fires this event synchronously.
+            if (state.reader.profile && state.reader.profile === VisionNew.getBoss(window.getVisionBattleEmulator?.())) return;
+            setVisionMode("ocr").catch(error => console.error("OCR profile change failed:", error));
         });
         ui.modeSelect?.addEventListener("change", (event) => {
             setVisionMode(event.target.value, {reset: true, syncEmulator: true}).catch((error) => {
@@ -4994,9 +5054,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 return;
             }
             if (typeof window.applyVisionBattleFormat === "function") {
-                window.applyVisionBattleFormat(formatText, {
-                    battleEmulator: getActiveMode()?.battleEmulator || null
+                const target = state.reader && getOcrEmulator();
+                const applied = window.applyVisionBattleFormat(formatText, {
+                    battleEmulator: state.reader ? target?.id || target?.branch : getActiveMode()?.battleEmulator || null
                 });
+                if (state.reader && applied) state.lastOcrInput = formatText;
             }
         });
         ui.numberWhiteDebugToggle?.addEventListener("change", () => {

@@ -19,7 +19,9 @@ void InputBuilder::push(int damage, const char prefix) {
     InputEntry entry;
     entry.damage = damage;
 
-    if (prefix == 'd') {
+    if (prefix == 'x' && damage == 0) {
+        entry.candidates.push_back(BattleEmulator::FLEE_ALLY);
+    } else if (prefix == 'd') {
         entry.candidates.push_back(BattleEmulator::SPECIAL_ANTIDOTE);
     }else if (damage == -5) {
         entry.candidates.push_back(BattleEmulator::SPECIAL_MEDICINE);
@@ -93,6 +95,13 @@ void InputBuilder::generateCombinations(size_t index, ResultStructure current, s
     if (index == inputs.size()) {
         results.push_back(current);
         return;
+    }
+
+    // 逃げるは味方の行動枠だけを消費する。回避の 0 とは区別する。
+    const auto &candidates = inputs[index].candidates;
+    if (candidates.size() == 1 && candidates.front() == BattleEmulator::FLEE_ALLY) {
+        current.Aactions[current.AactionsCounter++] = BattleEmulator::FLEE_ALLY;
+        return generateCombinations(index + 1, current, results);
     }
 
     // 入力の順番情報を保持するため、各入力のダメージを1度だけ追加

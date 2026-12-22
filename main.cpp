@@ -495,7 +495,10 @@ namespace {
                 const char *token = argv[tokenIndex++];
                 bool isActionAlly = false;
 
-                if (isMatchStrWithTrim(token, "h") || isMatchStrWithTrim(token, "ah")) {
+                if (isMatchStrWithTrim(token, "x")) {
+                    builder.push(0, 'x'); // Flee occupies an ally slot without a damage observation.
+                    allyPresent = true;
+                } else if (isMatchStrWithTrim(token, "h") || isMatchStrWithTrim(token, "ah")) {
                     // 回復は明示的な味方行動
                     builder.push(-5, 'n');
                     allyPresent = true;

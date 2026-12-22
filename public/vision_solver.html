@@ -587,7 +587,7 @@ function seconds(s) {
 function reset() {
     lastText=logged=''; lastAt=-1; lastPaint=0;
     if ($('mode').value==='burudoga') {
-        const reader=VisionNew.createBattleReader(burudoga);
+        const reader=VisionNew.createReader(VisionNew.getBoss(burudoga), null, null, burudoga.branch);
         tracking=(rows,t)=>{
             const {candidate,damageReadings,matches}=reader.readRows(rows,t);
             const dodge=matches.main?.file==='mikawasi.png';
