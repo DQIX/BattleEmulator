@@ -535,7 +535,8 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                         Player::reduceHp(players[1], basedamage);
 
                         if (mode != -1 && mode != -2) {
-                            if (action == ATTACK_ALLY || action == MIRACLE_SLASH) {
+                            if (action == ATTACK_ALLY || action == MIRACLE_SLASH || action == DRAGON_SLASH ||
+                                action == CRACK_ALLY || action == CRACKLE || action == WOOSH_ALLY) {
                                 if (damages[exCounter] == -1) {
                                     return true;
                                 }
