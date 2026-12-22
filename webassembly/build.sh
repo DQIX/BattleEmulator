@@ -29,9 +29,8 @@ done
 # ------------------------------------------------------------
 declare -A BRANCH_VARIANTS
 
-BRANCH_VARIANTS[gilyumei2_new_arugo]="
-gilyumei1_v6: -Dgilyumei1=1
-gilyumei2_v6: -DRUBII=1
+BRANCH_VARIANTS[nusisama2_new_arugo]="
+nusisama2_v6: -DNUSISAMA2=1
 "
 
 
