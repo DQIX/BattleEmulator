@@ -44,7 +44,10 @@ BE::Command command(std::string_view text) {
     else if (actionText == "defend") packed = BE::DEFENCE;
     else if (actionText == "flee") packed = BE::FLEE_ALLY;
     else packed = static_cast<int>(number(actionText));
-    BE::Command c{BE::HeroActionId(packed), BE::HeroTargetId(packed), BE::HeroBareHands(packed)};
+    BE::Command c{BE::HeroActionId(packed), BE::HeroTargetId(packed), BE::HeroBareHands(packed),
+                  BE::HeroCameraActor(packed), BE::HeroCameraParam5(packed)};
+    if (c.cameraActor >= BE::ACTOR_COUNT || (c.cameraActor < 0 && c.cameraParam5))
+        throw std::invalid_argument("camera choice requires a physical row 0..4");
     if (colon != std::string_view::npos) c.target = static_cast<int>(number(text.substr(colon+1)));
     if (c.bareHands || (c.action != BE::ATTACK_ALLY && c.action != BE::DEFENCE && c.action != BE::FLEE_ALLY))
         throw std::invalid_argument("Slime hero commands: attack/25, defend/27, flee/53 only; no equipment changes");
@@ -165,30 +168,87 @@ void replay(std::ostream& out, uint64_t seed, int currentPosition, const std::ve
 #endif
 }
 
-bool matchSeed(uint64_t seed, BattleResult& result) {
-    BE::State state;
-    lcg::init(seed);
-    if (!BE::InitializeBattle(state)) return false;
-    std::size_t enemyIndex = 0, damageIndex = 0;
-    for (auto c : preparedCommands) {
-        if (state.finished) break;
-        result.clear();
-        if (!BE::StepBattle(state, c, &result)) return false;
+class BruteForceObservationMatcher {
+    struct Branch {
+        BE::State battle;
+        lcg::RuntimeState rng;
+        std::size_t enemyIndex = 0, damageIndex = 0;
+    };
+    const BE::State& initial;
+    BattleResult result;
+    std::vector<Branch> pending;
+
+    bool acceptRecords(Branch& branch) const {
         for (const auto& r : result.records) {
-            if (r.actor >= 2 && enemyIndex < enemyObservations.size()) {
-                if (r.action != enemyObservations[enemyIndex++]) return false;
+            if (r.actor >= BE::FIRST_ENEMY && branch.enemyIndex < enemyObservations.size()) {
+                if (r.action != enemyObservations[branch.enemyIndex++]) return false;
             }
             // Same flat chronological damage stream used by the frontend.
             // The guest's visible normal attacks also belong in that stream;
             // defend/flee dummy calculations and healing are not damage.
-            if ((r.action == BE::ATTACK_ALLY || r.action == BE::ATTACK_ENEMY) && damageIndex < damageObservations.size()) {
-                if (r.damage != damageObservations[damageIndex++]) return false;
+            if ((r.action == BE::ATTACK_ALLY || r.action == BE::ATTACK_ENEMY)
+                && branch.damageIndex < damageObservations.size()) {
+                if (r.damage != damageObservations[branch.damageIndex++]) return false;
             }
-            if (enemyIndex == enemyObservations.size() && damageIndex == damageObservations.size()) return true;
+        }
+        return true;
+    }
+
+    void expandCamera(const Branch& before, const BE::CameraContinuation& turn, BE::Command command) {
+        const auto siblings = pending.size();
+        const int count = 2 * before.battle.cameraRuntime.presentationActorCount;
+        const int fixed = command.cameraActor < 0 ? -1 : 2 * command.cameraActor + command.cameraParam5;
+        // Start with a real hypothesis. If no unknown row is read, its
+        // execution is the only outcome; no extra probe or fallback branch.
+        std::uint32_t covered = 0;
+        for (int choice = 0; choice < count; ++choice) {
+            if (fixed >= 0 && choice != fixed) continue;
+            if (covered & (UINT32_C(1) << choice)) continue;
+            Branch child = before;
+            lcg::RestoreRuntimeState(before.rng);
+            if (!BE::CompleteCamera(child.battle, turn, choice / 2, (choice & 1) != 0)) continue;
+            child.rng = lcg::CaptureRuntimeState();
+            covered |= camera::EquivalentBranchChoices();
+            // Siblings share players, turn, observations and the seed. Compare
+            // all state changed by camera, not just the number of draws.
+            const auto duplicate = [&](const Branch& old) {
+                return old.battle.position == child.battle.position && old.battle.nowState == child.battle.nowState
+                    && old.battle.cameraRuntime == child.battle.cameraRuntime;
+            };
+            if (std::none_of(pending.begin() + siblings, pending.end(), duplicate)) pending.push_back(child);
+            if (!camera::UsedBranchChoice()) break;
         }
     }
-    return enemyIndex == enemyObservations.size() && damageIndex == damageObservations.size();
-}
+
+public:
+    explicit BruteForceObservationMatcher(const BE::State& state) : initial(state) {
+        result.records.reserve(BE::ACTOR_COUNT);
+        pending.reserve(2 * BE::ACTOR_COUNT);
+    }
+
+    bool match(uint64_t seed) {
+        const camera::ScopedRow4Search row4Search;
+        lcg::init(seed);
+        pending.clear();
+        pending.push_back({initial, lcg::CaptureRuntimeState()});
+        BE::CameraContinuation turn;
+        while (!pending.empty()) {
+            Branch current = pending.back();
+            pending.pop_back();
+            auto& battle = current.battle;
+            const auto cmd = preparedCommands[battle.turn];
+            lcg::RestoreRuntimeState(current.rng);
+            result.clear();
+            if (!BE::PrepareTurn(battle, cmd, turn, &result) || !acceptRecords(current)) continue;
+            if (current.enemyIndex == enemyObservations.size() && current.damageIndex == damageObservations.size())
+                return true;
+            if (battle.finished || static_cast<std::size_t>(battle.turn + 1) >= preparedCommands.size()) continue;
+            current.rng = lcg::CaptureRuntimeState();
+            expandCamera(current, turn, cmd);
+        }
+        return false;
+    }
+};
 }
 
 extern "C" {
@@ -201,9 +261,11 @@ EMSCRIPTEN_KEEPALIVE uint64_t wasm_bruteforce_range(int resultIndex, uint64_t st
     if (preparedCommands.empty() || startSeed > endSeed) {
         lastError = "prepare input first; seed interval must be [start,end)"; return 0;
     }
-    BattleResult result; result.records.reserve(5);
+    BE::State initial;
+    if (!BE::InitializeBattle(initial)) { lastError = "Slime presentation initialization failed"; return 0; }
+    BruteForceObservationMatcher matcher(initial);
     for (uint64_t seed = startSeed; seed < endSeed; ++seed) {
-        if (matchSeed(seed, result)) { ++foundSeeds; foundSeed = seed; }
+        if (matcher.match(seed)) { ++foundSeeds; foundSeed = seed; }
     }
     lastTurnProcessed = BE::getTurnProcessed();
     return foundSeeds == 1 ? foundSeed : 0;
@@ -225,6 +287,8 @@ int main(int argc, char** argv) {
                          "--calibrate-hp SEED HERO_HP COMMAND... (explicit modified-state observation)\n"
                          "--frontend-range START END enemyActions-heroActions-damages\n"
                          "Commands: attack/25[:1..3], defend/27, flee/53. Target 1=A,2=cruelcumber,3=B.\n"
+                         "Packed camera choice: add ((row+1)<<16) | (param5<<20), row 0..4, param5 0..1.\n"
+                         "Without a choice: traces use renderer defaults; ranges search camera branches.\n"
                          "No battle-path optimizer is implemented. wasm_search_dump returns an empty string.\n";
             return 0;
         }

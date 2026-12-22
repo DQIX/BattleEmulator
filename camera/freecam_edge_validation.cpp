@@ -278,7 +278,7 @@ bool ValidateConsecutiveAttackReset() {
 bool ValidateMappedMetadata() {
     std::array<std::uint64_t, 16> modeCounts{};
     std::size_t mapped = 0;
-    for (int common = 0; common <= BattleEmulator::ZARAKI; ++common) {
+    for (int common = 0; common <= BattleEmulator::MAX_COMMON_ACTION_ID; ++common) {
         const auto* binding = Find(common);
         if (binding == nullptr || !binding->mapped()) continue;
         ++mapped;
@@ -290,7 +290,30 @@ bool ValidateMappedMetadata() {
         if (modeCounts[mode] != 0) std::cout << " mode" << mode << '=' << modeCounts[mode];
     }
     std::cout << '\n';
-    return mapped >= 10;
+    // Slime.dst: both normal attacks and Izayaaru's Hoimi enter freecam.
+    return mapped == 3 && Find(BattleEmulator::ATTACK_ENEMY)->dq9ActionId == 1
+        && Find(BattleEmulator::ATTACK_ALLY)->dq9ActionId == 1
+        && Find(BattleEmulator::HEAL)->dq9ActionId == 30;
+}
+
+bool ValidateGroupPlacement() {
+    ResetBattle();
+    if (!SetPresentationActor(0, ActorState(0, 58))
+        || !SetPresentationActor(1, ActorState(0xc1, 22))) return false;
+    const auto spell = TrackingCameraFor(19, 0xc1);
+    if (spell.source != TriggerSource::action_bact || spell.bactOpcode4fModeMask != 8) return false;
+    const auto& hero = ThreadContext().presentationActors[0];
+    if (!ApplyBactOpcode4fPostTrackingEffects(spell, TargetScope::group, 0)) return false;
+    if (hero.startNode != 58 || hero.worldZ != kPresentationNodePositions[58].z
+        || !hero.battleWorldKnown || hero.battleWorldX != 0 || hero.battleWorldZ != 0) return false;
+
+    // Mode 2 and multi-member groups must not use the singleton centering rule.
+    const TrackingCameraDecision pair{TriggerSource::action_bact, 0, 4};
+    if (!ApplyBactOpcode4fPostTrackingEffects(pair, TargetScope::group, 0)
+        || hero.battleWorldZ != hero.worldZ) return false;
+    if (!SetPresentationActor(2, ActorState(1, 59))) return false;
+    return ApplyBactOpcode4fPostTrackingEffects(spell, TargetScope::group, 0)
+        && hero.battleWorldZ == hero.worldZ;
 }
 
 bool ValidateRosterField4Compatibility() {
@@ -487,6 +510,11 @@ int main(const int argc, const char* const* argv) {
     if (!ValidateRosterField4Compatibility()) {
         std::cerr << "FAIL roster-field4-compatibility\n";
         return 6;
+    }
+
+    if (!ValidateGroupPlacement()) {
+        std::cerr << "FAIL group-placement\n";
+        return 8;
     }
 
     const SweepStats stats = SweepTwoActorRoutes();

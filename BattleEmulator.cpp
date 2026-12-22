@@ -146,6 +146,15 @@ bool BattleEmulator::IsHeroCommandSelectable(const State& s, Command c) noexcept
 }
 
 bool BattleEmulator::StepBattle(State& s, Command command, BattleResult* result, bool trace) {
+    CameraContinuation turn;
+    if (!PrepareTurn(s, command, turn, result, trace)) return false;
+    if (command.cameraActor < 0) return CompleteCamera(s, turn, -1, false, trace);
+    const camera::ScopedRow4Search row4Search;
+    return CompleteCamera(s, turn, command.cameraActor, command.cameraParam5, trace);
+}
+
+bool BattleEmulator::PrepareTurn(State& s, Command command, CameraContinuation& turn,
+                                 BattleResult* result, bool trace) {
     if (!IsHeroCommandSelectable(s, command) || s.position >= 6500) return false;
     const bool defend = command.action == DEFENCE;
     const bool fleeParty = command.action == FLEE_ALLY;
@@ -177,9 +186,7 @@ bool BattleEmulator::StepBattle(State& s, Command command, BattleResult* result,
         if (trace) std::cout << "TRACE select actor=" << q.actor << " action=" << q.action << " target=" << q.target << '\n';
     }
     boundary(s, trace, "end enemy selection");
-    std::array<int32_t, 5> cameraActions{};
-    std::array<BattleActorRef, 5> cameraActors{}, cameraTargets{};
-    int cameraCount = 0;
+    turn.count = 0;
     for (int i = 0; i < count; ++i) {
         auto q = order[i];
         if (!s.players[q.actor].alive() || (fleeParty && q.actor < 2)) continue;
@@ -273,20 +280,29 @@ bool BattleEmulator::StepBattle(State& s, Command command, BattleResult* result,
             record.hp[j] = s.players[j].hp; record.mp[j] = s.players[j].mp; record.escaped[j] = s.players[j].escaped;
         }
         if (result != nullptr) result->records.push_back(record);
-        cameraActions[cameraCount] = q.action;
-        cameraActors[cameraCount] = actorRefs[q.actor];
-        cameraTargets[cameraCount++] = actorRefs[q.target];
+        turn.actions[turn.count] = q.action;
+        turn.actors[turn.count] = actorRefs[q.actor];
+        turn.targets[turn.count++] = actorRefs[q.target];
         boundary(s, trace, "end actor", q.actor);
         if (s.finished) break;
     }
     if (!s.finished) skip(s, trace, 0x0215962c);
+    ++turnsProcessed;
+    return true;
+}
+
+bool BattleEmulator::CompleteCamera(State& s, const CameraContinuation& turn,
+                                    int actorSlot, bool param5, bool trace) {
+    if (actorSlot >= s.cameraRuntime.presentationActorCount) return false;
     boundary(s, trace, "start camera");
+    camera::SetBranchChoice(actorSlot, param5);
     camera::BindRuntimeState(&s.cameraRuntime);
-    camera::Main(&s.position, cameraActions.data(), cameraActors.data(), cameraTargets.data(),
-                 nullptr, nullptr, cameraCount, &s.nowState, false, false, trace);
+    camera::Main(&s.position, turn.actions.data(), turn.actors.data(), turn.targets.data(),
+                 nullptr, nullptr, turn.count, &s.nowState, false, false, trace);
     camera::UnbindRuntimeState();
+    if (camera::BranchPending()) return false;
     boundary(s, trace, "end camera");
-    ++s.turn; ++turnsProcessed;
+    ++s.turn;
     return true;
 }
 
