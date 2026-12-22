@@ -582,7 +582,7 @@
         matcher: null,
         reader: null,
         templateRate: null,
-        lastOcrInput: "",
+        lastVisionInput: "",
         templatesBySlot: new Map(),
         lastFrameAt: 0,
         lastFpsAt: 0,
@@ -989,7 +989,9 @@
             };
             const encoded = encodeBridgePayload(payload);
             const formatted = command;
-            if (state.reader) syncOcrInput(command);
+            if (state.reader || (payload.emulator && snapshot.history.every(entry => entry.damage >= 0))) {
+                syncVisionInput(command, payload.emulator);
+            }
             window.postMessage(
                 {
                     type: "battle-emulator-vision-sync",
@@ -3426,6 +3428,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     function resetConsoleState({resetReader = true} = {}) {
+        window.resetVisionSearch?.();
         if (resetReader) state.reader?.reset();
         if (state.reader) ui.messageText.textContent = "-";
         cancelDamageEdit();
@@ -3958,15 +3961,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         return prefix ? prefix[1].split(/\s+/) : ["?", "?", "?"];
     }
 
-    function syncOcrInput(command) {
+    function syncVisionInput(command, emulator) {
         const input = ui.actionInput;
-        if (!command || !input || input.value === command) return;
-        // Allow time-only edits, but never replace manually entered actions.
-        const current = input.value.trim().replace(battleTimePrefix, "");
-        if (current && current !== state.lastOcrInput.replace(battleTimePrefix, "")) return;
-        input.value = command;
-        state.lastOcrInput = command;
-        input.dispatchEvent(new Event("input", {bubbles: true}));
+        if (!command || !input) return;
+        if (input.value !== command) {
+            // Allow time-only edits, but never replace manually entered actions.
+            const current = input.value.trim().replace(battleTimePrefix, "");
+            if (current && current !== state.lastVisionInput.replace(battleTimePrefix, "")) return;
+            input.value = command;
+            state.lastVisionInput = command;
+            input.dispatchEvent(new Event("input", {bubbles: true}));
+        }
+        window.requestVisionSearch?.(command, emulator);
     }
 
     function buildConsoleCommand(historyEntries = state.history, h, m, s) {
@@ -5058,7 +5064,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 const applied = window.applyVisionBattleFormat(formatText, {
                     battleEmulator: state.reader ? target?.id || target?.branch : getActiveMode()?.battleEmulator || null
                 });
-                if (state.reader && applied) state.lastOcrInput = formatText;
+                if (applied) state.lastVisionInput = formatText;
             }
         });
         ui.numberWhiteDebugToggle?.addEventListener("change", () => {

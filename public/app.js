@@ -83,6 +83,7 @@ const state = {
     active: null,
     running: false,
     pendingSearch: null,
+    visionSearch: null,
     lang: document.documentElement.dataset.lang || "ja",
     theme: document.documentElement.dataset.theme || "lightSepia",
     emulatorStatusKey: "idle",
@@ -1572,7 +1573,10 @@ function setActiveEmulator(index) {
     }
     const changed = state.active !== emulator;
     state.active = emulator;
-    if (changed) window.dispatchEvent(new Event("vision-emulator-change"));
+    if (changed) {
+        state.visionSearch = null;
+        window.dispatchEvent(new Event("vision-emulator-change"));
+    }
     ui.emulatorMeta.textContent = `${emulator.branch} :: ${emulator.module}`;
     appendLog(`selected emulator ${emulator.label}`);
     if (state.preload) {
@@ -1751,6 +1755,31 @@ async function scanSeedRanges(clients, ranges, moduleKey, phase) {
     return {totalFound, foundSeed, foundIndex, bestSpeed};
 }
 
+window.resetVisionSearch = () => { state.visionSearch = null; };
+
+window.requestVisionSearch = (command, target) => {
+    if (!state.active || !target || command !== ui.actionInput.value || parseInput(command).error) return;
+    const selector = typeof target === "string" ? target : target.id || target.branch;
+    if (target !== state.active && selector !== state.active.branch &&
+        state.emulators[findEmulatorIndexBySelector(selector)] !== state.active) return;
+    const time = extractInputTimeText(command);
+    if (!state.visionSearch || state.visionSearch.time !== time) {
+        state.visionSearch = {time, command: "", done: false};
+    }
+    const battle = state.visionSearch;
+    if (battle.done || battle.command === command) return;
+    battle.command = command;
+    // The disabled button ignores clicks. Keep only the newest recognition.
+    if (state.running) state.pendingSearch = {rawInput: command, battle};
+    else ui.runButton.click();
+};
+
+function visionSearchComplete(branch, output) {
+    // Gernick also prints tables while waiting for another branch observation.
+    if (branch === "gerunikku1_new_arugo") return /^SEARCH_STATUS complete$/m.test(output);
+    return /^turn\b[^\n]*\baAct\b/m.test(output);
+}
+
 async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {}) {
     if (!state.active) {
         return;
@@ -1805,6 +1834,8 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
         return;
     }
 
+    const battle = state.visionSearch?.command === rawInput ? state.visionSearch : null;
+    const branch = state.active.branch;
     clearOutputs();
     state.running = true;
     ui.runButton.disabled = true;
@@ -1911,6 +1942,8 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
         }
 
         ui.dumpOutput.value = searchResult.output;
+        // Only this request's output can finish its own battle, never a previous dump.
+        if (battle && visionSearchComplete(branch, searchResult.output)) battle.done = true;
 
         const turns = BigInt(searchResult.turns);
         const elapsedMs = BigInt(searchResult.elapsedMs || 1);
@@ -1936,7 +1969,11 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
         updateAutoTimerButtons();
         const pending = state.pendingSearch;
         state.pendingSearch = null;
-        if (pending && ui.actionInput.value.startsWith(pending.rawInput)) {
+        if (pending?.battle) {
+            if (pending.battle === state.visionSearch && !pending.battle.done && ui.actionInput.value === pending.rawInput) {
+                ui.runButton.click();
+            }
+        } else if (pending && ui.actionInput.value.startsWith(pending.rawInput)) {
             runSearch(pending);
         }
     }

@@ -1084,6 +1084,19 @@ const VisionNew = (() => {
         [86,'鉄球','をふりまわした',true]
     ], [...allyBoosts, fullheal, moreheal]);
 
+    // Two escorts and two Gernick actions. The WASM input uses the three
+    // enemy / ally / damage lists, including while a common move is pending.
+    registerTextBattle('gerunikku1_new_arugo', [4], [
+        [180,'かばう',/かばう|かばった|かばっている/], [181,'かぶと割り',/かぶと[割わ]り/,true],
+        [182,'もろば斬り',/もろば(?:斬|ぎ)り/,true], [173,'スクルト','スクルトを'],
+        [183,'メラミ','メラミを',true], [184,'バギマ','バギマを',true],
+        [185,'ぶきみなひかり','ぶきみなひかり'], [186,'メダパニ','メダパニを'],
+        [194,'マホカンタ','マホカンタを']
+    ], [...lateAlly, [38,'大ぼうぎょ','大ぼうぎょ'], defend, [26,'ホイミ','ホイミを'],
+        [45,'一閃づき',/一閃づき|いっせんづき/], [69,'けものづき','けものづき'],
+        [70,'きゅうしょづき','きゅうしょづき'], [71,'ザキ','ザキを'], [72,'ザラキ','ザラキを']
+    ], true);
+
     registerTextBattle('ganasadai1_new_arugo', [1,2], [kafrizz, disruptive,
         [170,'光のタマ','光のタマ','total',{allowSingle:true}], [171,'しんくう波','しんくう波',true]
     ], lateAlly, true);
