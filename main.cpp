@@ -440,7 +440,14 @@ namespace {
 					break;
 				}
 				const char *token = argv[tokenIndex++];
-				if (isMatchStrWithTrim(token, "h") || isMatchStrWithTrim(token, "ah")) {
+				if (isMatchStrWithTrim(token, "x")) {
+					enemyConsecutive += enemyActions;
+					pla(enemyConsecutive, aActions, aActionsIndex, EnemyPresent);
+					enemyActions = 0;
+					aActions[aActionsIndex++] = BattleEmulator::FLEE_ALLY;
+					allyPresent = true;
+					foundTurnOffset = 0;
+				} else if (isMatchStrWithTrim(token, "h") || isMatchStrWithTrim(token, "ah")) {
 					// 回復は明示的な味方行動
 					enemyConsecutive += enemyActions;
 					pla(enemyConsecutive, aActions, aActionsIndex, EnemyPresent);
