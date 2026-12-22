@@ -65,33 +65,23 @@
                         title: "DQ9 Battle Emulator",
                         subtitle: "WebAssembly seed console for RTA analysis",
                         visionTitle: "Vision Console",
-                        visionSubtitle: "OBS camera recognition with WebGPU templates and battle message OCR",
+                        visionSubtitle: "Battle message OCR from the OBS camera",
                         visionStatusIdle: "idle",
                         visionStatusReady: "ready",
                         visionStatusWatching: "watching",
-                        visionStatusFallback: "cpu fallback",
                         visionStatusError: "error",
                         visionStatusDetached: "detached",
-                        visionGpuWarningTitle: "WebGPU unavailable",
-                        visionGpuWarningText: "Your environment does not seem to have a GPU connected. Vision recognition can run on CPU, but the browser may freeze heavily. Start anyway?",
-                        visionGpuWarningCancel: "Cancel",
-                        visionGpuWarningStart: "Start",
                         visionConnect: "Connect OBS Camera",
                         visionRequestPermission: "Request Camera Permission",
                         visionReset: "Reset Console",
-                         visionDebugExport: "Download Recognized Crops",
                          visionCamera: "Camera",
-                         visionMode: "Vision Mode",
-                         visionModeIdentify: "Identify Mode",
-                         visionModeErugiosu: "Erugiosu Mode",
-                         visionModeGilyumei1: "Gilyumei 1 Mode",
                          visionFps: "Inspect FPS",
                          visionPreview: "Preview",
                         visionBridge: "Bridge",
                         visionBridgeIdle: "Not sent yet",
                         visionBridgeReady: "bridge ready",
                         visionBridgeTurn: "Turn sync pending",
-                        visionMatches: "Current Matches",
+                        visionMatches: "Battle Message",
                         visionHistory: "Recognized Actions",
                         visionHistoryHint: "Duplicate prevention follows the desktop console flow",
                         visionEmpty: "No accepted actions yet",
@@ -175,23 +165,6 @@
                         visionCopyMd: "Copy markdown",
                         visionCopyCsv: "Copy CSV",
                         visionApplyFormat: "Use Format",
-                        visionRecognitionDebug: "Vision Recognition Debug",
-                        visionRecognitionDebugHint: "Enable the switch when you want to inspect what the recognizer is reading.",
-                        visionNumberWhiteDebugEnable: "Show number white params",
-                        visionNumberWhiteThresholdMove: "Threshold move",
-                        visionNumberWhiteBackgroundRatio: "Background ratio",
-                        visionNumberWhiteSaturationMove: "Saturation move",
-                        visionNumberWhiteDebugOutput: "Number white params",
-                        visionNumberWhiteDebugCopy: "Copy",
-                        visionNumberWhiteDebugPlaceholder: "Enable the switch to show how far the number-white threshold moved from the background brightness.",
-                        visionImageDebugEnable: "Show image debug",
-                        visionImageDebugTitle: "Image debug",
-                        visionImageDebugHint: "While enabled, recognized monochrome crops are refreshed every 500ms at 3x size.",
-                        visionImageDebugDescription: "Move the sliders while watching the crops to change the parameters used by the current recognizer immediately. When you find good values, copy them as a PHP 'thresholds' => [...] block.",
-                        visionImageDebugCrops: "Recognized monochrome crops",
-                        visionThresholdControls: "Realtime thresholds",
-                        visionThresholdCopy: "Copy thresholds",
-                        visionThresholdCopyHint: "The copied text contains every current slider value for a mode thresholds definition.",
                         memoCopyInput: "Copy input",
                         autoTimer: "Auto Timer",
                         autoTimerHint: "Starts timer from zero and auto-corrects it using search results",
@@ -277,35 +250,25 @@
                         title: "DQ9 Battle Emulator",
                         subtitle: "RTA向けWebAssemblyシードコンソール",
                         visionTitle: "映像認識コンソール",
-                        visionSubtitle: "OBSカメラの映像をテンプレートと戦闘メッセージの文字認識で判定",
+                        visionSubtitle: "OBSカメラの戦闘メッセージを文字認識（OCR）で判定",
                         visionStatusIdle: "待機",
                         visionStatusReady: "準備完了",
                         visionStatusWatching: "認識中",
-                        visionStatusFallback: "CPUフォールバック",
                         visionStatusError: "エラー",
                         visionStatusDetached: "デタッチ中",
-                        visionGpuWarningTitle: "WebGPUが使えません",
-                        visionGpuWarningText: "あなたの環境にはGPUが接続されていないようです。映像認識はCPU動作にも対応しておりますが、ブラウザがめちゃくちゃフリーズします。それでも開始しますか？",
-                        visionGpuWarningCancel: "キャンセル",
-                        visionGpuWarningStart: "開始",
                         visionConnect: "OBSカメラ接続",
                         visionDetach: "映像認識デタッチ",
                         visionResume: "映像認識再開",
                         visionRequestPermission: "カメラ権限を取得",
                         visionReset: "コンソール初期化",
-                         visionDebugExport: "認識枠モノクロ保存",
                          visionCamera: "カメラ",
-                         visionMode: "認識モード",
-                         visionModeIdentify: "識別モード",
-                         visionModeErugiosu: "エルギオスモード",
-                         visionModeGilyumei1: "ギュメイ1モード",
                          visionFps: "認識FPS",
                          visionPreview: "プレビュー",
                         visionBridge: "連携",
                         visionBridgeIdle: "未送信",
                         visionBridgeReady: "現在連携できる値がありません",
                         visionBridgeTurn: "ターン送信待ち",
-                        visionMatches: "現在の一致",
+                        visionMatches: "戦闘メッセージ",
                         visionHistory: "認識済みアクション",
                         visionHistoryHint: "重複防止はデスクトップ版の流れに合わせてあります",
                         visionEmpty: "まだ確定した行動はありません",
@@ -378,23 +341,6 @@
                         memoCopyUrl: "URLコピー",
                         visionCopyMd: "markdownコピー",
                         visionCopyCsv: "CSVコピー",
-                        visionRecognitionDebug: "映像認識デバッグ",
-                        visionRecognitionDebugHint: "トグルを有効にすると、映像認識のデバッグに役立つ値を表示します。",
-                        visionNumberWhiteDebugEnable: "数字白判定を表示",
-                        visionNumberWhiteThresholdMove: "閾値移動量",
-                        visionNumberWhiteBackgroundRatio: "背景補間率",
-                        visionNumberWhiteSaturationMove: "彩度上限移動量",
-                        visionNumberWhiteDebugOutput: "数字白判定パラメータ",
-                        visionNumberWhiteDebugCopy: "コピー",
-                        visionNumberWhiteDebugPlaceholder: "ここにデバッグ情報が表示されます",
-                        visionImageDebugEnable: "画像デバッグを表示",
-                        visionImageDebugTitle: "画像デバッグ",
-                        visionImageDebugHint: "オンの間だけ、認識枠モノクロ保存と同じ切り抜きを500ms間隔で3倍表示します。",
-                        visionImageDebugDescription: "画像を見ながら下のスライダーを動かすと、現在の認識処理で使うパラメータがその場で変わります。最適値が見つかったら、PHPの 'thresholds' => [...] 形式でコピーできます。",
-                        visionImageDebugCrops: "認識枠モノクロ画像",
-                        visionThresholdControls: "リアルタイムしきい値",
-                        visionThresholdCopy: "しきい値をコピー",
-                        visionThresholdCopyHint: "コピー内容は現在の全スライダー値です。モード別定義の thresholds に貼り付けて使います。",
                         memoCopyInput: "Inputコピー",
                         visionApplyFormatButtonDescription: "現在のアクション入力を映像認識のデータで置き換えます。",
                         visionApplyFormat: "フォーマットを使用する",
@@ -620,7 +566,7 @@
             <div class="panel-header">
                 <div>
                     <h2 data-i18n="visionTitle">Vision Console</h2>
-                    <div class="hint" data-i18n="visionSubtitle">OBS camera recognition with WebGPU templates and battle message OCR</div>
+                    <div class="hint" data-i18n="visionSubtitle">Battle message OCR from the OBS camera</div>
                 </div>
                 <span id="visionStatus" class="chip" data-i18n="visionStatusIdle">idle</span>
             </div>
@@ -632,14 +578,8 @@
                     </select>
                 </label>
                 <label class="field">
-                    <span data-i18n="visionMode">Vision Mode</span>
-                    <select id="visionModeSelect" class="emulator-select">
-                        <option value="identify" data-i18n="visionModeIdentify">Identify Mode</option>
-                    </select>
-                </label>
-                <label class="field">
                     <span data-i18n="visionFps">Inspect FPS</span>
-                    <input id="visionInspectRate" type="number" min="1" max="30" step="1" value="3"/>
+                    <input id="visionInspectRate" type="number" min="5" max="12" step="1" value="5"/>
                 </label>
                 <button id="visionPermissionButton" class="run-button run-button-secondary"
                         data-i18n="visionRequestPermission">Request Camera Permission
@@ -650,9 +590,6 @@
                 </button>
                 <button id="visionResetButton" class="run-button run-button-secondary" data-i18n="visionReset">Reset
                     Console
-                </button>
-                <button id="visionDebugExportButton" class="run-button run-button-secondary"
-                        data-i18n="visionDebugExport">Download Recognized Crops
                 </button>
                 <button id="visionApplyFormatButton" class="run-button run-button-secondary"
                         data-i18n="visionApplyFormat">Use Format
@@ -672,32 +609,10 @@
                 <div class="vision-side">
                     <div class="vision-card">
                         <div class="vision-label-row">
-                            <span data-i18n="visionMatches">Current Matches</span>
-                            <span id="visionEngine" class="chip chip-muted">WebGPU</span>
+                            <span data-i18n="visionMatches">Battle Message</span>
+                            <span id="visionEngine" class="chip chip-muted">OCR</span>
                         </div>
-                        <output id="visionMessageText" class="vision-match-name" hidden>-</output>
-                        <div id="visionMatches" class="vision-matches">
-                            <div class="vision-match-card" data-slot="main">
-                                <div class="vision-match-label">main</div>
-                                <div class="vision-match-name">-</div>
-                                <div class="vision-match-score">0.0%</div>
-                            </div>
-                            <div class="vision-match-card" data-slot="sub">
-                                <div class="vision-match-label">sub</div>
-                                <div class="vision-match-name">-</div>
-                                <div class="vision-match-score">0.0%</div>
-                            </div>
-                            <div class="vision-match-card" data-slot="ally">
-                                <div class="vision-match-label">ally</div>
-                                <div class="vision-match-name">-</div>
-                                <div class="vision-match-score">0.0%</div>
-                            </div>
-                            <div class="vision-match-card" data-slot="target">
-                                <div class="vision-match-label">target</div>
-                                <div class="vision-match-name">-</div>
-                                <div class="vision-match-score">0.0%</div>
-                            </div>
-                        </div>
+                        <output id="visionMessageText" class="vision-message">-</output>
                     </div>
                     <div class="vision-card">
                         <div class="vision-label-row">
@@ -1204,61 +1119,6 @@
 
             </div><!-- /shortcut-list -->
         </section>
-        <section class="panel panel-vision-debug" style="--delay: 180ms">
-            <div class="vision-debug-panel">
-                <div class="panel-header">
-                    <div>
-                        <h2 data-i18n="visionRecognitionDebug">Vision Recognition Debug</h2>
-                        <div class="hint" data-i18n="visionRecognitionDebugHint">Enable the switch when you want to inspect what the recognizer is reading.</div>
-                    </div>
-                </div>
-                <div class="vision-debug-body">
-                    <div class="vision-debug-controls">
-                        <label class="field field-inline vision-debug-toggle">
-                            <span data-i18n="visionNumberWhiteDebugEnable">Show number white params</span>
-                            <div class="toggle">
-                                <input id="visionNumberWhiteDebugToggle" type="checkbox"/>
-                                <div class="toggle-ui"></div>
-                            </div>
-                        </label>
-                        <div class="vision-debug-metrics" aria-label="Number white threshold movement">
-                            <div class="vision-debug-metric">
-                                <span data-i18n="visionNumberWhiteThresholdMove">Threshold move</span>
-                                <strong id="visionNumberWhiteThresholdMove">--</strong>
-                            </div>
-                            <div class="vision-debug-metric">
-                                <span data-i18n="visionNumberWhiteBackgroundRatio">Background ratio</span>
-                                <strong id="visionNumberWhiteBackgroundRatio">--</strong>
-                            </div>
-                            <div class="vision-debug-metric">
-                                <span data-i18n="visionNumberWhiteSaturationMove">Saturation move</span>
-                                <strong id="visionNumberWhiteSaturationMove">--</strong>
-                            </div>
-                        </div>
-                        <button id="visionNumberWhiteDebugCopy" class="run-button run-button-secondary"
-                                data-i18n="visionNumberWhiteDebugCopy">Copy
-                        </button>
-                    </div>
-                    <label class="field">
-                        <span data-i18n="visionNumberWhiteDebugOutput">Number white params</span>
-                        <!-- Add future vision debug text outputs here so startup HTML keeps the layout stable. -->
-                        <textarea id="visionNumberWhiteDebugOutput" class="vision-debug-output" readonly
-                                  data-i18n-placeholder="visionNumberWhiteDebugPlaceholder"
-                                  placeholder="Enable the switch to show how far the number-white threshold moved from the background brightness."></textarea>
-                    </label>
-                </div>
-                <div class="vision-image-debug-toggle-row">
-                    <label class="field field-inline vision-debug-toggle">
-                        <span data-i18n="visionImageDebugEnable">Show image debug</span>
-                        <div class="toggle">
-                            <input id="visionImageDebugToggle" type="checkbox"/>
-                            <div class="toggle-ui"></div>
-                        </div>
-                    </label>
-                </div>
-                <div id="visionImageDebugMount" class="vision-image-debug-mount" hidden></div>
-            </div>
-        </section>
         <section class="panel panel-copyright" style="--delay: 320ms">
             <div class="panel-header">
                 <h2>権利表記</h2>
@@ -1287,20 +1147,6 @@
                 Cancel
             </button>
             <button id="visionResetConfirm" class="run-button" data-i18n="visionConfirmReset">Reset</button>
-        </div>
-    </div>
-</div>
-
-<div id="visionGpuWarningDialog" class="vision-dialog" hidden>
-    <div class="vision-dialog-card">
-        <h2 data-i18n="visionGpuWarningTitle">WebGPU unavailable</h2>
-        <p data-i18n="visionGpuWarningText">Your environment does not seem to have a GPU connected. Vision recognition
-            can run on CPU, but the browser may freeze heavily. Start anyway?</p>
-        <div class="vision-dialog-actions">
-            <button id="visionGpuWarningCancel" class="run-button run-button-secondary"
-                    data-i18n="visionGpuWarningCancel">Cancel
-            </button>
-            <button id="visionGpuWarningStart" class="run-button" data-i18n="visionGpuWarningStart">Start</button>
         </div>
     </div>
 </div>

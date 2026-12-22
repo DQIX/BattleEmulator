@@ -1862,7 +1862,7 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
     const clients = [];
     try {
         const urls = [moduleUrl];
-        if (["burudoga_v9_new_arugo", "zilyadama_new_arugo", "nusisama1_v2_new_arugo"].includes(branch)) {
+        if (["burudoga_v9_new_arugo", "zilyadama_new_arugo", "nusisama1_v2_new_arugo", "gilyumei2_new_arugo"].includes(branch)) {
             const other = state.emulators.find(e => e.branch === branch && e.module !== state.active.module);
             if (other) urls.push(new URL(other.module, window.location.href).href);
         }

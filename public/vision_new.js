@@ -964,6 +964,9 @@ const VisionNew = (() => {
         return variants?.get(emulator?.id) || variants?.get('') || null;
     }
     function emulatorForScene(scene, selected) {
+        // Gyumei's floor changes the OCR thresholds only. Both fights use
+        // the same rules and both WASM variants of gilyumei2_new_arugo.
+        if (scene === battleThresholds.gilyumei1) scene = battleThresholds.gilyumei2;
         // Keep the selected variant (e.g. shield/no shield) when it fits.
         if (sceneForBranch(selected?.branch) === scene && getBoss(selected)) return selected;
         const choices = [];
@@ -1003,6 +1006,8 @@ const VisionNew = (() => {
     const lateAlly = [...allyBoosts, fullheal, moreheal, mirror, [36,'ベホイミ','ベホイミを'],
         [44,'しっぷうづき','しっぷうのごとく',true], [52,'ゴスペルソング','ゴスペルソングを'],
         [22,'行動不能',/まだたちあがれない|こしをぬかしている/]];
+    const bossAlly = [...lateAlly, defend, [47,'けんじゃのせいすい','けんじゃのせいすいを'],
+        [48,'エルフののみぐすり','エルフののみぐすりを'], [49,'まほうのせいすい','まほうのせいすいを']];
     const laugh = [15, 'ふてきな笑い', 'ふてきにわらっている'];
     const disruptive = [16, 'いてつくはどう', 'いてつくはどう'];
     const kafrizz = [9, 'メラゾーマ', 'メラゾーマを', true];
@@ -1022,18 +1027,29 @@ const VisionNew = (() => {
                 actions[id] = {names:{ja:`${label}（${ally ? 'あ' : bossName}）`}, ally, damage, ...options};
             }
         }
+        if (branch === 'erugiosu_new_arugo') {
+            // The same wake-up line can also be a hit cancelling a sleeping turn.
+            actions[46] = {names:{ja:'ターンスキップ（あ）'}, ally:true, damage:false};
+        }
         registerBoss(branch, {
             bossName, actions,
             phrases: [...enemyRules, ...allyRules].map(rule => rule[2]).filter(cue => typeof cue === 'string'),
             turnActions:{enemyOdd:turns[0], enemyEven:turns[1] ?? turns[0], ally:1},
             actionFor(text) {
+                // The blank upper line can read as □― while あのこうげき！
+                // is already visible below. Don't count it first as an enemy hit.
+                text = text.replace(/^[□ー―…。]+(?=あの)/, '');
                 const rules = /^あ[はの]/.test(text) || text.includes(failedFlee) ? allyRules : enemyRules;
                 for (const [id, , cue] of rules) {
                     if (typeof cue === 'string' ? text.includes(cue) : cue.test(text)) return id;
                 }
                 return null;
             },
-            setup({register, submit}) {
+            setup({register, submit, getBattleState, finishBattle}) {
+                if (branch === 'erugiosu_new_arugo') {
+                    erugiosu(this, {register, submit, getBattleState, finishBattle});
+                    return;
+                }
                 register(text => {
                     const id = this.actionFor(text);
                     if (id != null) submit(id);
@@ -1102,8 +1118,9 @@ const VisionNew = (() => {
 
     registerTextBattle('reokonn_lv8_new_arugo', [1], [
         [78,'いなずまづき','いなずまづき',true], [79,'ホイミ','ホイミを'],
-        [80,'さみだれづき','さみだれづき','total']
-    ], [...oldSkills, [26,'ホイミ','ホイミを'], defend, [62,'やくそう','やくそうを']]);
+        [80,'さみだれづき','さみだれづき','total',{allowSingle:true}]
+    ], [...oldSkills, [26,'ホイミ','ホイミを'], defend, [62,'やくそう','やくそうを'],
+        [49,'まほうのせいすい','まほうのせいすいを'], [151,'せいすい','せいすいを',true]]);
     registerTextBattle('yo2_lv5_algorithm_v4', [1], [
         [73,'タナトスハント','タナトスハント',true], [74,'ぱふぱふ','ぱふぱふ'],
         [75,'ヒャド','ヒャドを',true], [76,'あやしいまなざし','あやしいまなざし',true],
@@ -1162,29 +1179,34 @@ const VisionNew = (() => {
 
     registerTextBattle('ganasadai1_new_arugo', [1,2], [kafrizz, disruptive,
         [170,'光のタマ','光のタマ','total',{allowSingle:true}], [171,'しんくう波','しんくう波',true]
-    ], lateAlly, true);
+    ], bossAlly, true);
     registerTextBattle('ganasadai2_new_arugo', [2], [kafrizz, disruptive, critical,
         [172,'はげしいほのお','はげしいほのお',true], [173,'スクルト','スクルトを'],
         [174,'マジックバリア','マジックバリアを']
-    ], lateAlly, true);
+    ], bossAlly, true);
     registerTextBattle('gilyumei2_new_arugo', [2], [
         [64,'かえん斬り','かえん斬り',true], [65,'マヒャド斬り','マヒャド斬り',true],
         [66,'まじん斬り','まじんのごとく',true], [67,'斬り上げ','斬り上げ',true],
         [68,'さみだれぎり','さみだれぎり','total',{allowSingle:true}]
-    ], lateAlly, true);
+    ], bossAlly, true);
     registerTextBattle('erugiosu1_new_arugo', [2], [enemyPsyche, skyAttack, laugh, disruptive,
         [161,'バギクロス','バギクロスを',true], [162,'いなずま','いなずまを',true]
-    ], lateAlly, true);
+    ], bossAlly, true);
     registerTextBattle('baruborosu_new_arugo', [2], [claws, darkBreath,
-        [84,'おたけび','おたけびを'], [153,'ドルモーア','ドルモーアを',true],
+        [21,'みとれる','みとれて'], [84,'おたけび','おたけびを'], [153,'ドルモーア','ドルモーアを',true],
         [154,'やみのはどう','やみのはどう']
-    ], lateAlly, true);
+    ], bossAlly, true);
     registerTextBattle('erugiosu_new_arugo', [2], [enemyPsyche, critical, kafrizz, skyAttack, disruptive, darkBreath,
-        [2,'超高速連打','超高速連打','total'], [5,'いなずま','いなずまを',true],
-        [10,'こごえるふぶき','こごえるふぶき',true], [12,'あやしいひとみ','あやしいひとみ'],
-        laugh, [41,'めいそう','めいそう'],
-        [42,'マダンテ','マダンテ',true], [43,'いのり','いのりを']
-    ], [...lateAlly, [35,'ねむり','ねむっている'], [38,'大ぼうぎょ','大ぼうぎょ']], true);
+        [2,'超高速連打','超高速連打','total',{allowSingle:true}], [5,'じごくのいかずち',/いかずちを|いなずまを/,true],
+        [10,'こごえるふぶき','こごえるふぶき',true], [12,'あやしいひとみ',/ひとみがあやしくひかった|あやしいひとみ/],
+        [17,'やけつくいき','やけつくいき'], laugh, [41,'めいそう','めいそう'],
+        [42,'マダンテ',/マダンテ|まりょくをときはなった/,true], [43,'いのり',/いのりはじめた|いのりを/]
+    ], [...bossAlly,
+        [24,'マヒで動けない',/シビれてう[ごこ]けない/], [28,'マヒ回復','シビれがきえた'],
+        [35,'ねむり','ねむっている'], [38,'大ぼうぎょ',/こうげきにそなえ身がまえている|大ぼうぎょ/],
+        [40,'眠り回復','目をさました'], [51,'死亡','しんでしまった'],
+        [1001,'きゅうしょづき','きゅうしょづき',true,{historyOnly:true}]
+    ], true);
 
     // OCR IDs are local to this battle. Only the command sent to the v9
     // emulator uses its ATTACK_ENEMY=1 / ATTACK_ALLY=25 numbering.
@@ -1280,22 +1302,39 @@ const VisionNew = (() => {
         });
     }
 
-    // Supply the same evidence as the old crops, not an inferred turn or action.
-    // In particular keep sub (inori.png), ally (dead.png), and the original
-    // sleeping/slept/actionTaken/actionIndex/daibougilyo checks in the picker.
-    function erugiosu({register}, hit) {
-        register(str => {
-            if (str.includes('目をさました')) hit('main', 'WakeUp.png');
-            else if (str.includes('ねむっている')) hit('main', 'sleeping2.png');
-            else if (str.includes('しんでしまった')) {
-                hit('main', 'sleeping2.png');
-                hit('ally', 'dead.png');
-            } else if (str.includes('あやしいひとみ')) hit('main', 'ayasii.png');
-            else if (str.includes('マダンテ')) hit('main', 'madannte.png');
-            else if (str.includes('エルギオスのこうげき')) {
-                hit('main', 'erugio.png');
-                hit('sub', 'attack.png');
-            } else if (str.startsWith('あのこうげき')) hit('ally', 'a_attack.png');
+    function erugiosu(profile, {register, submit, getBattleState, finishBattle}) {
+        // ふかいねむりにおそわれた / うごけなくなった report infliction,
+        // not a lost action. Only ねむっている / うごけない consume the slot.
+        let sleeping = false, afterHit = false;
+        register(text => {
+            const id = profile.actionFor(text);
+            if (text.includes('ふかいねむりにおそわれた') || id === 35) sleeping = true;
+            const wokeOnHit = afterHit;
+            afterHit = sleeping && text.startsWith('あは') && text.includes('のダメージをうけた');
+            if (id == null) return;
+            if (id !== 35 && id !== 40 && id !== 51) {
+                if (profile.actions[id].ally) sleeping = false;
+                return submit(id);
+            }
+
+            const state = getBattleState?.();
+            const turn = state?.history.filter(entry => entry.turn === state.turn) ?? [];
+            const acted = turn.some(entry => profile.actions[entry.actionId].ally);
+            if (id === 40) {
+                if (!sleeping) return;
+                sleeping = false;
+                // Slot 1 after a hit means the previous turn was already full.
+                if (!wokeOnHit) submit(40);
+                else if (state?.slot > 1 && !acted) submit(46);
+            } else if (id === 51) {
+                if (!acted && state?.slot !== 1) submit(51);
+                finishBattle();
+            } else {
+                // Enemy-first マダンテ → ひとみ hides 大ぼうぎょ. Only the
+                // reduced damage (1/10) confirms it; sleep still carries over.
+                const defended = turn.some(a => a.actionId === 42 && a.damage > 0 && a.damage <= 18);
+                submit(defended && !acted ? 38 : 35);
+            }
         });
     }
 
@@ -1329,11 +1368,9 @@ const VisionNew = (() => {
 
     // readRows accepts GlyphLab rows and a video timestamp in seconds. Return
     // inputs for handlePendingDamages / acceptCandidate; never write history here.
-    function createReader(mode, pickErugiosuCandidate, getBattleState, branch, selectBattle) {
+    function createReader(mode, _unused, getBattleState, branch, selectBattle) {
         let profile = typeof mode === 'object' ? mode : null;
-        const legacy = mode === 'erugiosu';
-        if (!profile && !legacy && !selectBattle && mode !== 'bilyouma') throw Error('Unknown vision mode: ' + mode);
-        if (legacy && typeof pickErugiosuCandidate !== 'function') throw Error('Erugiosu needs its original picker');
+        if (!profile && !selectBattle && mode !== 'bilyouma') throw Error('Unknown OCR profile: ' + mode);
         const dict = new BattleSet(battle);
         const selected = sceneForBranch(branch ?? mode);
         let scene, dim, pendingScene, entranceSince, lastEntranceAt, recognize, brighter, shifted;
@@ -1342,8 +1379,8 @@ const VisionNew = (() => {
             dim = dark;
             const bossName = mode === 'bilyouma' ? '病魔パンデルム' : profile?.bossName;
             recognize = recognizer(dict, {bossName, scene, dim});
-            brighter = legacy ? null : recognizer(dict, {bossName, scene, dim, light:195});
-            shifted = legacy ? null : recognizer(dict, {bossName, scene, dim, dy:-.5});
+            brighter = recognizer(dict, {bossName, scene, dim, light:195});
+            shifted = recognizer(dict, {bossName, scene, dim, dy:-.5});
         }
         let registry, numeric, previous, lastTime, shown, candidate, matches, text, lastAction, lastActionAt, defeated;
         let phrases, lastRaw;
@@ -1368,7 +1405,6 @@ const VisionNew = (() => {
             });
             const guard = (file = 'guard.png') => hit('main', file);
             if (profile) profile.setup({...registry, guard, getBattleState, finishBattle:() => { defeated = true; }});
-            else if (legacy) erugiosu(registry, hit);
             else if (mode === 'bilyouma') bilyouma({...registry, guard});
         }
         function reset() {
@@ -1378,7 +1414,7 @@ const VisionNew = (() => {
             resetRules();
         }
         reset();
-        function readRows(rows, time, templateMatches = {}, pixels, channels, level) {
+        function readRows(rows, time, _unused, pixels, channels, level) {
             if (time < lastTime) reset();
             const lines = rows.map(row => row.text.replace(/\s+/g,''));
             let entrance = null;
@@ -1409,8 +1445,8 @@ const VisionNew = (() => {
             if (time !== lastTime) lastRaw = raw;
             // A failed pixel check is not permission to guess from 病魔 alone.
             if (mode === 'bilyouma' && text.includes('病魔') && !text.includes('病魔パンデルム')) text = '';
-            matches = {...templateMatches};
-            candidate = legacy ? pickErugiosuCandidate(templateMatches) : null;
+            matches = {};
+            candidate = null;
             // Result cues must agree even if the actor or punctuation flickers.
             // A counter's following damage belongs to the counter, not the missed hit.
             const counter = profile && /^あのカウンター！/.test(text);
@@ -1422,7 +1458,7 @@ const VisionNew = (() => {
                 previous = key;
             }
             const damage = numeric(rows,time);
-            if (!legacy && (damage || (stable && !text && time-lastActionAt > .5))) lastAction = null;
+            if (damage || (stable && !text && time-lastActionAt > .5)) lastAction = null;
             if (stable && text && key === shown && lastAction != null) lastActionAt = time;
             // Keep the finished history visible without appending actions from
             // unrelated encounters while waiting for the next boss entrance.
@@ -1434,20 +1470,16 @@ const VisionNew = (() => {
                         hit('main',text.includes('ひらりと') ? 'mikawasi.png' : 'guard.png');
                         if (counter) matches.main.counter = true;
                     } else registry.dispatch(text);
-                    if (legacy) {
-                        candidate = pickErugiosuCandidate(matches);
-                    } else {
-                        // A few corrupt frames in the middle of こうげき are not
-                        // another attack. A result (including a dodge) releases it.
-                        const id = candidate?.actionId;
-                        if (id != null) {
-                            if (id === lastAction) candidate = null;
-                            else if (profile?.actions[id]?.replaces != null) candidate.replaces = profile.actions[id].replaces;
-                            lastAction = id;
-                            lastActionAt = time;
-                        } else if (matches.main || !text.includes('□')) {
-                            lastAction = null;
-                        }
+                    // A few corrupt frames in the middle of こうげき are not
+                    // another attack. A result (including a dodge) releases it.
+                    const id = candidate?.actionId;
+                    if (id != null) {
+                        if (id === lastAction) candidate = null;
+                        else if (profile?.actions[id]?.replaces != null) candidate.replaces = profile.actions[id].replaces;
+                        lastAction = id;
+                        lastActionAt = time;
+                    } else if (matches.main || !text.includes('□')) {
+                        lastAction = null;
                     }
                 }
             }
@@ -1456,7 +1488,7 @@ const VisionNew = (() => {
             return {text, candidate, matches, damageReadings, entrance, scene:sceneKeys.get(scene) ?? null};
         }
         // Same 864x136 crop as vision_solver.html, from the unscaled camera frame.
-        function readFrame(pixels, time, templateMatches, channels = 4) {
+        function readFrame(pixels, time, _unused, channels = 4) {
             if (time < lastTime) reset();
             if (pixels.length !== crop.w*crop.h*channels) throw Error('入力サイズが不正です');
             const level = backgroundLevel(pixels,channels);
@@ -1484,7 +1516,7 @@ const VisionNew = (() => {
                     break;
                 }
             }
-            const result = readRows(rows.filter(r=>r.glyphs.length>=2 || r.damage),time,templateMatches,pixels,channels,level);
+            const result = readRows(rows.filter(r=>r.glyphs.length>=2 || r.damage),time,undefined,pixels,channels,level);
             return {...result, dim, backgroundLevel:level};
         }
         return {
