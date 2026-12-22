@@ -440,11 +440,12 @@ namespace {
 					break;
 				}
 				const char *token = argv[tokenIndex++];
-				if (isMatchStrWithTrim(token, "x")) {
+				if (isMatchStrWithTrim(token, "x") || isMatchStrWithTrim(token, "u")) {
 					enemyConsecutive += enemyActions;
 					pla(enemyConsecutive, aActions, aActionsIndex, EnemyPresent);
 					enemyActions = 0;
-					aActions[aActionsIndex++] = BattleEmulator::FLEE_ALLY;
+					aActions[aActionsIndex++] = isMatchStrWithTrim(token, "u")
+						? BattleEmulator::DOUBLE_UP : BattleEmulator::FLEE_ALLY;
 					allyPresent = true;
 					foundTurnOffset = 0;
 				} else if (isMatchStrWithTrim(token, "h") || isMatchStrWithTrim(token, "ah")) {
