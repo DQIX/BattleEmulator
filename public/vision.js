@@ -983,11 +983,12 @@
             return;
         }
         const action = getActionDefinition(entry.actionId);
-        // The OCR reader only emits a main result for a guard, dodge, miss or counter.
-        const guarded = matches.main;
+        // A pending heal must never consume a later hit, guard or miss.
+        const healing = action.damage === 'heal';
+        const guarded = !healing && matches.main;
         if (guarded?.counter && !action.ally) entry.counterDamage = -1;
         // Only specific multi-hit actions can show a single result without 合計.
-        const reading = state.pendingDamage2Enabled
+        const reading = healing ? damageReadings.heal : state.pendingDamage2Enabled
             ? damageReadings.damage2 ?? (action.allowSingle ? damageReadings.damage1 : null)
             : damageReadings.damage1;
         if (!reading && !guarded) return;
@@ -1218,8 +1219,7 @@
         }
     }
 
-    function readMessagePixels() {
-        const {x, y, w, h} = VisionNew.crop;
+    function readPixels({x, y, w, h}) {
         return processingContext.getImageData(x, y, w, h).data;
     }
 
@@ -1235,7 +1235,9 @@
                 state.lastFrameAt = now;
                 try {
                     drawProcessingFrame(ui.video);
-                    const message = state.reader.readFrame(readMessagePixels(), mediaTime);
+                    const healing = state.pendingDamage1Enabled && getActionDefinition(state.history.at(-1)?.actionId)?.damage === 'heal';
+                    const message = state.reader.readFrame(readPixels(VisionNew.crop), mediaTime,
+                        healing ? readPixels(VisionNew.healCrop) : null);
                     if (message.entrance) startOcrBattle();
                     ui.messageText.textContent = message.text || "-";
                     drawOverlay(message.damageReadings);

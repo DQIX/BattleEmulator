@@ -125,6 +125,7 @@ const VisionNew = (() => {
     }
     // One scan covers the two 12px message lines in the upper-left 960x720 capture.
     const crop = {x:64,y:568,w:864,h:136};
+    const healCrop = {x:440,y:80,w:80,h:64};
     const pitch = 3.75, width = 216;
     // D-uw5B9n3_8: calibrated from the entrance, lit floor and dimmed attack
     // frames. Keys are emulator branch prefixes, not action definitions.
@@ -372,6 +373,43 @@ const VisionNew = (() => {
         let n=0;
         for (let k=0;k<12;k++) n+=pop(cols[x+k]);
         return n;
+    }
+    // Dark outlines of the 8x12 HP digits, padded to the same 2x2 feature
+    // format as the message font. The bubble settles one DS pixel higher.
+    const healDigits = new BattleSet({
+        0:'132231312213312213132231000000000000',
+        1:'210000222223322223000000000000000000',
+        2:'230133232302221142323213000000000000',
+        3:'330223233422221212322223000000000000',
+        4:'002330231022200002222332000000000000',
+        5:'123233301232241212333223000000000000',
+        6:'012231130213312213333231000000000000',
+        7:'310233223113201320332000000000000000',
+        8:'222223221212221212322223000000000000',
+        9:'132322312132312113132230000000000000'
+    });
+    function readHeal(pixels, channels) {
+        if (pixels.length !== healCrop.w*healCrop.h*channels) throw Error('回復量の入力サイズが不正です');
+        const light = grid(pixels,channels,healCrop,118,22,20,16,{light:135,sat:1});
+        const glyph = new Uint16Array(12);
+        let best = null;
+        for (const y of [2,1]) {
+            const cols = columns(light,20,y);
+            for (let i=0; i<cols.length; i++) cols[i] ^= 0xfff;
+            // The two actors' bubbles differ by one pixel horizontally.
+            for (const x of [1,2]) {
+                const single = !cols.subarray(x,x+4).some(Boolean) && !cols.subarray(x+12,x+16).some(Boolean);
+                let value = 0, score = 1;
+                for (const left of single ? [x+4] : [x,x+8]) {
+                    glyph.set(cols.subarray(left,left+8));
+                    const digit = healDigits.nearest(glyph,0,inkAt(glyph,0));
+                    score = Math.min(score,digit.iou);
+                    value = value*10 + digit.idx;
+                }
+                if (score >= .8 && (single || value >= 10) && (!best || score > best.score)) best = {value,score};
+            }
+        }
+        return best;
     }
     // Locate the literal suffix first. Never parse a number out of unconstrained OCR text.
     function damageReader(dict) {
@@ -841,16 +879,17 @@ const VisionNew = (() => {
     const miracleSlash = n => `q${n}`;
     const earlySkills = {54:miracleSlash, 56:'ac', 57:crackle, 58:woosh, 59:dragonSlash, 61:crack};
     const boosts = {30:'b', 33:'u', 62:'at'};
-    // The message キズがかいふくした does not report the amount. Both
-    // early parsers accept a bare h for an unmeasured ally heal.
-    const heal = n => n > 0 ? `h${n}` : 'h';
+    const heal = n => `h${n}`;
+    const medicinalHerb = n => `herb${n}`;
     const earlyInputs = {
         reokonn_lv8_new_arugo: {
-            ...earlySkills, 1:number, 25:attack, 26:heal, 27:'b', 62:n=>n > 0 ? `y${n}` : 'herb',
-            78:n=>`i${n}`, 79:n=>n === 0 ? 'h0' : number(n), 80:n=>`s${n}`
+            // h0 marks enemy Heal. Keep the measured HP in history, but never
+            // send a small enemy heal as a bare attack value to InputBuilder.
+            ...earlySkills, 1:number, 25:attack, 26:n=>n === 0 ? 'h' : heal(n), 27:'b', 62:medicinalHerb,
+            78:n=>`i${n}`, 79:n=>n < 28 ? 'h0' : number(n), 80:n=>`s${n}`
         },
         yo2_lv5_algorithm_v4: {
-            1:number, 22:'y', 23:'herb', 24:'', 25:attack, 26:heal, 28:'r', 56:'ac', 59:dragonSlash, 61:crack,
+            1:number, 22:'y', 23:medicinalHerb, 24:'', 25:attack, 26:heal, 28:'r', 56:'ac', 59:dragonSlash, 61:crack,
             73:number, 74:'p', 75:number, 76:number, 77:number
         },
         bilyouma_new_arugo: {
@@ -930,7 +969,7 @@ const VisionNew = (() => {
     //     emulatorId, bossName,                // optional variant and OCR name hint
     //     turnActions: {enemyOdd, enemyEven, ally},
     //     actionFor(text) { ... },          // optional pure ID for two-frame agreement
-    //     actions: {[id]: {names: {ja, en}, ally, damage}}, // false, true or 'total'
+    //     actions: {[id]: {names: {ja, en}, ally, damage}}, // false, true, 'total' or 'heal'
     //     setup({register, contains, submit, guard, getBattleState}) {
     //         register(contains(phrase, id));  // setup runs again on reset
     //         // getBattleState() returns {turn, slot, history}; guard() resolves a miss.
@@ -1117,15 +1156,15 @@ const VisionNew = (() => {
     });
 
     registerTextBattle('reokonn_lv8_new_arugo', [1], [
-        [78,'いなずまづき','いなずまづき',true], [79,'ホイミ','ホイミを'],
+        [78,'いなずまづき','いなずまづき',true], [79,'ホイミ','はホイミを','heal'],
         [80,'さみだれづき','さみだれづき','total',{allowSingle:true}]
-    ], [...oldSkills, [26,'ホイミ','ホイミを'], defend, [62,'やくそう','やくそうを'],
+    ], [...oldSkills, [26,'ホイミ','はホイミを','heal'], defend, [62,'やくそう','はやくそうを','heal'],
         [49,'まほうのせいすい','まほうのせいすいを'], [151,'せいすい','せいすいを',true]]);
     registerTextBattle('yo2_lv5_algorithm_v4', [1], [
         [73,'タナトスハント','タナトスハント',true], [74,'ぱふぱふ','ぱふぱふ'],
         [75,'ヒャド','ヒャドを',true], [76,'あやしいまなざし','あやしいまなざし',true],
         [77,'バンパイアエッジ','バンパイアエッジ',true]
-    ], [...oldSkills, [23,'やくそう','やくそうを'], [26,'ホイミ','ホイミを'],
+    ], [...oldSkills, [23,'やくそう','はやくそうを','heal'], [26,'ホイミ','はホイミを','heal'],
         [22,'うっとり','うっとりしている'], [28,'マヒ回復','しびれがきれた']]);
     registerTextBattle('zilyadama_new_arugo', [2,1], [
         [73,'マホトラ','マホトラを'], [74,'スカラ','スカラを'],
@@ -1383,11 +1422,12 @@ const VisionNew = (() => {
             shifted = recognizer(dict, {bossName, scene, dim, dy:-.5});
         }
         let registry, numeric, previous, lastTime, shown, candidate, matches, text, lastAction, lastActionAt, defeated;
-        let phrases, lastRaw;
+        let phrases, lastRaw, healing;
         const hit = (slot, file) => { matches[slot] = {slot, file, score:1}; };
         function resetRules() {
             registry?.cancel();
             numeric = tracker();
+            healing = tracker();
             defeated = false;
             previous = shown = lastRaw = '';
             phrases = new Set([profile?.bossName, ...(profile?.phrases ?? []), failedFlee,
@@ -1488,7 +1528,7 @@ const VisionNew = (() => {
             return {text, candidate, matches, damageReadings, entrance, scene:sceneKeys.get(scene) ?? null};
         }
         // Same 864x136 crop as vision_solver.html, from the unscaled camera frame.
-        function readFrame(pixels, time, _unused, channels = 4) {
+        function readFrame(pixels, time, healPixels, channels = 4) {
             if (time < lastTime) reset();
             if (pixels.length !== crop.w*crop.h*channels) throw Error('入力サイズが不正です');
             const level = backgroundLevel(pixels,channels);
@@ -1517,6 +1557,13 @@ const VisionNew = (() => {
                 }
             }
             const result = readRows(rows.filter(r=>r.glyphs.length>=2 || r.damage),time,undefined,pixels,channels,level);
+            let amount = null;
+            if (healPixels?.length && !result.candidate && !result.entrance) {
+                if (result.text.includes('キズがかいふく')) amount = readHeal(healPixels,channels);
+                else if (result.text.includes('なにもおこらなかった')) amount = {value:0};
+            }
+            const confirmed = healing(amount ? [{damage:amount}] : [],time);
+            if (confirmed) result.damageReadings.heal = confirmed;
             return {...result, dim, backgroundLevel:level};
         }
         return {
@@ -1541,7 +1588,7 @@ const VisionNew = (() => {
         };
     }
 
-    return {BattleSet, Dictionary, signature, crop, screen, recognizer, decode, sample, tracker, battle, battleThresholds,
+    return {BattleSet, Dictionary, signature, crop, healCrop, screen, recognizer, decode, sample, tracker, battle, battleThresholds,
         createRegistry, createReader, buildEarlyInput, buildGroupedInput, registerBoss, getBoss, createBattleReader};
 })();
 
