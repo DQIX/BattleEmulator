@@ -8,6 +8,20 @@ void InputBuilder::push(int damage, const char prefix) {
 
     if (prefix == 'x' && damage == 0) {
         entry.candidates.push_back(BattleEmulator::FLEE_ALLY);
+    } else if (prefix == 'z' && damage == 0) {
+        entry.candidates.push_back(BattleEmulator::ACROBATIC_STAR);
+    } else if (prefix == 'd' && damage == 0) {
+        entry.candidates.push_back(BattleEmulator::DEFENCE);
+    } else if (prefix == 'k') {
+        entry.candidates.push_back(BattleEmulator::CRACK_ALLY);
+    } else if (prefix == 'l') {
+        entry.candidates.push_back(BattleEmulator::CRACKLE);
+    } else if (prefix == 'v') {
+        entry.candidates.push_back(BattleEmulator::WOOSH_ALLY);
+    } else if (prefix == 'g') {
+        entry.candidates.push_back(BattleEmulator::DRAGON_SLASH);
+    } else if (prefix == 'q') {
+        entry.candidates.push_back(BattleEmulator::MIRACLE_SLASH);
     } else if (damage == -2) {
         entry.candidates.push_back(BattleEmulator::DRAIN_MAGIC);
     }else if (damage == -3) {
@@ -56,8 +70,10 @@ void InputBuilder::generateCombinations(size_t index, ResultStructure current, s
 
     // 逃げるは味方の行動枠だけを消費する。回避の 0 とは区別する。
     const auto &candidates = inputs[index].candidates;
-    if (candidates.size() == 1 && candidates.front() == BattleEmulator::FLEE_ALLY) {
-        current.Aactions[current.AactionsCounter++] = BattleEmulator::FLEE_ALLY;
+    if (candidates.size() == 1 && (candidates.front() == BattleEmulator::FLEE_ALLY ||
+                                   candidates.front() == BattleEmulator::ACROBATIC_STAR ||
+                                   candidates.front() == BattleEmulator::DEFENCE)) {
+        current.Aactions[current.AactionsCounter++] = candidates.front();
         return generateCombinations(index + 1, current, results);
     }
 

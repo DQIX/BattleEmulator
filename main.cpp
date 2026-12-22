@@ -443,6 +443,10 @@ namespace {
     NOINLINE bool ProcessInputBuilder(const int argc, char *argv[]) {
         // 4番目以降の引数を `push()` に入れる
         for (int i = 4; i < argc; ++i) {
+            if (isMatchStrWithTrim(argv[i], "ac") || isMatchStrWithTrim(argv[i], "def")) {
+                builder.push(0, isMatchStrWithTrim(argv[i], "ac") ? 'z' : 'd');
+                continue;
+            }
             if (isMatchStrWithTrim(argv[i], "x")) {
                 builder.push(0, 'x');
                 continue;
@@ -461,7 +465,7 @@ namespace {
             }
             auto [prefix, damage] = toABCint(argv[i]);
             if (damage >= 0) {
-                if (prefix == 'a') {
+                if (prefix == 'a' || prefix == 'k' || prefix == 'l' || prefix == 'v' || prefix == 'g' || prefix == 'q') {
                     builder.push(-6, 't'); //攻撃フォローアップ
                 }
                 builder.push(damage, prefix);
