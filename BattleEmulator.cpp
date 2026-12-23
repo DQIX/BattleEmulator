@@ -322,8 +322,14 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             (*position)++; //関係ない
             (*position)++; //会心
             (*position)++; //回避
-            FUN_0207564c(position, players[attacker].atk, players[attacker].def);
-            (*position)++; // 0x021e54fc
+            // 防御でも内部ダメージが0なら再抽選する。HPには反映しない。
+            baseDamage = FUN_0207564c(position, players[attacker].atk, players[attacker].def);
+            if (baseDamage == 0) {
+                baseDamage = lcg::getPercent<2>(position); // 0x021e81a0
+            }
+            if (baseDamage != 0) {
+                (*position)++; // 0x021e54fc
+            }
             baseDamage = 0;
             break;
 

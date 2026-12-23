@@ -296,7 +296,8 @@ namespace {
 #if defined(lv1_tate) || defined(lv2_tate)
 		using B = BattleEmulator;
 		static constexpr int bare = B::ACTION_BARE_HANDS;
-		// Bare defence consumes one roll (Lv1: 2*9-17=1, Lv2: 2*11-20=2), equipped defence two.
+		// Bare defence rolls 0/1 after the damage draw; only 1 triggers the follow-up draw.
+		// Keep both defence variants since they can advance the RNG differently.
 		// Items and flee never read ATK, so defer any change to the next attack/defence.
 		static std::array<int, 7> choices(int held) {
 			return {B::ATTACK_ALLY, B::ATTACK_ALLY | bare, B::HOLY_WATER | held,
