@@ -424,9 +424,14 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
                     baseDamage = static_cast<int>((tmp));//切り捨て
                 }
 
+                // 会心反映後も0なら0/1を再抽選し、0のままなら被ダメージ処理を行わない。
+                if (baseDamage == 0) {
+                    baseDamage = lcg::getPercent<2>(position); // 0x021e81a0
+                    if (baseDamage == 0) break;
+                }
                 ProcessRage(position, baseDamage, players, preDefenderHp);
-                (*position)++; //目を覚ました
-                (*position)++; //不明
+                (*position)++; // 0x02158ac4
+                (*position)++; // 0x021e54fc
                 if (kaisinn) {
                     (*position)++; //会心時特殊処理　0x021e54fc
                     (*position)++; //会心時特殊処理　0x021eb8c8
