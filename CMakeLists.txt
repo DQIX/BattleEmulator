@@ -67,6 +67,9 @@ set(SOURCES
 add_executable(kbattle_v2 ${SOURCES})
 target_compile_definitions(kbattle_v2 PRIVATE MULTITHREADING kbattle_v2_Normal)
 
+add_executable(reo_lv6 ${SOURCES})
+target_compile_definitions(reo_lv6 PRIVATE MULTITHREADING reo_lv6)
+
 string(TIMESTAMP BUILD_DATE "%Y-%m-%d" UTC)
 string(TIMESTAMP BUILD_TIME "%H:%M:%S" UTC)
 add_definitions(-DBUILD_DATE="${BUILD_DATE}" -DBUILD_TIME="${BUILD_TIME}")

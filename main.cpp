@@ -74,8 +74,20 @@ namespace {
     // `InputBuilder` インスタンス作成
     InputBuilder builder;
 
-
-#if defined(kbattle_v2_Normal)
+#if defined(reo_lv6)
+    constexpr Player BasePlayers[2] = {
+        // プレイヤー1
+        {
+            setting::Ally_MAX_HP, setting::Ally_MAX_HP, 42, 42, 39, 39, setting::ALLY_SPEED, setting::ALLY_SPEED, 18,setting::ALLY_CURRENT_MP, // 最初のメンバー
+            setting::Ally_MAX_MP, true
+        },
+        // プレイヤー2
+        {
+            setting::ENEMY_MAX_HP, setting::ENEMY_MAX_HP, 53, 53, 50, 50, setting::ENEMY_SPEED, setting::ENEMY_SPEED, 0, 255, // 最初のメンバー
+            255, false
+        }
+    };
+#elif defined(kbattle_v2_Normal)
     constexpr Player BasePlayers[2] = {
         // プレイヤー1
         {

@@ -7,6 +7,17 @@
 
 class setting {
 public:
+
+#if defined(reo_lv6)
+    static constexpr int herbcount = 8;
+    static constexpr int ENEMY_MAX_HP = 296;
+    static constexpr int Ally_MAX_HP = 46;
+    static constexpr int Ally_MAX_MP = 15;
+    static constexpr int ALLY_CURRENT_MP = 15;
+    static constexpr int ALLY_SPEED = 26;
+    static constexpr int ENEMY_SPEED = 45;
+    static constexpr int SPEED_IMMUTABLE = true;
+#else
     static constexpr int herbcount = 8;
     static constexpr int ENEMY_MAX_HP = 296;
     static constexpr int Ally_MAX_HP = 56;
@@ -15,6 +26,8 @@ public:
     static constexpr int ALLY_SPEED = 33;
     static constexpr int ENEMY_SPEED = 45;
     static constexpr int SPEED_IMMUTABLE = true;
+#endif
+
 };
 
 #endif //NEWDIRECTORY_SETTING_H
