@@ -157,6 +157,36 @@ jobs:
             echo "Minified: $f"
           done
 
+      - name: Version JavaScript URLs for this deployment
+        run: |
+          cd public
+          python - <<'PY'
+          import os
+          import re
+          import shutil
+          from pathlib import Path
+
+          version = f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+          root = Path('.')
+          scripts = list(root.rglob('*.js'))
+          manifest = Path('emulators.json')
+          names = {p: p.with_suffix(f'.{version}{p.suffix}') for p in [*scripts, manifest]}
+
+          # Match local URL literals, including Worker, AudioWorklet and './' imports.
+          url = re.compile(r'''(["'`])(\./)?([\w./-]+\.js|emulators\.json)\1''')
+          def replace(match):
+              quote, prefix, path = match.groups()
+              return f'{quote}{prefix or ""}{names[Path(path)]}{quote}'
+
+          # Branch modules are self-contained; only their manifests reference them.
+          for p in [*root.glob('*.html'), *root.glob('*.js'), *root.glob('branches/*/manifest.json'), manifest]:
+              text = p.read_text(encoding='utf-8')
+              p.write_text(url.sub(replace, text), encoding='utf-8')
+          for p in scripts:
+              p.rename(names[p])
+          shutil.copyfile(manifest, names[manifest])  # Keep the stable manifest URL available too.
+          PY
+
       - name: Setup Pages
         uses: actions/configure-pages@v6
 
