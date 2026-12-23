@@ -563,7 +563,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                 return true;
                             }
                             if (action != PARALYSIS && action != CURE_PARALYSIS && action != INACTIVE_ALLY &&
-                                action != ACROBATIC_STAR) {
+                                action != DEFENCE && action != ACROBATIC_STAR) {
                                 if (damages[exCounter++] != -3) {
                                     return false;
                                 }

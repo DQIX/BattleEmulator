@@ -357,12 +357,13 @@ namespace {
                 }
                 const char *token = argv[tokenIndex++];
                 const bool herb = std::strncmp(token, "herb", 4) == 0;
-                if (isMatchStrWithTrim(token, "x") || isMatchStrWithTrim(token, "ac")) {
+                const bool defend = isMatchStrWithTrim(token, "def");
+                if (defend || isMatchStrWithTrim(token, "x") || isMatchStrWithTrim(token, "ac")) {
                     enemyConsecutive += enemyActions;
                     pla(enemyConsecutive, aActions, valuesIndex, EnemyPresent);
                     enemyActions = 0;
-                    aActions[valuesIndex++] = isMatchStrWithTrim(token, "ac")
-                        ? BattleEmulator::ACROBATIC_STAR : BattleEmulator::FLEE_ALLY;
+                    aActions[valuesIndex++] = defend ? BattleEmulator::DEFENCE :
+                        isMatchStrWithTrim(token, "ac") ? BattleEmulator::ACROBATIC_STAR : BattleEmulator::FLEE_ALLY;
                     allyPresent = true;
                     foundTurnOffset = 0;
                 } else if (isMatchStrWithTrim(token, "h") || isMatchStrWithTrim(token, "ah") || herb) {
