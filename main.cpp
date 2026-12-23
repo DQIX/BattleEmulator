@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <iostream>
 #include <cstring>
 #include <cmath>
@@ -22,81 +23,7 @@
 
 int startturn = -1;
 
-#if defined(lv2_tate)
-
-const Player copiedPlayers[2] = {
-	// プレイヤー1
-	{
-		28, 28, BattleEmulator::BARUBOROSU_EQUIPPED_ATK, 20, 12, 0, 0, 0
-	},
-
-	// プレイヤー2
-	{
-		93, 93, 30, 22, 11, 0, 18, 18
-	}
-};
-
-
-#elif  defined(lv1_tate)
-
-
-const Player copiedPlayers[2] = {
-	// プレイヤー1
-	{
-		23, 23, BattleEmulator::BARUBOROSU_EQUIPPED_ATK, 17, 8, 0, 0, 0
-	},
-
-	// プレイヤー2
-	{
-		93, 93, 30, 22, 11, 0, 18, 18
-	}
-};
-
-
-#elif defined(lv3_no)
-
-const Player copiedPlayers[2] = {
-	// プレイヤー1
-	{
-		32, 32, BattleEmulator::BARUBOROSU_EQUIPPED_ATK, 19, 15, 0, 6, 6
-	},
-
-	// プレイヤー2
-	{
-		93, 93, 30, 22, 11, 0, 18, 18
-	}
-};
-
-
-#elif defined(no_tate)
-
-const Player copiedPlayers[2] = {
-	// プレイヤー1
-	{
-		37, 37, BattleEmulator::BARUBOROSU_EQUIPPED_ATK, 21, 19, 0, 6, 6
-	},
-
-	// プレイヤー2
-	{
-		93, 93, 30, 22, 11, 0, 18, 18
-	}
-};
-
-#elif defined(tate)
-
-const Player copiedPlayers[2] = {
-	// プレイヤー1
-	{
-		37, 37, BattleEmulator::BARUBOROSU_EQUIPPED_ATK, 24, 19, 0, 6, 6
-	},
-
-	// プレイヤー2
-	{
-		93, 93, 30, 22, 11, 0, 18, 18
-	}
-};
-
-#endif
+constexpr Player copiedPlayers[2] = {BurudogaMode::hero, BurudogaMode::enemy};
 
 
 // 勝利フラグと確定した敵残HPを返す
@@ -748,7 +675,60 @@ static void runDebug4Benchmark(const Player copiedPlayers[2]) {
 }
 #endif
 
+static int benchmarkAttackPrefix() {
+	constexpr uint64_t firstSeed = 0x029d6394;
+	constexpr int battles = 50;
+	const int32_t prefix[350] = {BattleEmulator::ATTACK_ALLY, -1};
+	struct Usage {
+		int total = 0, minimum = 0, maximum = 0, atLimit = 0;
+
+		void add(int count, int limit, int wins) {
+			total += count;
+			minimum = wins == 1 ? count : std::min(minimum, count);
+			maximum = std::max(maximum, count);
+			atLimit += limit > 0 && count == limit;
+		}
+		void print(const char *name, int wins) const {
+			std::cout << " total" << name << '=' << total;
+			if (wins) {
+				std::cout << " mean" << name << '=' << double(total) / wins
+				          << " min" << name << '=' << minimum << " max" << name << '=' << maximum;
+			} else {
+				std::cout << " mean" << name << "=N/A min" << name << "=N/A max" << name << "=N/A";
+			}
+			std::cout << " atLimit" << name << '=' << atLimit;
+		}
+	};
+	Usage herbs, heals;
+	int wins = 0, turns = 0, incomplete = 0;
+	for (int i = 0; i < battles; ++i) {
+		const auto result = ActionOptimizer::FindShortestWin(copiedPlayers, firstSeed + i, prefix, 1);
+		incomplete += !result.exhausted;
+		if (!result.solved) continue;
+		++wins;
+		turns += result.replay.turn + 1;
+		int herbCount = 0, healCount = 0;
+		for (int j = 0; j < result.replay.position; ++j) {
+			if (result.replay.isEnemy[j]) continue;
+			herbCount += result.replay.actions[j] == BattleEmulator::MEDICINAL_HERBS;
+			healCount += result.replay.actions[j] == BattleEmulator::HEAL;
+		}
+		herbs.add(herbCount, BurudogaMode::herbs, wins);
+		heals.add(healCount, BurudogaMode::startingMp / BurudogaMode::healCost, wins);
+	}
+	std::cout << "herbLimit=" << BurudogaMode::herbs << " waterLimit=" << BurudogaMode::holyWater
+	          << " wins=" << wins << '/' << battles
+	          << " totalTurns=" << turns << " meanTurns=";
+	if (wins) std::cout << std::fixed << std::setprecision(2) << double(turns) / wins;
+	else std::cout << "N/A";
+	herbs.print("Herbs", wins);
+	heals.print("Heals", wins);
+	std::cout << " incomplete=" << incomplete << '\n';
+	return incomplete ? 1 : 0;
+}
+
 int main(int argc, char *argv[]) {
+	if (argc == 2 && std::strcmp(argv[1], "--benchmark") == 0) return benchmarkAttackPrefix();
 	showHeader();
 
 	//https://zenn.dev/reputeless/books/standard-cpp-for-competitive-programming/viewer/library-ios-iomanip#3.1-c-%E8%A8%80%E8%AA%9E%E3%81%AE%E5%85%A5%E5%87%BA%E5%8A%9B%E3%82%B9%E3%83%88%E3%83%AA%E3%83%BC%E3%83%A0%E3%81%A8%E3%81%AE%E5%90%8C%E6%9C%9F%E3%82%92%E7%84%A1%E5%8A%B9%E3%81%AB%E3%81%99%E3%82%8B

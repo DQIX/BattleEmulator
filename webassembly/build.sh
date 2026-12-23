@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTPUT_DIR="${OUTPUT_DIR:-${ROOT}/public}"
 BRANCH_NAME="${BRANCH_NAME:-local}"
+INVENTORY_FLAGS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -14,6 +15,23 @@ while [[ $# -gt 0 ]]; do
     --output)
       OUTPUT_DIR="$2"
       shift 2
+      ;;
+    -Dno_seisui|-Dno_seisui=ON|-Dno_seisui=1)
+      INVENTORY_FLAGS+=(-Dno_seisui=1)
+      shift
+      ;;
+    -Dno_seisui=OFF|-Dno_seisui=0)
+      INVENTORY_FLAGS+=(-Dno_seisui=0)
+      shift
+      ;;
+    -Dyakusou=*)
+      count="${1#*=}"
+      if [[ ! "$count" =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( count > 349 )); then
+        echo 'yakusou must be an integer from 0 to 349' >&2
+        exit 1
+      fi
+      INVENTORY_FLAGS+=("$1")
+      shift
       ;;
     *)
       echo "Unknown argument: $1"
@@ -29,11 +47,10 @@ done
 # ------------------------------------------------------------
 declare -A BRANCH_VARIANTS
 
-BRANCH_VARIANTS[burudoga_v9_new_arugo]="
-burudoga_v9_tate: -Dtate=1
-burudoga_v9_no_tate: -Dno_tate=1
-burudoga_lv2_tate: -Dlv2_tate=1
-"
+while read -r level weapon shield native web; do
+  [[ "$level" == lv* ]] || continue
+  BRANCH_VARIANTS[burudoga_v9_new_arugo]+="burudoga_${web}: -D${level}=1 -D${weapon}=1 -D${shield}=1"$'\n'
+done < "${ROOT}/BurudogaModes.txt"
 
 
 
@@ -99,7 +116,7 @@ while read -r line; do
 
   emcc "${SRC_FILES[@]}" \
     ${defines} \
-    "${EMCC_FLAGS[@]}" \
+    "${INVENTORY_FLAGS[@]}" "${EMCC_FLAGS[@]}" \
     -o "${out_dir}/emulator.js"
 
   manifest_entries+=(

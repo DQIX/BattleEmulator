@@ -14,17 +14,18 @@ namespace {
 	using Clock = std::chrono::steady_clock;
 	constexpr int kActionCapacity = 350;
 	constexpr uint64_t kTurnMask = 0xFFFFF000ULL;
-#if defined(lv1_tate) || defined(lv2_tate)
-	using Objective = std::array<int, 2>;
+	namespace Mode = BurudogaMode;
+	using Objective = std::array<int, 3>;
 	constexpr int kLookahead = 20;
-	constexpr int kHerbs = 7;
+	constexpr int kRecoveries = Mode::herbs + Mode::startingMp / Mode::healCost;
 	struct Supplies {
-		int herbs = kHerbs;
-		int water = 1;
+		int herbs = Mode::herbs;
+		int water = Mode::holyWater;
 
-		bool use(int action) {
+		bool use(int action, int mp) {
 			if (action & ~(BattleEmulator::ACTION_ID_MASK | BattleEmulator::ACTION_BARE_HANDS)) return false;
 			switch (action & BattleEmulator::ACTION_ID_MASK) {
+			case BattleEmulator::HEAL: return Mode::level >= 3 && mp >= Mode::healCost;
 			case BattleEmulator::MEDICINAL_HERBS: return --herbs >= 0;
 			case BattleEmulator::HOLY_WATER: return --water >= 0;
 			case BattleEmulator::ATTACK_ALLY:
@@ -34,13 +35,6 @@ namespace {
 			}
 		}
 	};
-#else
-	constexpr int kMaximumAttackDamage = BattleEmulator::BARUBOROSU_EQUIPPED_ATK * 105 / 100;
-	constexpr int kHealCost = 2;
-	constexpr int kLookahead = 9;
-	constexpr int kMaxDraws = 44;
-	using Objective = std::array<int, 3>;
-#endif
 
 	uint64_t withTurn(uint64_t state, int turn) {
 		return (state & ~kTurnMask) | (static_cast<uint64_t>(turn) << 12);
@@ -58,9 +52,7 @@ namespace {
 		int path = -1;
 		int32_t action = 0;
 		int next = -1;
-#if defined(lv1_tate) || defined(lv2_tate)
 		Supplies supplies;
-#endif
 	};
 
 	struct PathLink {
@@ -74,22 +66,14 @@ namespace {
 	}
 
 	bool dominates(const Node &a, const Node &b) {
-#if defined(lv1_tate) || defined(lv2_tate)
-		return a.allyHp >= b.allyHp && a.supplies.herbs >= b.supplies.herbs
-		       && a.supplies.water >= b.supplies.water
-		       && a.changes + (a.allyAtk != b.allyAtk) <= b.changes;
-#else
-		// At equal depth, more HP/MP can follow the same suffix (heal caps are monotone).
-		// Different equipment costs at most one extra change at the next attack.
+		// At equal depth, a must be able to afford the same suffix as b.
 		return a.allyHp >= b.allyHp && a.allyMp >= b.allyMp
+		       && a.supplies.herbs >= b.supplies.herbs && a.supplies.water >= b.supplies.water
 		       && a.changes + (a.allyAtk != b.allyAtk) <= b.changes;
-#endif
 	}
 
 	struct Replay {
-#if defined(lv1_tate) || defined(lv2_tate)
 		Supplies supplies;
-#endif
 		Player players[2];
 		BattleEmulator::StepContext context;
 		BattleResult trace;
@@ -124,7 +108,6 @@ namespace {
 				if (result_.exhausted) adopt(0);
 			} else if (fixedTurns_ < kActionCapacity - 1) {
 				fallbackAttack_ = exact_.context.genePosition == -1;
-				result_.passes = 1;
 				result_.exhausted = search(root) && replayMatched_;
 			}
 			return finish();
@@ -144,9 +127,7 @@ namespace {
 		BattleResult mainTrace_;
 		Objective best_{};
 		int firstCursor_ = 0;
-#if !defined(lv1_tate) && !defined(lv2_tate)
-		std::vector<std::array<int, kLookahead + 1>> damage_;
-#endif
+		int reservedHerbs_ = 0;
 		using Bucket = std::vector<Node>;
 		std::array<std::array<Bucket, kLookahead + 2>, kActionCapacity> pending_;
 		std::vector<PathLink> paths_;
@@ -158,12 +139,8 @@ namespace {
 		}
 
 		Objective objective(const Node &node) const {
-#if defined(lv1_tate) || defined(lv2_tate)
-			return {node.records, node.changes};
-#else
-			// Only Heal consumes MP. Prefer at most two casts including the fixed prefix.
-			return {node.records, initial_[0].mp - node.allyMp > 2 * kHealCost, node.changes};
-#endif
+			// Fan passes already minimize herbs before comparing winning turns.
+			return {node.records, initial_[0].mp - node.allyMp > 2 * Mode::healCost, node.changes};
 		}
 
 		bool replay(int totalTurns) {
@@ -174,28 +151,14 @@ namespace {
 			exact_.trace.clear();
 			exact_.rngPosition = 1;
 			exact_.changes = 0;
-#if defined(lv1_tate) || defined(lv2_tate)
 			exact_.supplies = {};
-#endif
 			for (int i = 0; i < totalTurns; ++i) {
 				if (exact_.players[0].hp == 0 || exact_.players[1].hp == 0) return false;
-#if defined(lv1_tate) || defined(lv2_tate)
 				// After a default-attack marker Step ignores subsequent commands.
 				// Never accept a prefix that silently changes an action or equipment.
 				if (exact_.context.genePosition == -1) {
 					if (fullActions_[i] != 0 && fullActions_[i] != BattleEmulator::ATTACK_ALLY) return false;
-				} else if (fullActions_[i] != 0 && !exact_.supplies.use(fullActions_[i])) return false;
-#else
-				if (exact_.context.genePosition != -1 && fullActions_[i] != 0) {
-					const int action = fullActions_[i] & BattleEmulator::ACTION_ID_MASK;
-					if (action == BattleEmulator::HEAL) {
-						if (exact_.players[0].mp < kHealCost) return false;
-					} else if (action == BattleEmulator::MEDICINAL_HERBS || action == BattleEmulator::HOLY_WATER) {
-						if (i >= fixedTurns_) return false; // No inventory supplied for future turns.
-					} else if (action != BattleEmulator::ATTACK_ALLY && action != BattleEmulator::DEFENCE
-					           && action != BattleEmulator::FLEE_ALLY) return false;
-				}
-#endif
+				} else if (fullActions_[i] != 0 && !exact_.supplies.use(fullActions_[i], exact_.players[0].mp)) return false;
 				const int previousAtk = exact_.players[0].atk;
 				BattleEmulator::StepAction(&exact_.rngPosition, i + 1, fullActions_[i],
 					exact_.players, &exact_.trace, nullptr, -1, &exact_.context);
@@ -215,9 +178,7 @@ namespace {
 			node.allyAtk = exact_.players[0].atk;
 			node.records = exact_.trace.position;
 			node.changes = exact_.changes;
-#if defined(lv1_tate) || defined(lv2_tate)
 			node.supplies = exact_.supplies;
-#endif
 			return node;
 		}
 
@@ -242,10 +203,8 @@ namespace {
 
 		bool matches(const Node &candidate) const {
 			const Node actual = replayNode();
-#if defined(lv1_tate) || defined(lv2_tate)
 			if (actual.supplies.herbs != candidate.supplies.herbs
 			    || actual.supplies.water != candidate.supplies.water) return false;
-#endif
 			return actual.enemyHp == 0 && actual.allyHp > 0 && sameContinuation(actual, candidate)
 			       && actual.allyHp == candidate.allyHp && actual.allyMp == candidate.allyMp
 			       && actual.allyAtk == candidate.allyAtk && objective(actual) == objective(candidate);
@@ -293,15 +252,14 @@ namespace {
 			return true;
 		}
 
-#if defined(lv1_tate) || defined(lv2_tate)
 		using B = BattleEmulator;
 		static constexpr int bare = B::ACTION_BARE_HANDS;
 		// Bare defence rolls 0/1 after the damage draw; only 1 triggers the follow-up draw.
 		// Keep both defence variants since they can advance the RNG differently.
 		// Items and flee never read ATK, so defer any change to the next attack/defence.
-		static std::array<int, 7> choices(int held) {
+		static std::array<int, 8> choices(int held) {
 			return {B::ATTACK_ALLY, B::ATTACK_ALLY | bare, B::HOLY_WATER | held,
-				B::MEDICINAL_HERBS | held, B::DEFENCE, B::DEFENCE | bare, B::FLEE_ALLY | held};
+				B::MEDICINAL_HERBS | held, B::DEFENCE, B::DEFENCE | bare, B::FLEE_ALLY | held, B::HEAL | held};
 		}
 		static bool canTriggerRage(int action) {
 			const int id = action & B::ACTION_ID_MASK;
@@ -314,27 +272,26 @@ namespace {
 			return state & cameraUsed ? (state >> 8) & 15 : firstCamera;
 		}
 
-#if defined(lv2_tate)
-		static constexpr int maxHp = 28, enemyMax = 93;
-#else
-		static constexpr int maxHp = 23, enemyMax = 93;
-#endif
+		static constexpr int maxHp = Mode::hero.maxHp, enemyMax = Mode::enemy.maxHp;
 		using Health = std::array<uint8_t, maxHp + 1>;
 		struct Limits {
-			Health byHerbs[kHerbs + 1];     // Unlimited turns
-			Health byTurns[kLookahead + 1]; // Unlimited herbs
+			// Relax the split between casts and herbs only for this upper bound.
+			Health byRecovery[kRecoveries + 1]; // Unlimited turns
+			Health byTurns[kLookahead + 1];     // Unlimited healing
 		};
-		struct Bounds { Limits limits[firstCamera + 1][2]; }; // Camera, Holy Water remaining
+		struct Bounds { Limits limits[firstCamera + 1][Mode::holyWater + 1]; };
 		std::vector<Bounds> bounds_;
 
 		// Relax the set of beatable enemy HP to [0, maximum]. Work backwards
 		// along the RNG stream; the open end of the window permits any win.
 		void project(const Node &root, int i, int cam, int action, bool rage, BattleResult &trace) {
-			const bool herb = action == B::MEDICINAL_HERBS;
+			const bool healing = action == B::MEDICINAL_HERBS || action == B::HEAL;
 			const bool water = action == B::HOLY_WATER;
 			// Probe both sides of ProcessRage on local copies. No probe is a
 			// search state. All paths use StepAction from the actual prefix.
 			Player probe[] = {initial_[0], initial_[1]};
+			probe[0].hp = maxHp;
+			probe[1].hp = enemyMax;
 			constexpr int half = (enemyMax + 1) / 2, quarter = (enemyMax + 3) / 4;
 			if (rage) probe[1].hp = half;
 			int cursor = firstCursor_ + i;
@@ -344,13 +301,16 @@ namespace {
 			B::StepAction(&cursor, 1, action, probe, &trace, nullptr, -1, &ctx);
 			const int first = trace.initiative[0];
 			const int loss = trace.damages[first];
-			const int hit = herb ? 0 : trace.damages[1 - first];
+			const int amount = trace.damages[1 - first];
+			const int hit = healing ? 0 : amount;
 			if (rage && !hit) return;
 			const auto propagate = [&](Health &dst, const Health &src) {
-				// Herbs always restore full HP. A lethal counterattack still allows
-				// an initiative kill, but no continuation (src[0] == 0).
+				// Lv3/4 can remain below full HP after a heal. Apply the cap in
+				// initiative order. A lethal counter still allows a first-strike kill.
 				for (int hp = first ? 1 : loss + 1; hp <= maxHp; ++hp) {
-					const int remaining = herb ? probe[0].hp : std::max(0, hp - loss);
+					const int remaining = healing
+						? (first ? std::min(maxHp, hp + amount) - loss : std::min(maxHp, hp - loss + amount))
+						: std::max(0, hp - loss);
 					int cap = src[remaining] + hit;
 					// Restrict the predecessor to the probed side of the rage thresholds.
 					if (rage) cap = std::min(cap, (cap >= half ? half : quarter) - 1 + hit);
@@ -364,19 +324,23 @@ namespace {
 			for (int w = water; w <= root.supplies.water; ++w) {
 				auto &dst = bounds_[i].limits[cam][w];
 				const auto &src = bounds_[cursor - firstCursor_].limits[cameraIndex(ctx.nowState)][w - water];
-				for (int h = herb; h <= root.supplies.herbs; ++h) propagate(dst.byHerbs[h], src.byHerbs[h - herb]);
+				for (int h = healing; h <= kRecoveries; ++h) propagate(dst.byRecovery[h], src.byRecovery[h - healing]);
 				for (int t = 1; t <= kLookahead; ++t) propagate(dst.byTurns[t], src.byTurns[t - 1]);
 			}
 		}
 
 		bool forecast(const Node &root) {
 			firstCursor_ = root.rngPosition;
+			// Nonstandard callers can supply players outside the preset table.
+			// Keep the exact search rather than indexing a bound for another build.
+			if (initial_[0].maxHp != maxHp || root.allyHp > maxHp || initial_[1].maxHp != enemyMax
+			    || root.allyMp < 0 || root.allyMp > Mode::startingMp) return true;
 			constexpr int maxDraws = 44;
-			const int span = std::min(1600, maxDraws * (kActionCapacity - 1 - fixedTurns_));
+			const int span = std::min(Mode::level <= 2 ? 1600 : 880, maxDraws * (kActionCapacity - 1 - fixedTurns_));
 			bounds_.resize(span + maxDraws);
 			for (int i = span; i < span + maxDraws; ++i) {
 				for (auto &cam : bounds_[i].limits) for (auto &limit : cam) {
-					for (auto &h : limit.byHerbs) std::fill(h.begin() + 1, h.end(), enemyMax);
+					for (auto &h : limit.byRecovery) std::fill(h.begin() + 1, h.end(), enemyMax);
 					for (auto &t : limit.byTurns) std::fill(t.begin() + 1, t.end(), enemyMax);
 				}
 			}
@@ -385,6 +349,8 @@ namespace {
 				if ((i & 31) == 0 && Clock::now() >= deadline_) return false;
 				for (int cam = 0; cam <= firstCamera; ++cam) {
 					for (int action : choices(0)) {
+						auto supplies = root.supplies;
+						if (!supplies.use(action, root.allyMp)) continue;
 						project(root, i, cam, action, false, trace);
 						if (canTriggerRage(action)) project(root, i, cam, action, true, trace);
 					}
@@ -398,57 +364,14 @@ namespace {
 			int left = 1;
 			if (offset < static_cast<int>(bounds_.size())) {
 				const auto &limit = bounds_[offset].limits[cameraIndex(node.nowState)][node.supplies.water];
-				if (limit.byHerbs[node.supplies.herbs][node.allyHp] < node.enemyHp) return;
+				const int recoveries = node.supplies.herbs - reservedHerbs_ + node.allyMp / Mode::healCost;
+				if (limit.byRecovery[recoveries][node.allyHp] < node.enemyHp) return;
 				while (left <= kLookahead && limit.byTurns[left][node.allyHp] < node.enemyHp) ++left;
 			}
 			const int earliest = depth + left;
 			if (earliest + fixedTurns_ < kActionCapacity) pending_[earliest][left].push_back(node);
 		}
-#else
-		void forecast(int cursor, int limit) {
-			// At a given cursor, initiative and all draws up to the hit are fixed.
-			// Rage and camera changes happen afterwards. Both weapons use the same
-			// two damage draws and crit roll; the equipped hit bounds either one.
-			firstCursor_ = cursor;
-			const int span = kMaxDraws * std::min(limit, 2 * kLookahead);
-			damage_.resize(span + kMaxDraws);
-			for (int i = span; i < span + kMaxDraws; ++i) {
-				for (int t = 1; t <= kLookahead; ++t) damage_[i][t] = t * kMaximumAttackDamage;
-			}
-			for (int i = span - 1; i >= 0; --i) {
-				int probe = cursor + i;
-				Player players[2] = {initial_[0], initial_[1]};
-				BattleEmulator::StepSummary summary;
-				BattleEmulator::StepContext context;
-				context.summary = &summary;
-				BattleEmulator::StepAction(&probe, 1, BattleEmulator::ATTACK_ALLY,
-					players, nullptr, nullptr, -2, &context);
-				const int hit = summary.allyAction ? summary.allyDamage : kMaximumAttackDamage;
-				damage_[i][1] = hit;
-				// A surviving turn consumes 17..23 draws before accounting for the
-				// ally. Attack adds 13..18 plus 1..3 camera draws. Relax the other
-				// actions to any advance, even crediting a hit for advances >= 31.
-				for (int t = 2; t <= kLookahead; ++t) {
-					int attack = 0, wait = 0;
-					for (int d = 17; d < 31; ++d) wait = std::max(wait, damage_[i + d][t - 1]);
-					for (int d = 31; d <= kMaxDraws; ++d) attack = std::max(attack, damage_[i + d][t - 1]);
-					damage_[i][t] = std::max(wait, hit + attack);
-				}
-			}
-		}
 
-		void schedule(const Node &node, int depth) {
-			const int offset = node.rngPosition - firstCursor_;
-			// Beyond the forecast window use the critical-hit cap, not a depth cutoff.
-			int left = std::min(kLookahead + 1, (node.enemyHp + kMaximumAttackDamage - 1) / kMaximumAttackDamage);
-			if (offset < static_cast<int>(damage_.size())) {
-				while (left <= kLookahead && damage_[offset][left] < node.enemyHp) ++left;
-			}
-			const int earliest = depth + left;
-			if (earliest + fixedTurns_ < kActionCapacity) pending_[earliest][left].push_back(node);
-		}
-
-#endif
 		void offer(Bucket &bucket, int index) {
 			// Linked Pareto sets, rebuilt for every bucket. Collisions only add comparisons.
 			Node &node = bucket[index];
@@ -488,20 +411,8 @@ namespace {
 					}
 					const int heldEquipment = parent.allyAtk == BattleEmulator::BARUBOROSU_BARE_HANDS_ATK
 						? BattleEmulator::ACTION_BARE_HANDS : 0;
-#if defined(lv1_tate) || defined(lv2_tate)
 					const auto actions = choices(heldEquipment);
 					const int count = fallbackAttack_ ? 1 : (result_.solved ? 3 : static_cast<int>(actions.size()));
-#else
-					// Both defence variants consume two rolls with either weapon (2*16 - 24 > 16/4).
-					const int32_t actions[] = {
-						BattleEmulator::ATTACK_ALLY,
-						BattleEmulator::ATTACK_ALLY | BattleEmulator::ACTION_BARE_HANDS,
-						BattleEmulator::DEFENCE | heldEquipment,
-						BattleEmulator::FLEE_ALLY | heldEquipment,
-						BattleEmulator::HEAL | heldEquipment,
-					};
-					const int count = fallbackAttack_ ? 1 : (result_.solved ? 2 : 4 + (parent.allyMp >= kHealCost));
-#endif
 					for (int i = 0; i < count; ++i) {
 						Player players[2] = {initial_[0], initial_[1]};
 						players[0].hp = parent.allyHp;
@@ -514,9 +425,7 @@ namespace {
 						context.genePosition = fallbackAttack_ ? -1 : 0;
 						context.summary = &summary;
 						Node child = parent;
-#if defined(lv1_tate) || defined(lv2_tate)
-						if (!child.supplies.use(actions[i])) continue;
-#endif
+						if (!child.supplies.use(actions[i], child.allyMp) || child.supplies.herbs < reservedHerbs_) continue;
 						BattleEmulator::StepAction(&child.rngPosition, fixedTurns_ + depth, actions[i],
 							players, nullptr, nullptr, -2, &context);
 						++result_.nodesVisited;
@@ -541,12 +450,20 @@ namespace {
 		}
 
 		bool search(const Node &root) {
-			const int limit = kActionCapacity - 1 - fixedTurns_;
-#if defined(lv1_tate) || defined(lv2_tate)
 			if (!forecast(root)) return false;
-#else
-			forecast(root.rngPosition, limit);
-#endif
+			// For fans, exhaust each smaller budget before allowing one more herb.
+			// The prefix has already been charged. A failed pass drains all buckets.
+			for (reservedHerbs_ = Mode::fan ? root.supplies.herbs : 0; reservedHerbs_ >= 0; --reservedHerbs_) {
+				++result_.passes;
+				paths_.clear();
+				if (!searchBudget(root)) return false;
+				if (result_.solved) break;
+			}
+			return true;
+		}
+
+		bool searchBudget(const Node &root) {
+			const int limit = kActionCapacity - 1 - fixedTurns_;
 			schedule(root, 0);
 			// Bucketed A*: the damage bound includes every real successor, so the
 			// earliest finish cannot decrease. Within a tie, process parents first.

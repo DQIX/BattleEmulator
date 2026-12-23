@@ -9,6 +9,32 @@ Please build with [jetBrains clion](https://www.jetbrains.com/ja-jp/clion/) usin
 
 [稀に不安定なバージョンを無料で使えたりする](https://www.jetbrains.com/ja-jp/clion/nextversion/)ので、それでビルドするのはありかもしれません。ストレージめっちゃ食うけど
 
+## burudoga_v9_new_arugo
+
+兵士の剣＋盾でビルドし、初手を装備攻撃に固定して50戦を集計する例：
+
+```sh
+cmake -S . -B build-heisi -DCMAKE_BUILD_TYPE=Release -Dheisi=ON -Dtate=ON
+cmake --build build-heisi --config Release
+./build-heisi/burudoga --benchmark
+```
+
+- レベル：`lv1` / `lv2` / `lv3` / `lv4`（省略時Lv4）
+- 武器：`ougi`（扇＋9）/ `heisi`（兵士の剣＋13）/ `dou`（どうのつるぎ＋7）。省略時はLv1・2が扇、Lv3・4が兵士の剣。
+- 盾：`tate`（守備力＋3）/ `no_tate`（省略時は盾なし）
+- 聖水：`-Dno_seisui=ON` で全レベル使用禁止。未指定または `-Dno_seisui=OFF` ならLv1〜4で各1個。`--benchmark` の `waterLimit` に有効な上限が出る。
+- 薬草：コンパイル時に `-Dyakusou=N` で所持上限を指定する。`-Dyakusou=0` は使用禁止。未指定または `-Dyakusou=` はモード既定値。`--benchmark` の `herbLimit` に有効な上限が出る。
+
+例えば `-Dlv2=ON -Dheisi=ON -Dtate=ON -Dyakusou=4 -Dno_seisui=ON` はLv2・兵士の剣・盾あり・薬草4個・聖水なし。薬草・聖水の2フラグは `webassembly/build.sh` にも渡せる。
+
+各区分で複数を有効にすると `static_assert` でコンパイルを拒否する。CMakeの設定はキャッシュされるので、切替時は前のフラグを `OFF` にするか別のビルド先を使う。全区分のフラグを省略すると `BurudogaModes.txt` の全24ターゲットをビルドする。WebAssemblyもこの一覧を使う。
+
+日本版 `data/prm/level6.bin` の旅芸人の値に、既存ルートのHP＋3・守備力＋6と選択した装備を反映する。戦闘開始時の使用可能MPはLv1・2が0、Lv3・4が6（ホイミ3回分）。薬草の既定値はLv1・2と全レベルの扇で7個、Lv3・4の兵士の剣とどうのつるぎで0個。扇は薬草使用数を最小化してから最短手順を選ぶ。固定行動で消費した分も含む。
+
+`--benchmark` は `0x029d6394` から連続50シードを使う。`meanTurns` は初手を含めた勝利時のみの平均。薬草（`Herbs`）とホイミ（`Heals`）は、勝利時の実行記録から使用回数の合計・平均・最小・最大と、使用可能な上限まで使った戦闘数（`atLimit`）を集計する。使用0回の勝利も平均・最小に含む。`incomplete` は時間切れなどで探索が完了しなかった件数。
+
+[50戦比較一覧（CSV）](burudoga_benchmark.csv) は同じ行の左側が聖水1個、右側が聖水なし。兵士の剣は薬草上限0〜7個を個別にビルドし、他の武器は既定値で測定。`—` は勝利なしで集計対象外。
+
 ## branches
 ブランチ紹介
 
