@@ -15,8 +15,18 @@ class BattleEmulator {
 public:
     static constexpr int ACTION_ID_MASK = 0xffff;
     static constexpr int ACTION_BARE_HANDS = 1 << 16;
+
+#if defined(lv1_tate)
+    static constexpr int BARUBOROSU_EQUIPPED_ATK = 18;
+    static constexpr int BARUBOROSU_BARE_HANDS_ATK = 9;
+# elif defined(lv3_no)
+    static constexpr int BARUBOROSU_EQUIPPED_ATK = 26;
+    static constexpr int BARUBOROSU_BARE_HANDS_ATK = 13;
+#else
     static constexpr int BARUBOROSU_EQUIPPED_ATK = 29;
     static constexpr int BARUBOROSU_BARE_HANDS_ATK = 16;
+#endif
+
 
     static constexpr int TYPE_2A = 0;
     static constexpr int TYPE_2B = 1;

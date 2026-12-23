@@ -22,7 +22,38 @@
 
 int startturn = -1;
 
-#if defined(no_tate)
+#if defined(lv1_tate)
+
+
+const Player copiedPlayers[2] = {
+	// プレイヤー1
+	{
+		23, 23, BattleEmulator::BARUBOROSU_EQUIPPED_ATK, 17, 8, 0, 0, 0
+	},
+
+	// プレイヤー2
+	{
+		93, 93, 30, 22, 11, 0, 18, 18
+	}
+};
+
+
+#elif defined(lv3_no)
+
+const Player copiedPlayers[2] = {
+	// プレイヤー1
+	{
+		32, 32, BattleEmulator::BARUBOROSU_EQUIPPED_ATK, 19, 15, 0, 6, 6
+	},
+
+	// プレイヤー2
+	{
+		93, 93, 30, 22, 11, 0, 18, 18
+	}
+};
+
+
+#elif defined(no_tate)
 
 const Player copiedPlayers[2] = {
 	// プレイヤー1
@@ -728,7 +759,7 @@ int main(int argc, char *argv[]) {
 #ifdef DEBUG2
 	//THIS DEBUG CODE!
 	//THIS DEBUG CODE
-	uint64_t time1 = 0x2980bef;
+	uint64_t time1 = 0x04686f09;
 
 	int dummy[100];
 	lcg::init(time1);
@@ -751,7 +782,7 @@ int main(int argc, char *argv[]) {
 	Player players1[2];
 	//int32_t gene1[350] = {0};
 	//THIS DEBUG CODE!
-	int32_t gene1[350] = {25, 26, 25, 27, 25, 26, 53, 25, 25, 25,  };
+	int32_t gene1[350] = {BattleEmulator::ATTACK_ALLY, BattleEmulator::MEDICINAL_HERBS  };
 	//gene1[19-1] = BattleEmulator::DEFENCE;
 	int counter = 0;
 
@@ -785,11 +816,10 @@ int main(int argc, char *argv[]) {
 #endif
 
 #ifdef DEBUG3
-	uint64_t time1 = 0x029d63197;
+	uint64_t time1 = 0x04686f09;
 
 	auto counter = 0;
 	int actions[350] = {0};
-	// actions[counter++] = BattleEmulator::ATTACK_ALLY;
 	// actions[counter++] = BattleEmulator::HEAL;
 	actions[counter] = -1;
 
