@@ -74,7 +74,20 @@ namespace {
     // `InputBuilder` インスタンス作成
     InputBuilder builder;
 
-#if defined(reo_lv6)
+#if defined(reo_lv7)
+    constexpr Player BasePlayers[2] = {
+        // プレイヤー1
+        {
+            setting::Ally_MAX_HP, setting::Ally_MAX_HP, 44, 44, 41, 41, setting::ALLY_SPEED, setting::ALLY_SPEED, 20,setting::ALLY_CURRENT_MP, // 最初のメンバー
+            setting::Ally_MAX_MP, true
+        },//装備なし25
+        // プレイヤー2
+        {
+            setting::ENEMY_MAX_HP, setting::ENEMY_MAX_HP, 53, 53, 50, 50, setting::ENEMY_SPEED, setting::ENEMY_SPEED, 0, 255, // 最初のメンバー
+            255, false
+        }
+    };
+#elif defined(reo_lv6)
     constexpr Player BasePlayers[2] = {
         // プレイヤー1
         {
@@ -811,10 +824,10 @@ int main(int argc, char *argv[]) {
 
 #if defined(DEBUG3)
 
-    uint64_t seed = 0x03005d95;;
+    uint64_t seed = 0x0d2039a2;;
 
 #if defined(reo_lv6)
-    int actions[350] = {BattleEmulator::DEFENCE, BattleEmulator::HEAL, -1};
+    int actions[350] = {BattleEmulator::HEAL, -1};
 #else
     int actions[350] = {BattleEmulator::ATTACK_ALLY, -1,};
 #endif

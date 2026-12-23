@@ -70,6 +70,9 @@ target_compile_definitions(kbattle_v2 PRIVATE MULTITHREADING kbattle_v2_Normal)
 add_executable(reo_lv6 ${SOURCES} ReokonnLv6Search.cpp)
 target_compile_definitions(reo_lv6 PRIVATE MULTITHREADING reo_lv6)
 
+add_executable(reo_lv7 ${SOURCES} ReokonnLv6Search.cpp)
+target_compile_definitions(reo_lv7 PRIVATE MULTITHREADING reo_lv7)
+
 string(TIMESTAMP BUILD_DATE "%Y-%m-%d" UTC)
 string(TIMESTAMP BUILD_TIME "%H:%M:%S" UTC)
 add_definitions(-DBUILD_DATE="${BUILD_DATE}" -DBUILD_TIME="${BUILD_TIME}")
