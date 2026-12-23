@@ -42,6 +42,9 @@ const ui = {
     visionstage: document.getElementById("visionstage")
 };
 
+const MULTI_VARIANT_BRANCHES = new Set([
+    "burudoga_v9_new_arugo", "zilyadama_new_arugo", "nusisama1_v2_new_arugo", "gilyumei2_new_arugo"
+]);
 const DEFAULT_OFFSET_SECONDS = 15;
 const OFFSET_STORAGE_KEY = "dq9OffsetSeconds";
 const DEFAULT_SEARCH_RANGE_SECONDS = 6;
@@ -81,7 +84,9 @@ const SHORTCUT_FOCUS_TARGETS = new Set([
 const state = {
     emulators: [],
     active: null,
-    running: false,
+    searchAllVariants: false,
+    searchController: null,
+    get running() { return this.searchController !== null; },
     pendingSearch: null,
     visionSearch: null,
     lang: document.documentElement.dataset.lang || "ja",
@@ -491,7 +496,7 @@ function recordSeedMemo(seed, matchType, parsed, input, preciseTimeUnits, autoTi
         seed: seedText, matchType, input,
         memo: previous?.memo || "",
         autoTimerInternalSec: autoTimerInternalSec ?? previous?.autoTimerInternalSec,
-        emulatorLabel: state.active.label,
+        emulatorLabel: state.searchAllVariants ? `auto:${state.active.branch}` : state.active.label,
         timeText: formatInputTime(parsed),
         fractionDigits: splitScaledTimeUnits(preciseTimeUnits).fraction,
         driftText: computeSeedDriftText(seed, parsed, preciseTimeUnits),
@@ -612,8 +617,12 @@ function parseUrlOverrides() {
 }
 
 
-function findEmulatorIndexByLabel(label) {
-    return state.emulators.findIndex((emu) => emu.label === label);
+function selectEmulatorByLabel(label) {
+    const manual = !label.startsWith("auto:");
+    const index = state.emulators.findIndex(emu => (manual ? emu.label : `auto:${emu.branch}`) === label);
+    if (index < 0) return false;
+    setActiveEmulator(index, {manual});
+    return true;
 }
 
 function findEmulatorIndexBySelector(selector) {
@@ -650,10 +659,8 @@ function selectBattleEmulator(selector) {
         return false;
     }
 
-    if (ui.emulatorSelect.selectedIndex !== index) {
-        ui.emulatorSelect.selectedIndex = index;
-    }
-    setActiveEmulator(index);
+    // OCR identifies the boss, not a loadout. Keep any choice for this boss.
+    if (state.emulators[index].branch !== state.active?.branch) setActiveEmulator(index);
     return true;
 }
 
@@ -688,12 +695,7 @@ function applyUrlOverrides(applyEmu) {
         state.urlOverridesAppliedNonEmu = true;
     }
     if (applyEmu && overrides.emu && !state.urlOverridesAppliedEmu) {
-        const index = findEmulatorIndexByLabel(overrides.emu);
-        if (index >= 0) {
-            ui.emulatorSelect.selectedIndex = index;
-            setActiveEmulator(index);
-            state.urlOverridesAppliedEmu = true;
-        }
+        state.urlOverridesAppliedEmu = selectEmulatorByLabel(overrides.emu);
     }
 }
 
@@ -1448,27 +1450,28 @@ function enqueuePreload(task) {
     return state.preloadQueue;
 }
 
-async function ensureWorkerScript() {
+async function ensureWorkerScript(signal) {
     if (state.workerScriptText) {
         return;
     }
     try {
-        const response = await fetch("worker.js");
+        const response = await fetch("worker.js", {signal});
         state.workerScriptText = await response.text();
         const blob = new Blob([state.workerScriptText], {type: "application/javascript"});
         state.workerBlobUrl = URL.createObjectURL(blob);
     } catch (err) {
+        if (signal?.aborted) throw err;
         console.error("worker.js preload failed:", err);
         appendLog("worker.js preload failed");
     }
 }
 
-async function ensureModulePayload(moduleUrl) {
+async function ensureModulePayload(moduleUrl, signal) {
     if (state.moduleCache.has(moduleUrl)) {
         return state.moduleCache.get(moduleUrl);
     }
 
-    const jsText = await fetch(moduleUrl).then((r) => r.text());
+    const jsText = await fetch(moduleUrl, {signal}).then((r) => r.text());
 
     const payload = {jsText};
     state.moduleCache.set(moduleUrl, payload);
@@ -1506,9 +1509,9 @@ function createWorkerClient(workerUrl) {
     };
 
     function call(type, payload) {
-        return new Promise((resolve) => {
+        return new Promise((resolve, reject) => {
             const id = ++counter;
-            pending.set(id, {resolve});
+            pending.set(id, {resolve, reject});
             worker.postMessage({id, type, ...payload});
         });
     }
@@ -1522,6 +1525,8 @@ function createWorkerClient(workerUrl) {
 
         terminate() {
             worker.terminate();
+            // A terminated worker never replies. Unblock runSearch's finally block.
+            for (const entry of pending.values()) entry.reject(new DOMException("Worker stopped", "AbortError"));
             pending.clear();
         }
     };
@@ -1540,6 +1545,7 @@ async function loadManifest() {
         }
         state.emulators = data;
         populateEmulators();
+        setActiveEmulator(0);
         applyUrlOverrides(true);
         state.emulatorStatusKey = "ready";
         ui.emulatorStatus.textContent = t("ready", "ready");
@@ -1555,36 +1561,49 @@ async function loadManifest() {
 }
 
 function populateEmulators() {
+    const previous = ui.emulatorSelect.value;
     ui.emulatorSelect.innerHTML = "";
+    const autoBranches = new Set();
     state.emulators.forEach((emu, index) => {
-        const option = document.createElement("option");
-        option.value = String(index);
-        option.textContent = `${emu.label} [${emu.branch}]`;
-        ui.emulatorSelect.appendChild(option);
+        // A distinct option lets the user pin even the first build after OCR selected it.
+        if (MULTI_VARIANT_BRANCHES.has(emu.branch) && !autoBranches.has(emu.branch)) {
+            autoBranches.add(emu.branch);
+            const label = t("autoVariants", "Auto (all variants)");
+            ui.emulatorSelect.appendChild(new Option(`${label} [${emu.branch}]`, `auto:${emu.branch}`));
+        }
+        ui.emulatorSelect.appendChild(new Option(`${emu.label} [${emu.branch}]`, String(index)));
     });
-    ui.emulatorSelect.selectedIndex = 0;
-    setActiveEmulator(0);
+    if (previous) ui.emulatorSelect.value = previous;
 }
 
-function setActiveEmulator(index) {
+function setActiveEmulator(index, {manual = false} = {}) {
     const selected = state.emulators[index];
-    const emulator = state.emulators.find(e => e.branch === selected?.branch && e.id?.endsWith("_gouketu")) || selected;
-    if (!emulator) {
-        return;
-    }
-    const changed = state.active !== emulator;
-    ui.emulatorSelect.selectedIndex = state.emulators.indexOf(emulator);
+    if (!selected) return;
+    const {branch} = selected;
+    const allVariants = !manual && MULTI_VARIANT_BRANCHES.has(branch);
+    const emulator = manual ? selected :
+        state.emulators.find(e => e.branch === branch && e.id?.endsWith("_gouketu")) || selected;
+    ui.emulatorSelect.value = allVariants ? `auto:${branch}` : String(state.emulators.indexOf(emulator));
+    if (state.active === emulator && state.searchAllVariants === allVariants) return;
+
+    const sameBoss = state.active?.branch === branch;
+    const command = sameBoss && state.visionSearch?.command;
     state.active = emulator;
-    if (changed) {
-        state.visionSearch = null;
-        window.dispatchEvent(new Event("vision-emulator-change"));
+    state.searchAllVariants = allVariants;
+    state.visionSearch = null;
+    state.pendingSearch = null;
+    if (state.running) {
+        state.searchController.abort();
+        clearOutputs();
     }
-    ui.emulatorMeta.textContent = `${emulator.branch} :: ${emulator.module}`;
-    appendLog(`selected emulator ${emulator.label}`);
+    window.dispatchEvent(new Event("vision-emulator-change"));
+    ui.emulatorMeta.textContent = allVariants ? branch : `${branch} :: ${emulator.module}`;
+    appendLog(`selected emulator ${allVariants ? `auto:${branch}` : emulator.label}`);
     if (state.preload) {
         const moduleUrl = new URL(emulator.module, window.location.href).toString();
         preloadModule(moduleUrl);
     }
+    if (command) window.requestVisionSearch(command, emulator);
 }
 
 function parseInput(text) {
@@ -1673,6 +1692,7 @@ function applyLanguage(lang) {
     document.documentElement.dataset.lang = lang;
     document.documentElement.lang = lang;
     state.lang = lang;
+    if (state.emulators.length) populateEmulators();
     setSeedState(state.seedStatus.text, state.seedStatus.count);
     localStorage.setItem("dq9Lang", lang);
     renderSeedMemos(state.memoList);
@@ -1776,8 +1796,9 @@ window.requestVisionSearch = (command, target) => {
         state.visionSearch = {time, command: "", done: false};
     }
     const battle = state.visionSearch;
-    if (battle.done || battle.command === command) return;
+    if (battle.command === command) return;
     battle.command = command;
+    if (battle.done) return;
     // The disabled button ignores clicks. Keep only the newest recognition.
     if (state.running) state.pendingSearch = {rawInput: command, battle};
     else ui.runButton.click();
@@ -1846,7 +1867,8 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
     const battle = state.visionSearch?.command === rawInput ? state.visionSearch : null;
     const branch = state.active.branch;
     clearOutputs();
-    state.running = true;
+    state.searchController = new AbortController();
+    const {signal} = state.searchController;
     ui.runButton.disabled = true;
     updatePhaseOptions();
     updateAutoTimerButtons();
@@ -1860,22 +1882,21 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
 
     const moduleUrl = new URL(state.active.module, window.location.href).toString();
     const clients = [];
+    signal.addEventListener("abort", () => clients.forEach(client => client.terminate()));
     try {
         const urls = [moduleUrl];
-        if (branch === "burudoga_v9_new_arugo") {
+        if (state.searchAllVariants) {
             // Prepare all published loadouts in each worker, selected build first.
             for (const emulator of state.emulators) {
                 if (emulator.branch !== branch) continue;
                 const url = new URL(emulator.module, window.location.href).href;
                 if (!urls.includes(url)) urls.push(url);
             }
-        } else if (["zilyadama_new_arugo", "nusisama1_v2_new_arugo", "gilyumei2_new_arugo"].includes(branch)) {
-            const other = state.emulators.find(e => e.branch === branch && e.module !== state.active.module);
-            if (other) urls.push(new URL(other.module, window.location.href).href);
         }
-        const payloads = await Promise.all(urls.map(ensureModulePayload));
+        const payloads = await Promise.all(urls.map(url => ensureModulePayload(url, signal)));
         const payload = payloads[0];
-        await ensureWorkerScript();
+        await ensureWorkerScript(signal);
+        signal.throwIfAborted();
         for (let i = 0; i < ranges.length; i++) clients.push(createWorkerClient("worker.js"));
 
         const prepResults = await Promise.all(
@@ -1980,12 +2001,13 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
         appendLog("dump table ready");
         searchClient.terminate();
     } catch (err) {
+        if (signal.aborted) return;
         console.error("run failed:", err);
         appendLog(err ? String(err) : "run failed");
         setSeedState("error");
     } finally {
         clients.forEach((client) => client.terminate());
-        state.running = false;
+        state.searchController = null;
         ui.runButton.disabled = false;
         updatePhaseOptions();
         updateAutoTimerButtons();
@@ -2102,7 +2124,12 @@ function applyVisionBattleFormatText(formatText, options = {}) {
 window.applyVisionBattleFormat = applyVisionBattleFormatText;
 
 ui.emulatorSelect.addEventListener("change", (event) => {
-    setActiveEmulator(Number(event.target.value));
+    const value = event.target.value;
+    if (value.startsWith("auto:")) {
+        selectEmulatorByLabel(value);
+    } else {
+        setActiveEmulator(Number(value), {manual: true});
+    }
 });
 
 ui.phaseMode.addEventListener("change", () => {
