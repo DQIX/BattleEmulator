@@ -197,7 +197,7 @@ const VisionNew = (() => {
         }
         return null;
     }
-    function sceneForEntrance(lines, selected, pixels, channels, dict) {
+    function sceneForEntrance(lines, selected, pixels, channels, dict, layout) {
         // Only the scripted opening encounter uses this party and enemy order.
         if (lines.includes('スライムがあらわれた！') && lines.includes('ズッキーニャがあらわれた！')) {
             return battleThresholds.slime;
@@ -208,8 +208,8 @@ const VisionNew = (() => {
         }
         const joined = lines.join('');
         const name = entranceNames.find(n => lines.includes(n+'があらわれた！') || joined === n+'があらわれた！')
-            || (pixels && (entranceName(dict, sample(pixels,channels,1))
-                || entranceName(dict, sample(pixels,channels,0))));
+            || (pixels && (entranceName(dict, sample(pixels,channels,1,{layout}))
+                || entranceName(dict, sample(pixels,channels,0,{layout}))));
         if (!name) return null;
         const matches = Object.values(battleThresholds).filter(([n])=>n===name);
         if (matches.length<2) return matches[0];
@@ -231,15 +231,16 @@ const VisionNew = (() => {
     }
     function grid(pixels, channels, rect, xStart, yStart, w, h, opts) {
         const bits = new Uint8Array(w*h);
-        const x0 = xStart*pitch - rect.x + (opts.dx ?? -0.25);
-        const y0 = yStart*pitch - rect.y + (opts.dy || 0);
+        const {step=pitch, dx=0, dy=0} = opts.layout ?? {};
+        const x0 = xStart*step - rect.x + dx + (opts.dx ?? -0.25);
+        const y0 = yStart*step - rect.y + dy + (opts.dy || 0);
         const min = opts.light ?? 180;
         const maxS = opts.sat ?? 0.46;
         for (let y = 0; y < h; y++) {
-            const sy = Math.floor(y0 + (y+.5)*pitch - .5);
+            const sy = Math.floor(y0 + (y+.5)*step - .5);
             if (sy<0 || sy+1>=rect.h) continue;
             for (let x = 0; x < w; x++) {
-                const sx = Math.floor(x0 + (x+.5)*pitch - .5);
+                const sx = Math.floor(x0 + (x+.5)*step - .5);
                 if (sx<0 || sx+1>=rect.w) continue;
                 const i = (sy*rect.w+sx)*channels;
                 const k = i + rect.w*channels;
@@ -295,12 +296,13 @@ const VisionNew = (() => {
         const gray = new Float32Array(w*h);
         const chroma = filters && new Float32Array(w*h), slope = filters && new Float32Array(w*h);
         const means = !filters && new Float32Array(w), hist = !filters && new Uint16Array(256);
-        const x0 = 22*pitch - crop.x + (opts.dx ?? -.25);
-        const y0 = (154+18*row)*pitch - crop.y + (opts.dy ?? 0);
+        const {step=pitch, dx=0, dy=0} = opts.layout ?? {};
+        const x0 = 22*step - crop.x + dx + (opts.dx ?? -.25);
+        const y0 = (154+18*row)*step - crop.y + dy + (opts.dy ?? 0);
         for (let y=0; y<h; y++) {
-            const sy = Math.floor(y0 + (y+.5)*pitch - .5);
+            const sy = Math.floor(y0 + (y+.5)*step - .5);
             for (let x=0; x<w; x++) {
-                const sx = Math.floor(x0 + (x+.5)*pitch - .5);
+                const sx = Math.floor(x0 + (x+.5)*step - .5);
                 const i = (sy*crop.w+sx)*channels, k = i+crop.w*channels;
                 const r = pixels[i]+pixels[i+channels]+pixels[k]+pixels[k+channels];
                 const g = pixels[i+1]+pixels[i+channels+1]+pixels[k+1]+pixels[k+channels+1];
@@ -388,9 +390,9 @@ const VisionNew = (() => {
         8:'222223221212221212322223000000000000',
         9:'132322312132312113132230000000000000'
     });
-    function readHeal(pixels, channels) {
+    function readHeal(pixels, channels, layout) {
         if (pixels.length !== healCrop.w*healCrop.h*channels) throw Error('回復量の入力サイズが不正です');
-        const light = grid(pixels,channels,healCrop,118,22,20,16,{light:135,sat:1});
+        const light = grid(pixels,channels,healCrop,118,22,20,16,{light:135,sat:1,layout});
         const glyph = new Uint16Array(12);
         let best = null;
         for (const y of [2,1]) {
@@ -1411,6 +1413,90 @@ const VisionNew = (() => {
         return text.replace(/□/g, (_,pos) => votes.get(pos) ?? '□');
     }
 
+    // OBS can move the screen a few pixels or scale it slightly. Strong edges
+    // of the white strokes repeat on the DS dot grid. Their phase locates the
+    // grid modulo one dot; the font below disambiguates whole-dot shifts.
+    function edgePhase(edges, origin, step) {
+        const omega = 2*Math.PI/step;
+        let re=0, im=0, total=0;
+        for (let i=0; i<edges.length; i++) {
+            if (!edges[i]) continue;
+            const angle = (origin+i)*omega;
+            re += edges[i]*Math.cos(angle);
+            im += edges[i]*Math.sin(angle);
+            total += edges[i];
+        }
+        return {step, shift:Math.atan2(im,re)/omega, strength:total ? Math.hypot(re,im)/total : 0};
+    }
+    // Keep both 2x2 samples and the half-pixel retry inside the fixed crop.
+    function fitsCrop(step, dy) {
+        return 154.5*step+dy>=crop.y+1 && 184.5*step+dy<crop.y+crop.h-.5;
+    }
+    function estimateLayout(pixels, channels, dict, scene, dim) {
+        const xs = new Float32Array(crop.w), ys = new Float32Array(crop.h);
+        const stride = crop.w*channels;
+        let energy = 0;
+        for (let y=1; y<crop.h; y++) {
+            for (let x=1,i=y*stride+channels+1; x<crop.w; x++,i+=channels) {
+                const v=pixels[i], left=pixels[i-channels], above=pixels[i-stride];
+                if (Math.max(v,left,above)<140) continue;
+                xs[x] += Math.max(0,Math.abs(v-left)-24);
+                ys[y] += Math.max(0,Math.abs(v-above)-24);
+            }
+            energy += ys[y];
+        }
+        if (energy<6000) return null;
+        const normal = edgePhase(xs,crop.x,pitch);
+        if (!normal.strength) return null;
+        let best = normal;
+        for (let w=944; w<=976; w++) {
+            const fit = edgePhase(xs,crop.x,w/256);
+            if (fit.strength>best.strength) best=fit;
+        }
+        // Compression weakens horizontal periodicity. Prefer the calibrated
+        // 960px pitch in that case, but still allow camera translation.
+        const {step,shift} = best.strength>.35 ? best : normal;
+        const vertical = edgePhase(ys,crop.y,step);
+        if (vertical.strength<.15) return null;
+        let winner = null, high = 0;
+        for (let n=-5; n<=5; n++) {
+            const dy = vertical.shift+n*step;
+            if (!fitsCrop(step,Math.round(dy))) continue;
+            // Start two dots early so a left shift cannot clip the first glyph.
+            const layout = {step,dx:shift-2*step,dy:Math.round(dy)};
+            for (const row of [0,1]) {
+                const cols = sample(pixels,channels,row,{scene,dim,layout});
+                const {glyphs} = decode(dict,cols,{confidence:.8});
+                if (glyphs.length<3 || glyphs[0].x>4) continue;
+                const score = glyphs.reduce((s,g)=>s+g.iou,0);
+                if (score>high) {
+                    high = score;
+                    winner = {dx:Math.round(shift+(glyphs[0].x-2)*step),dy};
+                }
+            }
+        }
+        if (!winner) return null;
+        // Check neighbouring scale estimates around the centre of the text
+        // band. OBS resampling sometimes spreads the peak over multiple widths.
+        let result = null;
+        for (const dw of [0,-1,1,-2,2]) {
+            const delta = dw/256, adjusted = step+delta;
+            const dx = Math.round(winner.dx-128*delta), dy = Math.floor(winner.dy-169*delta);
+            if (!fitsCrop(adjusted,dy)) continue;
+            const layout = {step:adjusted,dx,dy};
+            const rows = [0,1].map(row=>decode(dict,sample(pixels,channels,row,{scene,dim,layout}),{}));
+            const score = glyphQuality(rows);
+            if (!result || score>result.score) result = {layout,score};
+        }
+        return result;
+    }
+    function glyphQuality(rows) {
+        // Prefer clean glyphs over a larger number of marginal guesses.
+        let score = 0;
+        for (const row of rows) for (const g of row.glyphs) score += g.iou**4;
+        return score;
+    }
+
     // readRows accepts GlyphLab rows and a video timestamp in seconds. Return
     // inputs for handlePendingDamages / acceptCandidate; never write history here.
     function createReader(mode, _unused, getBattleState, branch, selectBattle) {
@@ -1418,14 +1504,15 @@ const VisionNew = (() => {
         if (!profile && !selectBattle && mode !== 'bilyouma') throw Error('Unknown OCR profile: ' + mode);
         const dict = new BattleSet(battle);
         const selected = sceneForBranch(branch ?? mode);
-        let scene, dim, pendingScene, entranceSince, lastEntranceAt, recognize, brighter, shifted;
+        let scene, dim, pendingScene, entranceSince, lastEntranceAt, recognize, brighter, shifted, layout;
         function useScene(next, dark=false) {
             scene = next;
             dim = dark;
             const bossName = mode === 'bilyouma' ? '病魔パンデルム' : profile?.bossName;
-            recognize = recognizer(dict, {bossName, scene, dim});
-            brighter = recognizer(dict, {bossName, scene, dim, light:195});
-            shifted = recognizer(dict, {bossName, scene, dim, dy:-.5});
+            const options = {bossName, scene, dim, layout};
+            recognize = recognizer(dict, options);
+            brighter = recognizer(dict, {...options, light:195});
+            shifted = recognizer(dict, {...options, dy:-.5});
         }
         let registry, numeric, previous, lastTime, shown, candidate, matches, text, lastAction, lastActionAt, defeated;
         let phrases, lastRaw, healing;
@@ -1455,6 +1542,7 @@ const VisionNew = (() => {
             else if (mode === 'bilyouma') bilyouma({...registry, guard});
         }
         function reset() {
+            layout = null;
             useScene(selectBattle && scene ? scene : selected);
             pendingScene = null;
             lastEntranceAt = -Infinity;
@@ -1466,7 +1554,7 @@ const VisionNew = (() => {
             const lines = rows.map(row => row.text.replace(/\s+/g,''));
             let entrance = null;
             if (time > lastTime) {
-                const next = sceneForEntrance(lines,selected,pixels,channels,dict);
+                const next = sceneForEntrance(lines,selected,pixels,channels,dict,layout);
                 // Both forms of Ganasadai start on the same dark floor. Wait for
                 // the fade-in before choosing the form, then latch the whole message.
                 if (!next || next[0] !== pendingScene?.[0] || time-lastTime > .35) entranceSince = time;
@@ -1542,12 +1630,25 @@ const VisionNew = (() => {
             // Hysteresis: a few levels of video noise must not flip presets.
             const margin = lastTime===-Infinity ? 0 : 5;
             if (scene && (dim ? level>=scene[1]+margin : level<scene[1]-margin)) useScene(scene,!dim);
-            const rows = recognize(pixels,channels);
+            let rows = recognize(pixels,channels);
+            // Keep a good fit across messages. Only a clear improvement in raw
+            // glyphs may move the grid; never feed trials to the event trackers.
+            const current = glyphQuality(rows);
+            if (!layout || current<2 || rows.some(r=>r.text.includes('□'))) {
+                const next = estimateLayout(pixels,channels,dict,scene,dim);
+                if (next && next.score>current+.5) {
+                    layout = next.layout;
+                    useScene(scene,dim);
+                    rows = recognize(pixels,channels);
+                } else if (!layout && current>=3) {
+                    layout = {step:pitch,dx:0,dy:0};
+                }
+            }
             // The escape dialog starts above the crop. Its second line sits at
             // DS y=166, between the normal rows (154, 172). Read just the
             // complete failure phrase, not a partial にげ or a menu option.
             if (profile && !defeated && rows.every(r => r.glyphs.length < 2 && !r.damage)) {
-                const cols = sample(pixels,channels,0,{scene,dim,dy:12*pitch});
+                const cols = sample(pixels,channels,0,{scene,dim,layout,dy:12*(layout?.step ?? pitch)});
                 const dialog = decode(dict,cols.subarray(35,35+12*failedFlee.length),{});
                 if (dialog.text === failedFlee) rows.push(dialog);
             }
@@ -1566,7 +1667,7 @@ const VisionNew = (() => {
             const result = readRows(rows.filter(r=>r.glyphs.length>=2 || r.damage),time,undefined,pixels,channels,level);
             let amount = null;
             if (healPixels?.length && !result.candidate && !result.entrance) {
-                if (result.text.includes('キズがかいふく')) amount = readHeal(healPixels,channels);
+                if (result.text.includes('キズがかいふく')) amount = readHeal(healPixels,channels,layout);
                 else if (result.text.includes('なにもおこらなかった')) amount = {value:0};
             }
             const confirmed = healing(amount ? [{damage:amount}] : [],time);

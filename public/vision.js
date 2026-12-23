@@ -1231,8 +1231,12 @@
                 return;
             }
             const targetInterval = 1000 / getScaledFpsTarget();
-            if (!state.lastFrameAt || now - state.lastFrameAt >= targetInterval) {
-                state.lastFrameAt = now;
+            // Retain fractional frame time (e.g. 12 checks/s on a 30fps camera).
+            // Re-anchor after a stall instead of trying to process missed frames.
+            const elapsed = now - state.lastFrameAt;
+            if (!state.lastFrameAt || elapsed + 1 >= targetInterval) {
+                state.lastFrameAt = !state.lastFrameAt || elapsed >= 2*targetInterval
+                    ? now : state.lastFrameAt + targetInterval;
                 try {
                     drawProcessingFrame(ui.video);
                     const healing = state.pendingDamage1Enabled && getActionDefinition(state.history.at(-1)?.actionId)?.damage === 'heal';
