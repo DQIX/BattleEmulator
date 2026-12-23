@@ -1317,6 +1317,7 @@ window.battleAutoTimer = Object.freeze({
             || captureTime < 0 || captureTime > performance.now()) {
             return false;
         }
+        setOffsetSeconds(0);
         startManualAutoTimer(captureTime);
         return true;
     },
