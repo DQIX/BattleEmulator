@@ -1,5 +1,5 @@
 #include "ReokonnSearch.h"
-#if defined(reo_lv6)
+#if defined(reo_lv6) || defined(reo_lv7)
 #include <algorithm>
 #include <chrono>
 #include <utility>
@@ -8,6 +8,7 @@
 namespace {
 using B = BattleEmulator;
 using Clock = std::chrono::steady_clock;
+constexpr int MaxHit = B::EquippedATK * 105 / 100;
 constexpr int BareDefence = B::DEFENCE | B::ACTION_BARE_HANDS;
 constexpr int Commands[] = {B::ATTACK_ALLY, B::DRAGON_SLASH, B::HEAL,
     B::MEDICINAL_HERBS, B::DEFENCE, BareDefence, B::FLEE_ALLY};
@@ -126,8 +127,7 @@ struct Search {
                         continue;
                     }
                     // Only a first-strike kill can omit the second event.
-                    // At 42 ATK the largest critical is floor(42 * 1.05).
-                    if (result.victory && enemy > 44 * ((result.replay.position - s.resultPosition + 1) / 2)) continue;
+                    if (result.victory && enemy > MaxHit * ((result.replay.position - s.resultPosition + 1) / 2)) continue;
                     // Both attacks re-equip. Charge that future swap only
                     // for pruning, never in the verified victory rank.
                     Label n{enemy, p.hp, p.mp / 2, p.medicinal_herbs_count,
@@ -177,7 +177,11 @@ struct Search {
 };
 } // namespace
 
+#if defined(reo_lv7)
+const char *ReokonnSearch::VariantName(int) { return "lv7-pareto"; }
+#else
 const char *ReokonnSearch::VariantName(int) { return "lv6-pareto"; }
+#endif
 int ReokonnSearch::VariantCount() { return 1; }
 ReokonnResult ReokonnSearch::Run(const Player initial[2], uint64_t seed,
         const int32_t prefix[350], int prefixLength, int budgetMs, int, int maxTotalTurns) {
@@ -206,7 +210,8 @@ ReokonnResult ReokonnSearch::Run(const Player initial[2], uint64_t seed,
     }
     for (int i = 0; i < r.replay.position; ++i) {
         const int id = r.replay.actions[i] & B::ACTION_ID_MASK;
-        if ((id == B::ATTACK_ALLY || id == B::DRAGON_SLASH) && r.replay.damages[i] > 10)
+        constexpr int maxNormal = B::EquippedATK == 44 ? 11 : 10;
+        if ((id == B::ATTACK_ALLY || id == B::DRAGON_SLASH) && r.replay.damages[i] > maxNormal)
             ++r.criticalHits;
     }
     r.elapsedMs = search.elapsed();

@@ -32,6 +32,7 @@ declare -A BRANCH_VARIANTS
 BRANCH_VARIANTS[reokonn_lv8_new_arugo]="
 reokonn_v6:-Dkbattle_v2_Normal=1 -DMULTITHREADING=1
 reo_lv6:-Dreo_lv6=1 -DMULTITHREADING=1
+reo_lv7:-Dreo_lv7=1 -DMULTITHREADING=1
 "
 
 #BRANCH_VARIANTS[webassembly]="

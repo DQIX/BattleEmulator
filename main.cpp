@@ -826,7 +826,7 @@ int main(int argc, char *argv[]) {
 
     uint64_t seed = 0x0d2039a2;;
 
-#if defined(reo_lv6)
+#if defined(reo_lv6) || defined(reo_lv7)
     int actions[350] = {BattleEmulator::HEAL, -1};
 #else
     int actions[350] = {BattleEmulator::ATTACK_ALLY, -1,};

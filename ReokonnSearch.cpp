@@ -9,7 +9,7 @@
 namespace {
 using Clock = std::chrono::steady_clock;
 using B = BattleEmulator;
-#if !defined(reo_lv6)
+#if !defined(reo_lv6) && !defined(reo_lv7)
 constexpr uint32_t NoPath = UINT32_MAX;
 constexpr int BareDefence = B::DEFENCE | B::ACTION_BARE_HANDS;
 constexpr int Actions[] = {
@@ -28,7 +28,7 @@ auto fields(const Player &p) {
         p.acrobaticStar, p.acrobaticStarTurn, p.medicinal_herbs_count);
 }
 
-#if !defined(reo_lv6)
+#if !defined(reo_lv6) && !defined(reo_lv7)
 // At 57 ATK vs 50 DEF, non-critical physical hits are 14..18,
 // critical slashes are >= 21. Crack does at most 17 without a critical.
 int criticals(const BattleResult &log) {
@@ -298,7 +298,7 @@ bool ReokonnSearch::Legal(const Player &p, int a) {
         a ^= B::ACTION_BARE_HANDS;
         if (a != B::DEFENCE && a != B::FLEE_ALLY && a != B::HEAL && a != B::MEDICINAL_HERBS) return false;
     }
-#if defined(reo_lv6)
+#if defined(reo_lv6) || defined(reo_lv7)
     if (a == B::CRACK_ALLY || (a == B::DRAGON_SLASH && !AllowDragonSlash)) return false;
 #endif
     switch (a) {
@@ -332,7 +332,7 @@ bool ReokonnSearch::Replay(const Player initial[2], uint64_t seed,
         state.equipmentChanges += (log.actions[i] & B::ACTION_EQUIPMENT_CHANGED) != 0;
     return state.players[0].mp >= 0 && state.players[0].medicinal_herbs_count >= 0;
 }
-#if !defined(reo_lv6)
+#if !defined(reo_lv6) && !defined(reo_lv7)
 const char *ReokonnSearch::VariantName(int) { return "rng-frontier"; }
 int ReokonnSearch::VariantCount() { return 1; }
 ReokonnResult ReokonnSearch::Run(const Player initial[2], uint64_t seed,

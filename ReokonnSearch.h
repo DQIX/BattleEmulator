@@ -36,7 +36,7 @@ struct ReokonnResult {
 
 class ReokonnSearch {
 public:
-#if defined(reo_lv6)
+#if defined(reo_lv6) || defined(reo_lv7)
     static constexpr bool AllowDragonSlash = true;
 #endif
     static constexpr int DefaultVariant = 0;
