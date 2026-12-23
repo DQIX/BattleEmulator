@@ -60,6 +60,10 @@ target_compile_definitions(burudoga_no_lv3 PRIVATE lv3_no=1)
 add_executable(burudoga_lv1_tate ${SOURCES})
 target_compile_definitions(burudoga_lv1_tate PRIVATE lv1_tate=1)
 
+add_executable(burudoga_lv2_tate ${SOURCES})
+target_compile_definitions(burudoga_lv2_tate PRIVATE lv2_tate=1)
+
+
 string(TIMESTAMP BUILD_DATE "%Y-%m-%d" UTC)
 string(TIMESTAMP BUILD_TIME "%H:%M:%S" UTC)
 add_definitions(-DBUILD_DATE="${BUILD_DATE}" -DBUILD_TIME="${BUILD_TIME}")

@@ -22,7 +22,22 @@
 
 int startturn = -1;
 
-#if defined(lv1_tate)
+#if defined(lv2_tate)
+
+const Player copiedPlayers[2] = {
+	// プレイヤー1
+	{
+		28, 28, BattleEmulator::BARUBOROSU_EQUIPPED_ATK, 20, 11, 0, 0, 0
+	},
+
+	// プレイヤー2
+	{
+		93, 93, 30, 22, 11, 0, 18, 18
+	}
+};
+
+
+#elif  defined(lv1_tate)
 
 
 const Player copiedPlayers[2] = {
@@ -195,7 +210,7 @@ std::string dumpTable(const BattleResult &result, const int32_t gene[350], int P
 			// ターンの初期化
 			currentTurn = turn;
 			equipment = (special != 0 && special != -1
-			             && (special & BattleEmulator::ACTION_BARE_HANDS) != 0) ? "off" : "on";
+			             && (special & BattleEmulator::ACTION_BARE_HANDS) != 0) ? "off" : "";
 			eAction[0] = "";
 			eAction[1] = "";
 			aAction = "";
@@ -816,11 +831,10 @@ int main(int argc, char *argv[]) {
 #endif
 
 #ifdef DEBUG3
-	uint64_t time1 = 0x04686f09;
+	uint64_t time1 = 0x048ec3ef;
 
 	auto counter = 0;
 	int actions[350] = {0};
-	// actions[counter++] = BattleEmulator::HEAL;
 	actions[counter] = -1;
 
 	std::stringstream ss;
