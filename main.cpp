@@ -27,7 +27,7 @@ int startturn = -1;
 const Player copiedPlayers[2] = {
 	// プレイヤー1
 	{
-		28, 28, BattleEmulator::BARUBOROSU_EQUIPPED_ATK, 20, 11, 0, 0, 0
+		28, 28, BattleEmulator::BARUBOROSU_EQUIPPED_ATK, 20, 12, 0, 0, 0
 	},
 
 	// プレイヤー2
