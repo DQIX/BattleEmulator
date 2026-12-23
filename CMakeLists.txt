@@ -50,7 +50,9 @@ set(SOURCES
         BattleResult.h
 )
 
-# Inventory overrides apply to both individual builds and the complete matrix.
+option(BURUDOGA_ALL_MODES "Burudoga: generate all 24 equipment targets instead of manual presets" OFF)
+
+# Explicit inventory overrides take precedence over the presets.
 option(no_seisui "Burudoga: disallow holy water" OFF)
 if(no_seisui)
     add_compile_definitions(no_seisui=1)
@@ -77,8 +79,7 @@ endforeach()
 if(selected_flags)
     add_executable(burudoga ${SOURCES})
     target_compile_definitions(burudoga PRIVATE ${selected_flags})
-else()
-    # Keep native and WebAssembly presets on the same equipment matrix.
+elseif(BURUDOGA_ALL_MODES)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS BurudogaModes.txt)
     file(STRINGS BurudogaModes.txt modes REGEX "^lv")
     foreach(mode IN LISTS modes)
@@ -88,6 +89,28 @@ else()
         add_executable(burudoga_${suffix} ${SOURCES})
         target_compile_definitions(burudoga_${suffix} PRIVATE ${flags})
     endforeach()
+else()
+    # 本番：Lv2・兵士の剣・盾あり・聖水1個・薬草3個
+    add_executable(burudoga_lv2_tate_soldier ${SOURCES})
+    target_compile_definitions(burudoga_lv2_tate_soldier PRIVATE lv2=1 heisi=1 tate=1)
+    if(yakusou STREQUAL "")
+        target_compile_definitions(burudoga_lv2_tate_soldier PRIVATE yakusou=3)
+    endif()
+
+    add_executable(burudoga_no ${SOURCES})
+    target_compile_definitions(burudoga_no PRIVATE no_tate=1)
+
+    add_executable(burudoga_tate ${SOURCES})
+    target_compile_definitions(burudoga_tate PRIVATE tate=1)
+
+    add_executable(burudoga_no_lv3 ${SOURCES})
+    target_compile_definitions(burudoga_no_lv3 PRIVATE lv3_no=1)
+
+    add_executable(burudoga_lv1_tate ${SOURCES})
+    target_compile_definitions(burudoga_lv1_tate PRIVATE lv1_tate=1)
+
+    add_executable(burudoga_lv2_tate ${SOURCES})
+    target_compile_definitions(burudoga_lv2_tate PRIVATE lv2_tate=1)
 endif()
 
 
