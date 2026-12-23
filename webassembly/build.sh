@@ -3,11 +3,17 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTPUT_DIR="${OUTPUT_DIR:-${ROOT}/public}"
-BRANCH_NAME="${BRANCH_NAME:-local}"
+BRANCH_NAME="${BRANCH_NAME:-burudoga_v9_new_arugo}"
+ALL_MODES=0
+HERB_FLAG=""
 INVENTORY_FLAGS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --all-modes)
+      ALL_MODES=1
+      shift
+      ;;
     --branch)
       BRANCH_NAME="$2"
       shift 2
@@ -30,7 +36,7 @@ while [[ $# -gt 0 ]]; do
         echo 'yakusou must be an integer from 0 to 349' >&2
         exit 1
       fi
-      INVENTORY_FLAGS+=("$1")
+      HERB_FLAG="$1"
       shift
       ;;
     *)
@@ -49,7 +55,19 @@ declare -A BRANCH_VARIANTS
 
 while read -r level weapon shield native web; do
   [[ "$level" == lv* ]] || continue
-  BRANCH_VARIANTS[burudoga_v9_new_arugo]+="burudoga_${web}: -D${level}=1 -D${weapon}=1 -D${shield}=1"$'\n'
+  herbs="$HERB_FLAG"
+  # Publish the Lv2 sword/shield route alongside the existing Lv4 builds.
+  # --all-modes retains the full CMake matrix and its original inventories.
+  if [[ "$ALL_MODES" == 0 && "$level" != lv4 ]]; then
+    [[ "$level" == lv2 && "$weapon" == heisi && "$shield" == tate ]] || continue
+    herbs="${HERB_FLAG:--Dyakusou=3}"
+  fi
+  flags="-D${level}=1 -D${weapon}=1 -D${shield}=1 ${herbs}"
+  BRANCH_VARIANTS[burudoga_v9_new_arugo]+="burudoga_${web}: ${flags}"$'\n'
+  # An explicit water override already selects a single inventory for all builds.
+  if [[ "$ALL_MODES" == 0 && "$level" == lv2 && ${#INVENTORY_FLAGS[@]} == 0 ]]; then
+    BRANCH_VARIANTS[burudoga_v9_new_arugo]+="burudoga_${web}_no_seisui: ${flags} -Dno_seisui=1"$'\n'
+  fi
 done < "${ROOT}/BurudogaModes.txt"
 
 
