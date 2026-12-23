@@ -1270,7 +1270,9 @@ const VisionNew = (() => {
         // Confirm the action, not every character in the surrounding text.
         // A name alone also appears on damage lines; require an attack cue.
         actionFor(str) {
-            if (defendCue.test(str)) return 27;
+            // Only the ally defends here. The short あは row can disappear
+            // or misread as あぱ while the entire second line stays legible.
+            if (/^.{0,2}身をまもってい?る/.test(str)) return 27;
             if (str.includes('ガレキ')) return 150;
             if (str.includes('やくそう')) return 23;
             if (str.includes('ホイミ')) return 26;
@@ -1504,15 +1506,18 @@ const VisionNew = (() => {
         if (!profile && !selectBattle && mode !== 'bilyouma') throw Error('Unknown OCR profile: ' + mode);
         const dict = new BattleSet(battle);
         const selected = sceneForBranch(branch ?? mode);
-        let scene, dim, pendingScene, entranceSince, lastEntranceAt, recognize, brighter, shifted, layout;
+        let scene, dim, pendingScene, entranceSince, lastEntranceAt, recognize, damageRetries, layout;
         function useScene(next, dark=false) {
             scene = next;
             dim = dark;
             const bossName = mode === 'bilyouma' ? '病魔パンデルム' : profile?.bossName;
             const options = {bossName, scene, dim, layout};
             recognize = recognizer(dict, options);
-            brighter = recognizer(dict, {...options, light:195});
-            shifted = recognizer(dict, {...options, dy:-.5});
+            damageRetries = [recognizer(dict, {...options, light:195}), recognizer(dict, {...options, dy:-.5})];
+            // The lit floor can hide the hit preceding Defend on a scaled capture.
+            if (scene === battleThresholds.burudoga && !dim) {
+                damageRetries.push(recognizer(dict, {...options, dy:.5}));
+            }
         }
         let registry, numeric, previous, lastTime, shown, candidate, matches, text, lastAction, lastActionAt, defeated;
         let phrases, lastRaw, healing;
@@ -1577,6 +1582,8 @@ const VisionNew = (() => {
             const raw = lines.join('');
             const adjacent = time > lastTime && time-lastTime <= .35;
             text = profile ? completeText(raw, phrases, adjacent ? lastRaw : '') : raw;
+            // Normalize the false handakuten for every battle before matching and display.
+            text = text.replaceAll('あぱ', 'あは');
             if (time !== lastTime) lastRaw = raw;
             // A failed pixel check is not permission to guess from 病魔 alone.
             if (mode === 'bilyouma' && text.includes('病魔') && !text.includes('病魔パンデルム')) text = '';
@@ -1654,10 +1661,10 @@ const VisionNew = (() => {
             }
             // Bright backgrounds can obscure the suffix. Retry the pixel check,
             // never substitute digits parsed from the recognized string.
-            if (brighter && !rows.some(r => r.damage) && rows.some(r => /[０-９][の□].*ダ/.test(r.text))) {
+            if (!rows.some(r => r.damage) && rows.some(r => /[０-９][の□].*ダ/.test(r.text))) {
                 // A half-pixel phase shift recovers strokes near the sampling
                 // boundary on bright floors. Still require the suffix and two frames.
-                for (const retry of [brighter, shifted]) {
+                for (const retry of damageRetries) {
                     const alternate = retry(pixels,channels);
                     if (!alternate.some(row => row.damage)) continue;
                     rows.forEach((row,i) => { row.damage = alternate[i].damage; });
