@@ -45,7 +45,7 @@ const ui = {
 const MULTI_VARIANT_BRANCHES = new Set([
     "burudoga_v9_new_arugo", "zilyadama_new_arugo", "nusisama1_v2_new_arugo", "gilyumei2_new_arugo"
 ]);
-const DEFAULT_OFFSET_SECONDS = 15;
+const DEFAULT_OFFSET_SECONDS = 0.9;
 const OFFSET_STORAGE_KEY = "dq9OffsetSeconds";
 const DEFAULT_SEARCH_RANGE_SECONDS = 6;
 const SEARCH_RANGE_STORAGE_KEY = "dq9SearchRangeSeconds";
