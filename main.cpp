@@ -813,7 +813,11 @@ int main(int argc, char *argv[]) {
 
     uint64_t seed = 0x03005d95;;
 
+#if defined(reo_lv6)
+    int actions[350] = {BattleEmulator::DEFENCE, BattleEmulator::HEAL, -1};
+#else
     int actions[350] = {BattleEmulator::ATTACK_ALLY, -1,};
+#endif
     std::stringstream ss;
     SearchRequest(BasePlayers, seed, actions, ss);
     std::cout << ss.str() << std::endl;

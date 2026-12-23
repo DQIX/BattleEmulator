@@ -26,8 +26,13 @@ public:
     static constexpr int ACTION_ID_MASK = 0xffff;
     static constexpr int ACTION_BARE_HANDS = 1 << 16;
     static constexpr int ACTION_EQUIPMENT_CHANGED = 1 << 17;
+#if defined(reo_lv6)
+    static constexpr int EquippedATK = 42;
+    static constexpr int BareHandsATK = 23;
+#else
     static constexpr int EquippedATK = 57;
     static constexpr int BareHandsATK = 28;
+#endif
 
     //2A
     static constexpr int ATTACK_ENEMY = 1;

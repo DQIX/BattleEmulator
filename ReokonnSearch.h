@@ -36,6 +36,9 @@ struct ReokonnResult {
 
 class ReokonnSearch {
 public:
+#if defined(reo_lv6)
+    static constexpr bool AllowDragonSlash = true;
+#endif
     static constexpr int DefaultVariant = 0;
     static constexpr int DefaultBudgetMs = 1500;
     // Replay the immutable prefix first; only the subsequent suffix is searched.

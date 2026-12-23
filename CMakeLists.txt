@@ -67,7 +67,7 @@ set(SOURCES
 add_executable(kbattle_v2 ${SOURCES})
 target_compile_definitions(kbattle_v2 PRIVATE MULTITHREADING kbattle_v2_Normal)
 
-add_executable(reo_lv6 ${SOURCES})
+add_executable(reo_lv6 ${SOURCES} ReokonnLv6Search.cpp)
 target_compile_definitions(reo_lv6 PRIVATE MULTITHREADING reo_lv6)
 
 string(TIMESTAMP BUILD_DATE "%Y-%m-%d" UTC)

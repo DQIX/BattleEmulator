@@ -31,6 +31,7 @@ declare -A BRANCH_VARIANTS
 
 BRANCH_VARIANTS[reokonn_lv8_new_arugo]="
 reokonn_v6:-Dkbattle_v2_Normal=1 -DMULTITHREADING=1
+reo_lv6:-Dreo_lv6=1 -DMULTITHREADING=1
 "
 
 #BRANCH_VARIANTS[webassembly]="
@@ -50,6 +51,7 @@ SRC_FILES=(
   debug.cpp
   ActionOptimizer.cpp
   ReokonnSearch.cpp
+  ReokonnLv6Search.cpp
   EnhancedCostCalculator.cpp
   EnhancedHashCalculator.cpp
   EnhancedHeapQueue.cpp
