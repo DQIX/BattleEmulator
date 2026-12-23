@@ -1862,7 +1862,14 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
     const clients = [];
     try {
         const urls = [moduleUrl];
-        if (["burudoga_v9_new_arugo", "zilyadama_new_arugo", "nusisama1_v2_new_arugo", "gilyumei2_new_arugo"].includes(branch)) {
+        if (branch === "burudoga_v9_new_arugo") {
+            // Prepare all published loadouts in each worker, selected build first.
+            for (const emulator of state.emulators) {
+                if (emulator.branch !== branch) continue;
+                const url = new URL(emulator.module, window.location.href).href;
+                if (!urls.includes(url)) urls.push(url);
+            }
+        } else if (["zilyadama_new_arugo", "nusisama1_v2_new_arugo", "gilyumei2_new_arugo"].includes(branch)) {
             const other = state.emulators.find(e => e.branch === branch && e.module !== state.active.module);
             if (other) urls.push(new URL(other.module, window.location.href).href);
         }
