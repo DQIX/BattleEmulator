@@ -14,7 +14,7 @@ namespace {
 	using Clock = std::chrono::steady_clock;
 	constexpr int kActionCapacity = 350;
 	constexpr uint64_t kTurnMask = 0xFFFFF000ULL;
-#if defined(lv1_tate)
+#if defined(lv1_tate) || defined(lv2_tate)
 	using Objective = std::array<int, 2>;
 	constexpr int kLookahead = 20;
 	constexpr int kHerbs = 7;
@@ -58,7 +58,7 @@ namespace {
 		int path = -1;
 		int32_t action = 0;
 		int next = -1;
-#if defined(lv1_tate)
+#if defined(lv1_tate) || defined(lv2_tate)
 		Supplies supplies;
 #endif
 	};
@@ -74,7 +74,7 @@ namespace {
 	}
 
 	bool dominates(const Node &a, const Node &b) {
-#if defined(lv1_tate)
+#if defined(lv1_tate) || defined(lv2_tate)
 		return a.allyHp >= b.allyHp && a.supplies.herbs >= b.supplies.herbs
 		       && a.supplies.water >= b.supplies.water
 		       && a.changes + (a.allyAtk != b.allyAtk) <= b.changes;
@@ -87,7 +87,7 @@ namespace {
 	}
 
 	struct Replay {
-#if defined(lv1_tate)
+#if defined(lv1_tate) || defined(lv2_tate)
 		Supplies supplies;
 #endif
 		Player players[2];
@@ -144,7 +144,7 @@ namespace {
 		BattleResult mainTrace_;
 		Objective best_{};
 		int firstCursor_ = 0;
-#if !defined(lv1_tate)
+#if !defined(lv1_tate) && !defined(lv2_tate)
 		std::vector<std::array<int, kLookahead + 1>> damage_;
 #endif
 		using Bucket = std::vector<Node>;
@@ -158,7 +158,7 @@ namespace {
 		}
 
 		Objective objective(const Node &node) const {
-#if defined(lv1_tate)
+#if defined(lv1_tate) || defined(lv2_tate)
 			return {node.records, node.changes};
 #else
 			// Only Heal consumes MP. Prefer at most two casts including the fixed prefix.
@@ -174,12 +174,12 @@ namespace {
 			exact_.trace.clear();
 			exact_.rngPosition = 1;
 			exact_.changes = 0;
-#if defined(lv1_tate)
+#if defined(lv1_tate) || defined(lv2_tate)
 			exact_.supplies = {};
 #endif
 			for (int i = 0; i < totalTurns; ++i) {
 				if (exact_.players[0].hp == 0 || exact_.players[1].hp == 0) return false;
-#if defined(lv1_tate)
+#if defined(lv1_tate) || defined(lv2_tate)
 				// After a default-attack marker Step ignores subsequent commands.
 				// Never accept a prefix that silently changes an action or equipment.
 				if (exact_.context.genePosition == -1) {
@@ -215,7 +215,7 @@ namespace {
 			node.allyAtk = exact_.players[0].atk;
 			node.records = exact_.trace.position;
 			node.changes = exact_.changes;
-#if defined(lv1_tate)
+#if defined(lv1_tate) || defined(lv2_tate)
 			node.supplies = exact_.supplies;
 #endif
 			return node;
@@ -242,7 +242,7 @@ namespace {
 
 		bool matches(const Node &candidate) const {
 			const Node actual = replayNode();
-#if defined(lv1_tate)
+#if defined(lv1_tate) || defined(lv2_tate)
 			if (actual.supplies.herbs != candidate.supplies.herbs
 			    || actual.supplies.water != candidate.supplies.water) return false;
 #endif
@@ -293,10 +293,10 @@ namespace {
 			return true;
 		}
 
-#if defined(lv1_tate)
+#if defined(lv1_tate) || defined(lv2_tate)
 		using B = BattleEmulator;
 		static constexpr int bare = B::ACTION_BARE_HANDS;
-		// Bare defence consumes one roll (2*9 - 17 = 1), equipped defence two.
+		// Bare defence consumes one roll (Lv1: 2*9-17=1, Lv2: 2*11-20=2), equipped defence two.
 		// Items and flee never read ATK, so defer any change to the next attack/defence.
 		static std::array<int, 7> choices(int held) {
 			return {B::ATTACK_ALLY, B::ATTACK_ALLY | bare, B::HOLY_WATER | held,
@@ -309,7 +309,11 @@ namespace {
 			return state & cameraUsed ? (state >> 8) & 15 : firstCamera;
 		}
 
+#if defined(lv2_tate)
+		static constexpr int maxHp = 28, enemyMax = 93;
+#else
 		static constexpr int maxHp = 23, enemyMax = 93;
+#endif
 		using Health = std::array<uint8_t, maxHp + 1>;
 		struct Limits {
 			Health byHerbs[kHerbs + 1];     // Unlimited turns
@@ -339,7 +343,7 @@ namespace {
 			const int hit = herb ? 0 : trace.damages[1 - first];
 			if (rage && !hit) return;
 			const auto propagate = [&](Health &dst, const Health &src) {
-				// Herbs always fill 23 HP. A lethal counterattack still allows
+				// Herbs always restore full HP. A lethal counterattack still allows
 				// an initiative kill, but no continuation (src[0] == 0).
 				for (int hp = first ? 1 : loss + 1; hp <= maxHp; ++hp) {
 					const int remaining = herb ? probe[0].hp : std::max(0, hp - loss);
@@ -480,7 +484,7 @@ namespace {
 					}
 					const int heldEquipment = parent.allyAtk == BattleEmulator::BARUBOROSU_BARE_HANDS_ATK
 						? BattleEmulator::ACTION_BARE_HANDS : 0;
-#if defined(lv1_tate)
+#if defined(lv1_tate) || defined(lv2_tate)
 					const auto actions = choices(heldEquipment);
 					const int count = fallbackAttack_ ? 1 : (result_.solved ? 3 : static_cast<int>(actions.size()));
 #else
@@ -506,7 +510,7 @@ namespace {
 						context.genePosition = fallbackAttack_ ? -1 : 0;
 						context.summary = &summary;
 						Node child = parent;
-#if defined(lv1_tate)
+#if defined(lv1_tate) || defined(lv2_tate)
 						if (!child.supplies.use(actions[i])) continue;
 #endif
 						BattleEmulator::StepAction(&child.rngPosition, fixedTurns_ + depth, actions[i],
@@ -534,7 +538,7 @@ namespace {
 
 		bool search(const Node &root) {
 			const int limit = kActionCapacity - 1 - fixedTurns_;
-#if defined(lv1_tate)
+#if defined(lv1_tate) || defined(lv2_tate)
 			if (!forecast(root)) return false;
 #else
 			forecast(root.rngPosition, limit);
