@@ -32,6 +32,7 @@ declare -A BRANCH_VARIANTS
 BRANCH_VARIANTS[burudoga_v9_new_arugo]="
 burudoga_v9_tate: -Dtate=1
 burudoga_v9_no_tate: -Dno_tate=1
+burudoga_lv1_tate: -Dlv1_tate=1
 "
 
 
