@@ -335,6 +335,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
                 (*position)++;//盾
                 (*position)++; //回避
                 baseDamage = FUN_021e8458_typeC<14, 14, 2>(position);
+                ProcessRage(position, baseDamage, players, preDefenderHp);
                 (*position)++;//0x021e54fc
             }
             break;

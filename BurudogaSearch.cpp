@@ -302,6 +302,10 @@ namespace {
 			return {B::ATTACK_ALLY, B::ATTACK_ALLY | bare, B::HOLY_WATER | held,
 				B::MEDICINAL_HERBS | held, B::DEFENCE, B::DEFENCE | bare, B::FLEE_ALLY | held};
 		}
+		static bool canTriggerRage(int action) {
+			const int id = action & B::ACTION_ID_MASK;
+			return id == B::ATTACK_ALLY || id == B::HOLY_WATER;
+		}
 		static constexpr uint64_t cameraUsed = 1ULL << 48;
 		// Free camera counts 0..4 (at 4 the next roll always resets it).
 		static constexpr int firstCamera = 5; // Holy Water before any attack
@@ -325,7 +329,6 @@ namespace {
 		// Relax the set of beatable enemy HP to [0, maximum]. Work backwards
 		// along the RNG stream; the open end of the window permits any win.
 		void project(const Node &root, int i, int cam, int action, bool rage, BattleResult &trace) {
-			const bool attack = (action & B::ACTION_ID_MASK) == B::ATTACK_ALLY;
 			const bool herb = action == B::MEDICINAL_HERBS;
 			const bool water = action == B::HOLY_WATER;
 			// Probe both sides of ProcessRage on local copies. No probe is a
@@ -350,7 +353,7 @@ namespace {
 					int cap = src[remaining] + hit;
 					// Restrict the predecessor to the probed side of the rage thresholds.
 					if (rage) cap = std::min(cap, (cap >= half ? half : quarter) - 1 + hit);
-					else if (attack) {
+					else if (canTriggerRage(action)) {
 						if (cap >= half && cap - hit < half) cap = half - 1;
 						if (cap >= quarter && cap - hit < quarter) cap = quarter - 1;
 					}
@@ -382,7 +385,7 @@ namespace {
 				for (int cam = 0; cam <= firstCamera; ++cam) {
 					for (int action : choices(0)) {
 						project(root, i, cam, action, false, trace);
-						if ((action & B::ACTION_ID_MASK) == B::ATTACK_ALLY) project(root, i, cam, action, true, trace);
+						if (canTriggerRage(action)) project(root, i, cam, action, true, trace);
 					}
 				}
 			}
