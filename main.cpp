@@ -496,6 +496,9 @@ namespace {
                 if (isMatchStrWithTrim(token, "ac")) {
                     builder.push(0, 'z'); // アクロバットスター
                     allyPresent = true;
+                } else if (isMatchStrWithTrim(token, "def")) {
+                    builder.push(0, 'f'); // 防御（'d' は特どくけしそう）
+                    allyPresent = true;
                 } else if (isMatchStrWithTrim(token, "x")) {
                     builder.push(0, 'x'); // Flee occupies an ally slot without a damage observation.
                     allyPresent = true;

@@ -21,6 +21,8 @@ void InputBuilder::push(int damage, const char prefix) {
 
     if (prefix == 'x' && damage == 0) {
         entry.candidates.push_back(BattleEmulator::FLEE_ALLY);
+    } else if (prefix == 'f' && damage == 0) {
+        entry.candidates.push_back(BattleEmulator::DEFENCE);
     } else if (prefix == 'z' && damage == 0) {
         entry.candidates.push_back(BattleEmulator::ACROBATIC_STAR);
     } else if (prefix == 'k') {
@@ -110,6 +112,7 @@ void InputBuilder::generateCombinations(size_t index, ResultStructure current, s
     // ダメージを伴わない味方行動。回避の 0 とは区別する。
     const auto &candidates = inputs[index].candidates;
     if (candidates.size() == 1 && (candidates.front() == BattleEmulator::FLEE_ALLY ||
+                                   candidates.front() == BattleEmulator::DEFENCE ||
                                    candidates.front() == BattleEmulator::ACROBATIC_STAR)) {
         current.Aactions[current.AactionsCounter++] = candidates.front();
         return generateCombinations(index + 1, current, results);

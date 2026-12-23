@@ -889,11 +889,11 @@ const VisionNew = (() => {
             78:n=>`i${n}`, 79:n=>n < 28 ? 'h0' : number(n), 80:n=>`s${n}`
         },
         yo2_lv5_algorithm_v4: {
-            1:number, 22:'y', 23:medicinalHerb, 24:'', 25:attack, 26:heal, 28:'r', 56:'ac', 59:dragonSlash, 61:crack,
+            1:number, 22:'y', 23:medicinalHerb, 24:'', 25:attack, 26:heal, 27:'def', 28:'r', 56:'ac', 59:dragonSlash, 61:crack,
             73:number, 74:'p', 75:number, 76:number, 77:number
         },
         bilyouma_new_arugo: {
-            1:number, 25:attack, 35:'', 50:'h', 54:miracleSlash, 55:'d', 56:'ac', 57:crackle,
+            1:number, 25:attack, 27:'def', 35:'', 50:'h', 54:miracleSlash, 55:'d', 56:'ac', 57:crackle,
             69:number, 70:'b', 71:'r', 72:'a', 73:dragonSlash, 75:crack, 85:woosh
         },
         zilyadama_new_arugo: {
@@ -1030,7 +1030,9 @@ const VisionNew = (() => {
         [57,'ヒャダルコ','ヒャダルコを',true], [58,'バギ','バギを',true],
         [59,'ドラゴン斬り','ドラゴン斬り',true], [61,'ヒャド','ヒャドを',true]];
     const failedFlee = 'まわりこまれてしまった';
-    const defend = [27, 'ぼうぎょ', '身をまもっている'];
+    const defendCue = /^あは身をまもってい?る/;
+    const defend = [27, 'ぼうぎょ', defendCue];
+    const defendAction = {names:{ja:'ぼうぎょ（あ）', en:'Defend (ally)'}, ally:true, damage:false};
     const herb = [50, '特やくそう', '特やくそうを'];
     const buff = [30, 'スカラ', 'スカラをとなえ'];
     const psyche = [62, 'ためる', 'ちからをためた'];
@@ -1111,14 +1113,14 @@ const VisionNew = (() => {
             1002: {names:{ja:'攻撃（スライムＢ）'}, ally:false, damage:true, commandId:1},
             195: {names:{ja:'にげる（敵）'}, ally:false, damage:false},
             25: {names:{ja:'攻撃（あ）'}, ally:true, damage:true},
-            27: {names:{ja:'ぼうぎょ（あ）'}, ally:true, damage:false},
+            27: defendAction,
             53: {names:{ja:'にげる（あ）'}, ally:true, damage:false},
             1003: {names:{ja:'攻撃（イザヤール）'}, ally:true, damage:true, guest:true},
             26: {names:{ja:'ホイミ（イザヤール）'}, ally:true, damage:false, guest:true}
         },
         actionFor(text) {
             if (allyHit[2].test(text)) return 25;
-            if (text.startsWith('あは') && text.includes(defend[2])) return 27;
+            if (defendCue.test(text)) return 27;
             if (text.includes(failedFlee)) return 53;
             if (text.startsWith('イザヤールはホイミを')) return 26;
             if (text.startsWith('イザヤールの') && enemyHit[2].test(text)) return 1003;
@@ -1164,7 +1166,7 @@ const VisionNew = (() => {
         [73,'タナトスハント','タナトスハント',true], [74,'ぱふぱふ','ぱふぱふ'],
         [75,'ヒャド','ヒャドを',true], [76,'あやしいまなざし','あやしいまなざし',true],
         [77,'バンパイアエッジ','バンパイアエッジ',true]
-    ], [...oldSkills, [23,'やくそう','はやくそうを','heal'], [26,'ホイミ','はホイミを','heal'],
+    ], [...oldSkills, defend, [23,'やくそう','はやくそうを','heal'], [26,'ホイミ','はホイミを','heal'],
         [22,'うっとり','うっとりしている'], [28,'マヒ回復','しびれがきれた']]);
     registerTextBattle('zilyadama_new_arugo', [2,1], [
         [73,'マホトラ','マホトラを'], [74,'スカラ','スカラを'],
@@ -1259,12 +1261,14 @@ const VisionNew = (() => {
             150: {names:{ja:'ガレキ', en:'Rubble'}, ally:false, damage:true},
             23:  {names:{ja:'やくそう', en:'Medicinal herb'}, ally:true, damage:false},
             26:  {names:{ja:'ホイミ', en:'Heal'}, ally:true, damage:false},
+            27:  defendAction,
             53:  {names:{ja:'にげる', en:'Flee'}, ally:true, damage:false},
             151: {names:{ja:'せいすい', en:'Holy water'}, ally:true, damage:true}
         },
         // Confirm the action, not every character in the surrounding text.
         // A name alone also appears on damage lines; require an attack cue.
         actionFor(str) {
+            if (defendCue.test(str)) return 27;
             if (str.includes('ガレキ')) return 150;
             if (str.includes('やくそう')) return 23;
             if (str.includes('ホイミ')) return 26;
@@ -1297,6 +1301,7 @@ const VisionNew = (() => {
         actions: {
             1:  {names:{ja:'攻撃（病魔パンデルム）', en:'Attack (Ragin’ Contagion)'}, ally:false, damage:true},
             25: {names:{ja:'攻撃（あ）', en:'Attack (ally)'}, ally:true, damage:true},
+            27: defendAction,
             35: {names:{ja:'ねむっている', en:'Asleep'}, ally:true, damage:false},
             50: {names:{ja:'特やくそう', en:'Special medicine'}, ally:true, damage:false},
             53: {names:{ja:'にげる', en:'Flee'}, ally:true, damage:false},
@@ -1318,6 +1323,7 @@ const VisionNew = (() => {
     function pandermAction(str) {
         if (allyHit[2].test(str)) return 25;
         if (str.includes('パンデルムの') && enemyHit[2].test(str)) return 1;
+        if (defendCue.test(str)) return 27;
         if (str.startsWith('あは')) {
             if (str.includes('ヒャドを')) return 75;
             if (str.includes('ヒャダルコを')) return 57;
@@ -1431,6 +1437,7 @@ const VisionNew = (() => {
             defeated = false;
             previous = shown = lastRaw = '';
             phrases = new Set([profile?.bossName, ...(profile?.phrases ?? []), failedFlee,
+                ...(profile?.actions[27] ? ['身をまもってる', '身をまもっている'] : []),
                 'のこうげき', 'こうげきりょく', 'しゅびりょく', 'をとなえた', 'をはなった',
                 'をつかった', 'のダメージ', 'ダメージをうけた', 'ダメージをうけない',
                 'ひらりと身をかわした', 'はじきかえした', 'あのカウンター！', 'キズがかいふくした'
