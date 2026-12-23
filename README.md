@@ -25,7 +25,7 @@ cmake --build build-lv2-soldier --config Release --target burudoga_lv2_tate_sold
 - 武器：`ougi`（扇＋9）/ `heisi`（兵士の剣＋13）/ `dou`（どうのつるぎ＋7）。省略時はLv1・2が扇、Lv3・4が兵士の剣。
 - 盾：`tate`（守備力＋3）/ `no_tate`（省略時は盾なし）
 - 聖水：`-Dno_seisui=ON` で全レベル使用禁止。未指定または `-Dno_seisui=OFF` ならLv1〜4で各1個。`--benchmark` の `waterLimit` に有効な上限が出る。
-- 薬草：コンパイル時に `-Dyakusou=N` で所持上限を指定する。`-Dyakusou=0` は使用禁止。未指定または `-Dyakusou=` はモード既定値。`--benchmark` の `herbLimit` に有効な上限が出る。
+- 薬草：コンパイル時に `-Dyakusou=N` で探索開始後に使える個数の上限を指定する。探索前の固定行動で使った薬草は上限に含めず、`-Dyakusou=0` でも固定行動では使用できる。未指定または `-Dyakusou=` はモード既定値。`--benchmark` の `herbLimit` に有効な上限が出る。
 
 例えば `-Dlv2=ON -Dheisi=ON -Dtate=ON -Dyakusou=4 -Dno_seisui=ON` はLv2・兵士の剣・盾あり・薬草4個・聖水なし。薬草・聖水の2フラグは `webassembly/build.sh` にも渡せる。
 
@@ -33,7 +33,7 @@ cmake --build build-lv2-soldier --config Release --target burudoga_lv2_tate_sold
 
 WebAssemblyは `bash webassembly/build.sh` でLv2・兵士の剣・盾あり・薬草3個の聖水あり／なし2構成と、Lv4・兵士の剣の盾あり／なし2構成を出力する。聖水なしのIDは `burudoga_lv2_tate_soldier_no_seisui`。`-Dno_seisui` を明示した場合は指定した所持数のみを出力する。Lv2の薬草3個はLv4には適用しない。`--all-modes` はLv4の扇・どうのつるぎを除く20構成を各モードの既定値でビルドする。Lv4の扇・どうのつるぎはCMake専用。明示した薬草・聖水フラグは全出力に優先する。
 
-日本版 `data/prm/level6.bin` の旅芸人の値に、既存ルートのHP＋3・守備力＋6と選択した装備を反映する。戦闘開始時の使用可能MPはLv1・2が0、Lv3・4が6（ホイミ3回分）。薬草の既定値はLv1・2と全レベルの扇で7個、Lv3・4の兵士の剣とどうのつるぎで0個。扇は薬草使用数を最小化してから最短手順を選ぶ。固定行動で消費した分も含む。
+日本版 `data/prm/level6.bin` の旅芸人の値に、既存ルートのHP＋3・守備力＋6と選択した装備を反映する。戦闘開始時の使用可能MPはLv1・2が0、Lv3・4が6（ホイミ3回分）。薬草の既定値はLv1・2と全レベルの扇で7個、Lv3・4の兵士の剣とどうのつるぎで0個。扇は探索開始後の薬草使用数を最小化してから最短手順を選ぶ。
 
 `--benchmark` は `0x029d6394` から連続50シードを使う。`meanTurns` は初手を含めた勝利時のみの平均。薬草（`Herbs`）とホイミ（`Heals`）は、勝利時の実行記録から使用回数の合計・平均・最小・最大と、使用可能な上限まで使った戦闘数（`atLimit`）を集計する。使用0回の勝利も平均・最小に含む。`incomplete` は時間切れなどで探索が完了しなかった件数。
 

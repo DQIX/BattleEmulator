@@ -22,11 +22,11 @@ namespace {
 		int herbs = Mode::herbs;
 		int water = Mode::holyWater;
 
-		bool use(int action, int mp) {
+		bool use(int action, int mp, bool fixedAction = false) {
 			if (action & ~(BattleEmulator::ACTION_ID_MASK | BattleEmulator::ACTION_BARE_HANDS)) return false;
 			switch (action & BattleEmulator::ACTION_ID_MASK) {
 			case BattleEmulator::HEAL: return Mode::level >= 3 && mp >= Mode::healCost;
-			case BattleEmulator::MEDICINAL_HERBS: return --herbs >= 0;
+			case BattleEmulator::MEDICINAL_HERBS: return fixedAction || --herbs >= 0;
 			case BattleEmulator::HOLY_WATER: return --water >= 0;
 			case BattleEmulator::ATTACK_ALLY:
 			case BattleEmulator::DEFENCE:
@@ -158,7 +158,9 @@ namespace {
 				// Never accept a prefix that silently changes an action or equipment.
 				if (exact_.context.genePosition == -1) {
 					if (fullActions_[i] != 0 && fullActions_[i] != BattleEmulator::ATTACK_ALLY) return false;
-				} else if (fullActions_[i] != 0 && !exact_.supplies.use(fullActions_[i], exact_.players[0].mp)) return false;
+				} else if (fullActions_[i] != 0 && !exact_.supplies.use(fullActions_[i], exact_.players[0].mp, i < fixedTurns_)) {
+					return false;
+				}
 				const int previousAtk = exact_.players[0].atk;
 				BattleEmulator::StepAction(&exact_.rngPosition, i + 1, fullActions_[i],
 					exact_.players, &exact_.trace, nullptr, -1, &exact_.context);
@@ -452,7 +454,7 @@ namespace {
 		bool search(const Node &root) {
 			if (!forecast(root)) return false;
 			// For fans, exhaust each smaller budget before allowing one more herb.
-			// The prefix has already been charged. A failed pass drains all buckets.
+			// Only herbs in the searched suffix count. A failed pass drains all buckets.
 			for (reservedHerbs_ = Mode::fan ? root.supplies.herbs : 0; reservedHerbs_ >= 0; --reservedHerbs_) {
 				++result_.passes;
 				paths_.clear();
