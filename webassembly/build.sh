@@ -55,9 +55,9 @@ declare -A BRANCH_VARIANTS
 
 while read -r level weapon shield native web; do
   [[ "$level" == lv* ]] || continue
+  # Lv4 fan and copper builds are native-only, including with --all-modes.
+  [[ "$level" == lv4 && "$weapon" != heisi ]] && continue
   herbs="$HERB_FLAG"
-  # Publish the Lv2 sword/shield route alongside the existing Lv4 builds.
-  # --all-modes retains the full CMake matrix and its original inventories.
   if [[ "$ALL_MODES" == 0 && "$level" != lv4 ]]; then
     [[ "$level" == lv2 && "$weapon" == heisi && "$shield" == tate ]] || continue
     herbs="${HERB_FLAG:--Dyakusou=3}"

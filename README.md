@@ -29,7 +29,7 @@ cmake --build build-heisi --config Release
 
 各区分で複数を有効にすると `static_assert` でコンパイルを拒否する。CMakeの設定はキャッシュされるので、切替時は前のフラグを `OFF` にするか別のビルド先を使う。全区分のフラグを省略すると `BurudogaModes.txt` の全24ターゲットをビルドする。
 
-WebAssemblyは `bash webassembly/build.sh` でLv2・兵士の剣・盾あり・薬草3個の聖水あり／なし2構成と、従来のLv4全6構成を出力する。聖水なしのIDは `burudoga_lv2_tate_soldier_no_seisui`。`-Dno_seisui` を明示した場合は指定した所持数のみを出力する。Lv2の薬草3個はLv4には適用しない。`--all-modes` を付けると従来どおり全24構成を各モードの既定値でビルドできる。明示した薬草・聖水フラグは全出力に優先する。
+WebAssemblyは `bash webassembly/build.sh` でLv2・兵士の剣・盾あり・薬草3個の聖水あり／なし2構成と、Lv4・兵士の剣の盾あり／なし2構成を出力する。聖水なしのIDは `burudoga_lv2_tate_soldier_no_seisui`。`-Dno_seisui` を明示した場合は指定した所持数のみを出力する。Lv2の薬草3個はLv4には適用しない。`--all-modes` はLv4の扇・どうのつるぎを除く20構成を各モードの既定値でビルドする。Lv4の扇・どうのつるぎはCMake専用。明示した薬草・聖水フラグは全出力に優先する。
 
 日本版 `data/prm/level6.bin` の旅芸人の値に、既存ルートのHP＋3・守備力＋6と選択した装備を反映する。戦闘開始時の使用可能MPはLv1・2が0、Lv3・4が6（ホイミ3回分）。薬草の既定値はLv1・2と全レベルの扇で7個、Lv3・4の兵士の剣とどうのつるぎで0個。扇は薬草使用数を最小化してから最短手順を選ぶ。固定行動で消費した分も含む。
 
