@@ -51,7 +51,8 @@
 
     const RING_FRAME_COUNT = 60;
     const PROBE_INTERVAL_MS = 200;
-    const RESULT_BYTES = 16;
+    const RESULT_BYTES = Uint32Array.BYTES_PER_ELEMENT;
+    const WHITE_COVERAGE = 0.90;
 
     // Separate device and buffers: never borrow or mutate the vision matcher's resources.
     class WhiteFrameDetector {
@@ -107,57 +108,28 @@ struct Params {
     count: u32,
 }
 
-struct FrameStats {
-    below96: atomic<u32>,
-    below112: atomic<u32>,
-    below120: atomic<u32>,
-    spread12: atomic<u32>,
-}
-
-struct Stats {
-    frames: array<FrameStats, 60>,
-}
-
 @group(0) @binding(0) var frame: texture_2d_array<f32>;
-@group(0) @binding(1) var<storage, read_write> stats: Stats;
+@group(0) @binding(1) var<storage, read_write> whitePixels: array<atomic<u32>, ${RING_FRAME_COUNT}>;
 @group(0) @binding(2) var<uniform> params: Params;
-var<workgroup> tileBelow96: atomic<u32>;
-var<workgroup> tileBelow112: atomic<u32>;
-var<workgroup> tileBelow120: atomic<u32>;
-var<workgroup> tileSpread12: atomic<u32>;
+var<workgroup> tileWhite: atomic<u32>;
 
-// The camera feed has passed through a lossy encoder. The supplied white-frame
-// sample contains neutral RGB values as low as 122, so byte-exact 255 is not a
-// valid definition of white here.
-const WHITE_MIN_CHANNEL: f32 = 0.47058824; // 120 / 255
-const WHITE_MAX_CHANNEL_SPREAD: f32 = 0.047058824; // 12 / 255
+// Requiring all channels to be bright rejects saturated colors while allowing
+// mild tints. The pale 3DS HOME menu stays below the required white coverage.
+const WHITE_MIN_CHANNEL: f32 = 225.0 / 255.0;
 
 @compute @workgroup_size(16, 16)
 fn main(@builtin(global_invocation_id) pixel: vec3<u32>,
         @builtin(local_invocation_index) localIndex: u32) {
-    if (localIndex == 0u) {
-        atomicStore(&tileBelow96, 0u);
-        atomicStore(&tileBelow112, 0u);
-        atomicStore(&tileBelow120, 0u);
-        atomicStore(&tileSpread12, 0u);
-    }
-    workgroupBarrier();
     if (pixel.x < params.size.x && pixel.y < params.size.y) {
-        let layer = (params.startLayer + pixel.z) % 60u;
-        let rgba = textureLoad(frame, vec2<i32>(i32(pixel.x), i32(pixel.y)), i32(layer), 0);
-        let low = min(rgba.r, min(rgba.g, rgba.b));
-        let high = max(rgba.r, max(rgba.g, rgba.b));
-        if (low < (96.0 / 255.0)) { atomicAdd(&tileBelow96, 1u); }
-        if (low < (112.0 / 255.0)) { atomicAdd(&tileBelow112, 1u); }
-        if (low < WHITE_MIN_CHANNEL) { atomicAdd(&tileBelow120, 1u); }
-        if (high - low > WHITE_MAX_CHANNEL_SPREAD) { atomicAdd(&tileSpread12, 1u); }
+        let layer = (params.startLayer + pixel.z) % ${RING_FRAME_COUNT}u;
+        let rgba = textureLoad(frame, vec2<i32>(pixel.xy), i32(layer), 0);
+        if (all(rgba.rgb >= vec3<f32>(WHITE_MIN_CHANNEL))) {
+            atomicAdd(&tileWhite, 1u);
+        }
     }
     workgroupBarrier();
     if (localIndex == 0u) {
-        atomicAdd(&stats.frames[pixel.z].below96, atomicLoad(&tileBelow96));
-        atomicAdd(&stats.frames[pixel.z].below112, atomicLoad(&tileBelow112));
-        atomicAdd(&stats.frames[pixel.z].below120, atomicLoad(&tileBelow120));
-        atomicAdd(&stats.frames[pixel.z].spread12, atomicLoad(&tileSpread12));
+        atomicAdd(&whitePixels[pixel.z], atomicLoad(&tileWhite));
     }
 }`});
                 const pipeline = await device.createComputePipelineAsync({
@@ -229,8 +201,12 @@ fn main(@builtin(global_invocation_id) pixel: vec3<u32>,
         }
 
         capture(video, rect, layer) {
-            const width = rect.sourceCropWidth;
-            const height = rect.sourceCropHeight;
+            // Keep only the central half of each axis. Encoded borders and
+            // corner artifacts must not influence either the probe or its history.
+            const insetX = Math.floor(rect.sourceCropWidth / 4);
+            const insetY = Math.floor(rect.sourceCropHeight / 4);
+            const width = rect.sourceCropWidth - 2 * insetX;
+            const height = rect.sourceCropHeight - 2 * insetY;
             const device = this.device;
             if (!device) {
                 throw new Error("White detector WebGPU is not ready");
@@ -242,7 +218,7 @@ fn main(@builtin(global_invocation_id) pixel: vec3<u32>,
             device.queue.copyExternalImageToTexture(
                 {
                     source: video,
-                    origin: {x: rect.sourceX, y: rect.sourceY}
+                    origin: {x: rect.sourceX + insetX, y: rect.sourceY + insetY}
                 },
                 {
                     texture: this.ringTexture,
@@ -297,9 +273,8 @@ fn main(@builtin(global_invocation_id) pixel: vec3<u32>,
             }
         }
 
-        static isWhite(values, index = 0) {
-            const base = index * 4;
-            return values[base + 2] === 0 && values[base + 3] === 0;
+        isWhite(values, index = 0) {
+            return values[index] >= this.ringWidth * this.ringHeight * WHITE_COVERAGE;
         }
     }
 
@@ -470,11 +445,11 @@ fn main(@builtin(global_invocation_id) pixel: vec3<u32>,
         detector.inspect(slot, 1).then(async (probeValues) => {
             if (!resultIsCurrent()) return;
             if (new URLSearchParams(location.search).has("whiteDebug")) {
-                document.title = `WDBG ${rect.sourceCropWidth}x${rect.sourceCropHeight} `
-                    + `seq=${sequence} b96=${probeValues[0]} b112=${probeValues[1]} `
-                    + `b120=${probeValues[2]} s12=${probeValues[3]}`;
+                const coverage = probeValues[0] / (detector.ringWidth * detector.ringHeight);
+                document.title = `WDBG center=${detector.ringWidth}x${detector.ringHeight} `
+                    + `seq=${sequence} white=${(coverage * 100).toFixed(1)}%`;
             }
-            if (!WhiteFrameDetector.isWhite(probeValues)) {
+            if (!detector.isWhite(probeValues)) {
                 lastConfirmedNonWhiteSequence = sequence;
                 return;
             }
@@ -491,7 +466,7 @@ fn main(@builtin(global_invocation_id) pixel: vec3<u32>,
             if (!resultIsCurrent()) return;
             let firstWhiteOffset = -1;
             for (let index = 0; index < count; index += 1) {
-                if (WhiteFrameDetector.isWhite(historyValues, index)) {
+                if (detector.isWhite(historyValues, index)) {
                     firstWhiteOffset = index;
                     break;
                 }
