@@ -749,12 +749,17 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
                 tmp = players[attacker].atk * lcg::floatRand<95, 105, 100>(position);
                 baseDamage = static_cast<int>((tmp));
             }
-            if (!kaihi) {
-                ProcessRage(position, baseDamage, players);
-                Player::reduceHp(players[defender], baseDamage);
+            if (kaihi) return 0;
+            if (baseDamage == 0) {
+                baseDamage = lcg::getPercent<2>(position); // 0x021e81a0
+                if (baseDamage == 0) return 0;
             }
+            ProcessRage(position, baseDamage, players);
+            Player::reduceHp(players[defender], baseDamage);
             return 0;
-            break;
+        case BattleEmulator::INACTIVE_ALLY:
+        case BattleEmulator::PARALYSIS:
+        case BattleEmulator::INACTIVE_ENEMY:
         case BattleEmulator::ACROBATIC_STAR:
         case BattleEmulator::DEFENCE:
         case BattleEmulator::CURE_PARALYSIS: {
@@ -763,14 +768,15 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             (*position)++; //関係ない
             (*position)++; //会心
             (*position)++; //回避
-            // 防御・アクロバットスターは使用者自身が対象。麻痺解除は従来どおり固定1消費。
+            // 休み・麻痺 (0x1f7) と麻痺解除 (0x384) も自身が対象。HPは減らさない。
             int selfDamage = FUN_0207564c(position, players[attacker].defaultATK, players[attacker].def);
-            if (action != CURE_PARALYSIS && selfDamage == 0) {
+            if (selfDamage == 0) {
                 selfDamage = lcg::getPercent<2>(position); //0x021e81a0
             }
-            if (action == CURE_PARALYSIS || selfDamage != 0) {
+            if (selfDamage != 0) {
                 (*position)++; //0x021e54fc
             }
+            if (action == INACTIVE_ALLY || action == PARALYSIS || action == INACTIVE_ENEMY) return 0;
             if (action == ACROBATIC_STAR) {
                 players[0].acrobaticStar = true;
                 players[0].acrobaticStarTurn = 6;
@@ -850,16 +856,6 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             tmp = baseDamage * players[defender].defence;
             baseDamage = static_cast<int>((tmp));
             process7A8(position, baseDamage, players, defender);
-            break;
-        case BattleEmulator::INACTIVE_ALLY:
-        case BattleEmulator::PARALYSIS:
-        case BattleEmulator::INACTIVE_ENEMY:
-            (*position) += 2;
-            (*position)++; //関係ない
-            (*position)++; //会心
-            (*position)++; //回避
-            FUN_0207564c(position, players[attacker].defaultATK, players[attacker].def);
-            (*position)++; //不明
             break;
         case BattleEmulator::PUFF_PUFF:
             (*position) += 2;
@@ -1068,12 +1064,16 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
 
             baseDamage = static_cast<int>((tmp));
 
-            if (!kaihi) {
-                ProcessRage(position, baseDamage, players);
-                (*position)++; //目を覚ました
-                (*position)++; //不明
-            } else {
+            // みかわしは再抽選しない。会心反映後も0の命中だけ0/1を抽選する。
+            if (kaihi) {
                 baseDamage = 0;
+            } else if (baseDamage == 0) {
+                baseDamage = lcg::getPercent<2>(position); // 0x021e81a0
+            }
+            if (baseDamage != 0) {
+                ProcessRage(position, baseDamage, players);
+                (*position)++; // 0x02158ac4
+                (*position)++; // 0x021e54fc
             }
             if (kaisinn) {
                 if (!players[1].rage) {
