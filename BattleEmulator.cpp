@@ -1031,7 +1031,9 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             baseDamage = 0;
             resetCombo(NowState);
             break;
+        case BattleEmulator::ACROBATIC_STAR:
         case BattleEmulator::DEFENCE:
+            // 防御とアクロは使用者自身が対象。素手で基礎ダメージが0なら再抽選する。
             (*position) += 2;
             (*position)++; //関係ない
             (*position)++; //会心
@@ -1042,6 +1044,13 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             }
             if (baseDamage != 0) {
                 (*position)++; //不明 0x021e54fc
+            }
+            if ((Id & 0xffff) == ACROBATIC_STAR) {
+                players[0].acrobaticStar = true;
+                players[0].acrobaticStarTurn = 6;
+                players[0].specialCharge = false;
+                players[0].specialChargeTurn = 0;
+                return 0;
             }
             if (!players[attacker].specialCharge && !players[attacker].sleeping && !players[attacker].paralysis) {
                 (*position)++; //必殺チャージ(敵) 0x021ed7a8
@@ -1095,20 +1104,6 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
                 (*position)++; //0x021ed7a8
             }
             baseDamage = 0;
-            break;
-        case BattleEmulator::ACROBATIC_STAR:
-            players[0].acrobaticStar = true;
-            players[0].acrobaticStarTurn = 6;
-            players[0].specialCharge = false;
-            players[0].specialChargeTurn = 0;
-
-            (*position) += 2;
-            (*position)++; //関係ない
-            (*position)++; //会心
-            (*position)++; //回避
-            // アクロバットスターの対象は使用者自身。
-            FUN_0207564c(position, players[attacker].defaultATK, players[attacker].def);
-            (*position)++; //不明
             break;
         case BattleEmulator::ATTACK_ENEMY:
         case BattleEmulator::SKY_ATTACK:
