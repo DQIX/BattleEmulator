@@ -46,9 +46,7 @@ const MULTI_VARIANT_BRANCHES = new Set([
     "burudoga_v9_new_arugo", "zilyadama_new_arugo", "nusisama1_v2_new_arugo", "gilyumei2_new_arugo"
 ]);
 const DEFAULT_OFFSET_SECONDS = 15;
-const OFFSET_STORAGE_KEY = "dq9OffsetSeconds";
 const DEFAULT_SEARCH_RANGE_SECONDS = 0.9;
-const SEARCH_RANGE_STORAGE_KEY = "dq9SearchRangeSeconds";
 const PHASE_MODE_STORAGE_KEY = "dq9BilyoumaPhaseMode";
 const PHASE_FALLBACK_STORAGE_KEY = "dq9BilyoumaPhaseFallback";
 // 560190 / 64 = 280095 / 32 ticks per DS display frame. Keep both parities.
@@ -803,18 +801,12 @@ function normalizeSearchRangeSeconds(value) {
     return parsed;
 }
 
-function loadOffsetSeconds() {
-    const stored = localStorage.getItem(OFFSET_STORAGE_KEY);
-    return normalizeOffsetSeconds(stored);
-}
-
 function setOffsetSeconds(value) {
     const normalized = normalizeOffsetSeconds(value);
     state.offsetSeconds = normalized;
     if (ui.offsetSeconds) {
         ui.offsetSeconds.value = String(normalized);
     }
-    localStorage.setItem(OFFSET_STORAGE_KEY, String(normalized));
     if (
         state.autoTimerAnchor &&
         state.autoTimerAppliedPrefix &&
@@ -841,18 +833,12 @@ function setOffsetSeconds(value) {
     updateAutoTimerPreview();
 }
 
-function loadSearchRangeSeconds() {
-    const stored = localStorage.getItem(SEARCH_RANGE_STORAGE_KEY);
-    return normalizeSearchRangeSeconds(stored);
-}
-
 function setSearchRangeSeconds(value) {
     const normalized = normalizeSearchRangeSeconds(value);
     state.searchRangeSeconds = normalized;
     if (ui.searchRangeSeconds) {
         ui.searchRangeSeconds.value = formatSearchRangeSeconds(normalized);
     }
-    localStorage.setItem(SEARCH_RANGE_STORAGE_KEY, String(normalized));
 }
 
 function getShortcutRows() {
@@ -1734,8 +1720,8 @@ function initSettings() {
     state.shortcutBindings = loadShortcutBindings();
     applyLanguage(state.lang);
     applyTheme(state.theme);
-    setOffsetSeconds(loadOffsetSeconds());
-    setSearchRangeSeconds(loadSearchRangeSeconds());
+    setOffsetSeconds(DEFAULT_OFFSET_SECONDS);
+    setSearchRangeSeconds(DEFAULT_SEARCH_RANGE_SECONDS);
     clearAutoTimerAnchor();
     renderShortcutSettings();
 }
