@@ -144,6 +144,8 @@ private:
 
     static void ProcessRage(int *position, int baseDamage, Player players[2]);
 
+    static void ProcessSelfTargetRolls(int *position, const Player &actor);
+
     static void RecalculateBuff(Player players[2]);
 
     static int CalculateMoreHealBase(Player players[2]);
