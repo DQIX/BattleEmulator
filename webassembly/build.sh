@@ -60,7 +60,7 @@ while read -r level weapon shield native web; do
   herbs="$HERB_FLAG"
   if [[ "$ALL_MODES" == 0 && "$level" != lv4 ]]; then
     [[ "$level" == lv2 && "$weapon" == heisi && "$shield" == tate ]] || continue
-    herbs="${HERB_FLAG:--Dyakusou=3}"
+    herbs="${HERB_FLAG:--Dyakusou=4}"
   fi
   flags="-D${level}=1 -D${weapon}=1 -D${shield}=1 ${herbs}"
   BRANCH_VARIANTS[burudoga_v9_new_arugo]+="burudoga_${web}: ${flags}"$'\n'

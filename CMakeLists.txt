@@ -90,11 +90,11 @@ elseif(BURUDOGA_ALL_MODES)
         target_compile_definitions(burudoga_${suffix} PRIVATE ${flags})
     endforeach()
 else()
-    # 本番：Lv2・兵士の剣・盾あり・聖水1個・薬草3個
+    # 本番：Lv2・兵士の剣・盾あり・聖水1個・薬草4個
     add_executable(burudoga_lv2_tate_soldier ${SOURCES})
     target_compile_definitions(burudoga_lv2_tate_soldier PRIVATE lv2=1 heisi=1 tate=1)
     if(yakusou STREQUAL "")
-        target_compile_definitions(burudoga_lv2_tate_soldier PRIVATE yakusou=3)
+        target_compile_definitions(burudoga_lv2_tate_soldier PRIVATE yakusou=4)
     endif()
 
     add_executable(burudoga_no ${SOURCES})
