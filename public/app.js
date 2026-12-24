@@ -17,9 +17,6 @@ const ui = {
     autoTimerFractionField: document.getElementById("autoTimerFractionField"),
     autoTimerFractionInput: document.getElementById("autoTimerFractionInput"),
     autoTimerResetButton: document.getElementById("autoTimerResetButton"),
-    autoTimerResetConfirm: document.getElementById("autoTimerResetConfirm"),
-    autoTimerResetConfirmButton: document.getElementById("autoTimerResetConfirmButton"),
-    autoTimerResetCancelButton: document.getElementById("autoTimerResetCancelButton"),
     seedHex: document.getElementById("seedHex"),
     seedSpeed: document.getElementById("seedSpeed"),
     seedElapsed: document.getElementById("seedElapsed"),
@@ -52,7 +49,8 @@ const PHASE_FALLBACK_STORAGE_KEY = "dq9BilyoumaPhaseFallback";
 // 560190 / 64 = 280095 / 32 ticks per DS display frame. Keep both parities.
 const FRAME_TICKS_32 = 280095n;
 const INITIAL_PHASE = {center32: -40n * 32n, radius: 32n};
-const SHORTCUT_STORAGE_KEY = "dq9ButtonShortcuts";
+const SHORTCUT_STORAGE_KEY = "dq9ButtonShortcutsV3";
+const POINTER_COOLDOWN_MS = 400;
 const AUTO_TIMER_MAX_SECONDS = 30 * 60 * 60;
 const AUTO_TIMER_CORRECTION_LIMIT_MS = 5 * 60 * 1000;
 const AUTO_TIMER_FRACTION_SCALE = 10000;//これはUI表示上の精度
@@ -911,10 +909,7 @@ function loadShortcutBindings() {
     const bindings = {};
     getShortcutRows().forEach((row) => {
         const target = row.dataset.shortcutTarget;
-        const hasStoredValue = Object.prototype.hasOwnProperty.call(stored, target);
-        const parsed = hasStoredValue
-            ? parseShortcutBinding(stored[target])
-            : parseShortcutBinding(row.dataset.shortcutDefault);
+        const parsed = parseShortcutBinding(stored?.[target]);
         if (target && parsed) {
             bindings[target] = parsed;
         }
@@ -1196,13 +1191,6 @@ function setAutoTimerStatusText(message) {
     }
 }
 
-function setAutoTimerResetConfirmVisible(visible) {
-    if (!ui.autoTimerResetConfirm) {
-        return;
-    }
-    ui.autoTimerResetConfirm.classList.toggle("is-hidden", !visible);
-}
-
 function getAutoTimerStatusReadyText() {
     return t(
         "autoTimerStatusReady",
@@ -1241,9 +1229,6 @@ function updateAutoTimerButtons() {
     if (ui.autoTimerResetButton) {
         ui.autoTimerResetButton.disabled = !hasAnchor || state.running;
     }
-    if (ui.autoTimerResetConfirmButton) {
-        ui.autoTimerResetConfirmButton.disabled = !hasAnchor || state.running;
-    }
     if (ui.offsetSeconds) {
         ui.offsetSeconds.disabled = state.running || hasAnchor;
     }
@@ -1281,7 +1266,6 @@ function setAutoTimerAnchorSeconds(totalSeconds, perfNow) {
         totalSeconds,
         perfNow
     };
-    setAutoTimerResetConfirmVisible(false);
     setAutoTimerStatusText(getAutoTimerStatusReadyText());
     scheduleAutoTimerTick();
     window.dispatchEvent(new Event("battle-auto-timer-change"));
@@ -1341,7 +1325,6 @@ function clearAutoTimerAnchor() {
     state.autoTimerCorrectionCount = 0;
     clearAutoTimerFractionHideTimer();
     setAutoTimerFractionDigits(null, "");
-    setAutoTimerResetConfirmVisible(false);
     stopAutoTimerTicker();
     updateAutoTimerPreview();
     setAutoTimerStatusText(getAutoTimerStatusIdleText());
@@ -2010,50 +1993,12 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
     }
 }
 
-let becameActive = false;
-let movementTimer = null;
-const SAFE_TIME = 3000;
-
-function setMovementTimerOnce() {
-    if (movementTimer !== null) {
-        return;
-    }
-    movementTimer = setTimeout(() => {
-        becameActive = false;
-        movementTimer = null;
-    }, SAFE_TIME);
-}
-
-function throttle(fn, wait) {
-    let lastTime = 0;
-    return function throttled(...args) {
-        const now = Date.now();
-        if (now - lastTime >= wait) {
-            lastTime = now;
-            fn.apply(this, args);
-        }
-    };
-}
-
-function movePointerGuard() {
-    if (!becameActive) {
-        return;
-    }
-    setMovementTimerOnce();
-}
-
-function isPointerUnsafe() {
-    return becameActive;
-}
+let pointerCooldownUntil = 0;
 
 function initPointerSafety() {
-    const throttledMove = throttle(movePointerGuard, 200);
-    window.addEventListener("mousemove", throttledMove);
     document.addEventListener("mouseenter", () => {
         state.shortcutPointerInsideWindow = true;
-        becameActive = true;
-        movementTimer = null;
-        setMovementTimerOnce();
+        pointerCooldownUntil = performance.now() + POINTER_COOLDOWN_MS;
     });
     document.addEventListener("mouseleave", () => {
         state.shortcutPointerInsideWindow = false;
@@ -2087,7 +2032,6 @@ function applyAutoTimerToInput(perfNow = performance.now(), audioSeconds = null)
     };
     setAutoTimerFractionDigits(preciseTime.fraction, timeText);
     restartAutoTimerFractionHideTimer();
-    setAutoTimerResetConfirmVisible(false);
     if (!fromAudio) ui.actionInput.focus();
 }
 
@@ -2148,12 +2092,7 @@ if (ui.autoTimerFractionInput) {
 
 if (ui.autoTimerStartButton) {
     ui.autoTimerStartButton.addEventListener("click", () => {
-        if (isPointerUnsafe() && state.autoTimerAnchor != null) {
-            setAutoTimerStatusText(
-                t("autoTimerStatusUnsafe", "Pointer just re-entered the window. Wait 1.5s and try again.")
-            );
-            return;
-        }
+        if (state.autoTimerAnchor || state.running) return;
         startManualAutoTimer();
     });
 }
@@ -2166,38 +2105,13 @@ if (ui.autoTimerUseButton) {
 
 if (ui.autoTimerResetButton) {
     ui.autoTimerResetButton.addEventListener("click", () => {
-        if (!state.autoTimerAnchor) {
-            return;
-        }
-        if (isPointerUnsafe()) {
-            setAutoTimerStatusText(
-                t("autoTimerStatusUnsafe", "Pointer just re-entered the window. Wait 1.5s and try again.")
-            );
-            return;
-        }
-        setAutoTimerStatusText(getAutoTimerStatusReadyText());
-        setAutoTimerResetConfirmVisible(true);
-    });
-}
-
-if (ui.autoTimerResetConfirmButton) {
-    ui.autoTimerResetConfirmButton.addEventListener("click", () => {
-        if (isPointerUnsafe()) {
-            setAutoTimerStatusText(
-                t("autoTimerStatusUnsafe", "Pointer just re-entered the window. Wait 1.5s and try again.")
-            );
+        if (!state.autoTimerAnchor || state.running) return;
+        if (performance.now() < pointerCooldownUntil) {
+            const message = t("autoTimerStatusUnsafe", "Pointer just re-entered the window. Wait {seconds}s and try again.");
+            setAutoTimerStatusText(message.replace("{seconds}", POINTER_COOLDOWN_MS / 1000));
             return;
         }
         clearAutoTimerAnchor();
-    });
-}
-
-if (ui.autoTimerResetCancelButton) {
-    ui.autoTimerResetCancelButton.addEventListener("click", () => {
-        setAutoTimerResetConfirmVisible(false);
-        setAutoTimerStatusText(
-            state.autoTimerAnchor ? getAutoTimerStatusReadyText() : getAutoTimerStatusIdleText()
-        );
     });
 }
 

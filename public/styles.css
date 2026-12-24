@@ -616,35 +616,10 @@ h2 {
   font-variant-numeric: tabular-nums;
 }
 
-.auto-timer-reset-button,
-.auto-timer-cancel-button {
+.auto-timer-reset-button {
   background: color-mix(in srgb, var(--panel) 88%, var(--fg) 12%);
   border-color: color-mix(in srgb, var(--border) 88%, var(--fg) 12%);
   box-shadow: none;
-}
-
-.auto-timer-confirm-button {
-  background: color-mix(in srgb, var(--warn) 38%, var(--panel));
-  border-color: color-mix(in srgb, var(--warn) 40%, var(--border));
-  box-shadow: none;
-}
-
-.auto-timer-confirm {
-  grid-column: 1 / -1;
-  display: grid;
-  gap: 10px;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  min-height: 42px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--warn) 28%, var(--border));
-  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
-}
-
-.auto-timer-confirm.is-hidden {
-  visibility: hidden;
-  pointer-events: none;
 }
 
 .auto-timer-use-hint {
@@ -653,13 +628,9 @@ h2 {
   font-size: 13px;
 }
 
-.auto-timer-confirm-text,
 .auto-timer-status {
   color: var(--muted);
   font-size: 13px;
-}
-
-.auto-timer-status {
   grid-column: 1 / -1;
   min-height: 18px;
 }
@@ -1238,7 +1209,6 @@ h2 {
   }
 
   .auto-timer-actions,
-  .auto-timer-confirm,
   .shortcut-actions {
     grid-template-columns: 1fr;
   }

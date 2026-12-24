@@ -174,12 +174,9 @@
                         autoTimerUse: "Use Current Time",
                         autoTimerFraction: "Fraction (4 digits)",
                         autoTimerReset: "Reset",
-                        autoTimerConfirm: "Confirm Reset",
-                        autoTimerCancel: "Cancel",
-                        autoTimerResetPrompt: "Disable the current timer anchor?",
                         autoTimerStatusIdle: "No timer anchor yet. Press Start Timer when the in-game timer begins.",
                         autoTimerStatusReady: "Timer is running. It will be corrected automatically when a search result is confirmed.",
-                        autoTimerStatusUnsafe: "Pointer just re-entered the window. Wait 1.5s and try again.",
+                        autoTimerStatusUnsafe: "Pointer just re-entered the window. Wait {seconds}s and try again.",
                         autoTimerUseHint: "Press Use Current Time the moment the boss BGM starts or the screen rotates.",
                         bgmDenied: "Microphone access denied. Allow it in site settings and try again.",
                         bgmRaw: "Music onset (uncalibrated)",
@@ -200,8 +197,7 @@
                         shortcutAutoTimerStartDescription: "Starts the timer from the current Offset value.",
                         shortcutAutoTimerUseDescription: "Puts the current predicted timer into the input time.",
                         visionApplyFormatButtonDescription: "Replace the current action input with the vision bridge format.",
-                        autoTimerResetButtonDescription: "Attempting to reset the timer.",
-                        autoTimerResetConfirmButtonDescription: "Confirm reset.",
+                        autoTimerResetButtonDescription: "Resets the timer without confirmation.",
                         runButtonDescription: "RUN Battle Emulator",
                         actionInputDescription: "Go to input.",
                         dumpOutputDescription: "Go to output."
@@ -216,12 +212,9 @@
                         autoTimerUse: "今の時刻を使う",
                         autoTimerFraction: "小数点以下4桁",
                         autoTimerReset: "リセット",
-                        autoTimerConfirm: "リセット確定",
-                        autoTimerCancel: "キャンセル",
-                        autoTimerResetPrompt: "現在のタイマー基準を無効化しますか？",
                         autoTimerStatusIdle: "まだタイマー基準がありません。ゲーム内タイマーがスタートしたらタイマー開始を押してください。",
                         autoTimerStatusReady: "タイマーが動作中です。検索結果が確定すると自動的に補正されます。",
-                        autoTimerStatusUnsafe: "ポインタがウィンドウに戻ったばかりです。1.5秒待ってから操作してください。",
+                        autoTimerStatusUnsafe: "ポインタがウィンドウに戻ったばかりです。{seconds}秒待ってから操作してください。",
                         autoTimerUseHint: "ボスBGMまたは画面回転の瞬間に今の時刻を使うを押してください。",
                         bgmDenied: "マイク権限が拒否されました。サイト設定で許可して再試行してください。",
                         bgmRaw: "BGM開始時刻（未校正）",
@@ -241,8 +234,7 @@
                         shortcutClear: "クリア",
                         shortcutAutoTimerStartDescription: "今のOffsetを基準にタイマーを開始します。",
                         shortcutAutoTimerUseDescription: "現在の推定タイマーを入力欄の時刻に入れます。",
-                        autoTimerResetButtonDescription: "タイマーをリセットしようとします。",
-                        autoTimerResetConfirmButtonDescription: "リセットを確定します。",
+                        autoTimerResetButtonDescription: "確認なしでタイマーをリセットします。",
                         runButtonDescription: "バトルエミュレーターを実行する",
                         actionInputDescription: "入力に行く",
                         dumpOutputDescription: "出力に行く",
@@ -408,15 +400,6 @@
                     />
                 </label>
 
-                <div id="autoTimerResetConfirm" class="auto-timer-confirm is-hidden" aria-live="polite">
-                    <span class="auto-timer-confirm-text" data-i18n="autoTimerResetPrompt">Disable the current timer anchor?</span>
-                    <button id="autoTimerResetConfirmButton" class="run-button auto-timer-confirm-button" type="button"
-                            data-i18n="autoTimerConfirm">Confirm Reset
-                    </button>
-                    <button id="autoTimerResetCancelButton" class="run-button auto-timer-cancel-button" type="button"
-                            data-i18n="autoTimerCancel">Cancel
-                    </button>
-                </div>
                 <div id="autoTimerStatus" class="auto-timer-status" data-i18n="autoTimerStatusIdle">No timer anchor yet.
                     Press Start Timer when the in-game timer begins.
                 </div>
@@ -801,7 +784,6 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="autoTimerStartButton"
-                        data-shortcut-default="KeyS"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="shortcutAutoTimerStartDescription">Starts the timer
@@ -834,7 +816,6 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="autoTimerUseButton"
-                        data-shortcut-default="KeyE"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="shortcutAutoTimerUseDescription">Puts the current
@@ -848,7 +829,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="autoTimerUseButton"
                         >
-                            E
+                            -
                         </button>
                         <button
                                 type="button"
@@ -867,11 +848,9 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="autoTimerResetButton"
-                        data-shortcut-default="Quote"
                 >
                     <div class="shortcut-copy">
-                        <div class="shortcut-description" data-i18n="autoTimerResetButtonDescription">Attempting to
-                            reset the timer.
+                        <div class="shortcut-description" data-i18n="autoTimerResetButtonDescription">Resets the timer without confirmation.
                         </div>
                     </div>
                     <div class="shortcut-actions">
@@ -881,7 +860,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="autoTimerResetButton"
                         >
-                            :
+                            -
                         </button>
                         <button
                                 type="button"
@@ -896,44 +875,10 @@
                 </div>
                 <!-- /ショートカット③ -->
 
-                <!-- ショートカット④: リセット確定 -->
-                <div
-                        class="shortcut-row"
-                        data-shortcut-target="autoTimerResetConfirmButton"
-                        data-shortcut-default="Slash"
-                >
-                    <div class="shortcut-copy">
-                        <div class="shortcut-description" data-i18n="autoTimerResetConfirmButtonDescription">Confirm
-                            reset.
-                        </div>
-                    </div>
-                    <div class="shortcut-actions">
-                        <button
-                                type="button"
-                                class="shortcut-key-button"
-                                data-shortcut-capture
-                                data-shortcut-target="autoTimerResetConfirmButton"
-                        >
-                            /
-                        </button>
-                        <button
-                                type="button"
-                                class="shortcut-clear-button"
-                                data-shortcut-clear
-                                data-shortcut-target="autoTimerResetConfirmButton"
-                                data-i18n="shortcutClear"
-                        >
-                            Clear
-                        </button>
-                    </div>
-                </div>
-                <!-- /ショートカット④ -->
-
                 <!-- ショートカット⑤: 検索実行 (Run) -->
                 <div
                         class="shortcut-row"
                         data-shortcut-target="runButton"
-                        data-shortcut-default="KeyQ"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="runButtonDescription">RUN Battle Emulator.
@@ -946,7 +891,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="runButton"
                         >
-                            Q
+                            -
                         </button>
                         <button
                                 type="button"
@@ -965,7 +910,6 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="actionInput"
-                        data-shortcut-default="KeyZ"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="actionInputDescription">Go to input.
@@ -978,7 +922,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="actionInput"
                         >
-                            Z
+                            -
                         </button>
                         <button
                                 type="button"
@@ -997,7 +941,6 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="dumpOutput"
-                        data-shortcut-default="KeyC"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="dumpOutputDescription">Go to output.
@@ -1010,7 +953,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="dumpOutput"
                         >
-                            C
+                            -
                         </button>
                         <button
                                 type="button"
@@ -1029,7 +972,6 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="visionConnectButton"
-                        data-shortcut-default="KeyV"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="visionConnectButtonDescription">Go to output.
@@ -1042,7 +984,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="visionConnectButton"
                         >
-                            V
+                            -
                         </button>
                         <button
                                 type="button"
@@ -1061,7 +1003,6 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="visionApplyFormatButton"
-                        data-shortcut-default="KeyL"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="visionApplyFormatButtonDescription">Replace the current
@@ -1075,7 +1016,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="visionApplyFormatButton"
                         >
-                            L
+                            -
                         </button>
                         <button
                                 type="button"
@@ -1092,7 +1033,6 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="visionstage"
-                        data-shortcut-default="KeyM"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="visionstageDescription">Go to vision-stage.
@@ -1105,7 +1045,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="visionstage"
                         >
-                            M
+                            -
                         </button>
                         <button
                                 type="button"
