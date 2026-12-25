@@ -614,7 +614,19 @@ public:
     }
 
     bool match(const uint64_t seed) {
+        return classify(seed, false) != Match::None;
+    }
+
+    bool defeated(const uint64_t seed) {
+        return classify(seed, true) == Match::Defeated;
+    }
+
+private:
+    enum class Match { None, Alive, Defeated };
+
+    Match classify(const uint64_t seed, bool checkSurvival) {
         const camera::ScopedRow4Search row4Search;
+        Match result = Match::None;
         BE::resetStartTurn();
         lcg::init(seed);
         deferred.clear();
@@ -623,15 +635,20 @@ public:
         BE::CameraContinuation continuation;
         int processed = 0;
         for (;;) {
-            if (processed >= turns) return true;
+            if (processed >= turns) return Match::Alive;
             outcomes.clear();
             const int turn = static_cast<int>((current.battle.nowState >> 12) & 0xfffff);
             if (turn < static_cast<int>(gene.size()) && prepare(current, prepared, continuation)) {
                 // Observation validation is inside the battle prefix. Reject
                 // wrong seeds there, before doing any camera work.
-                if (prepared.observation.matched) return true;
                 const int command = gene[turn];
-                if (complete(prepared, continuation, command, child)) {
+                if (prepared.observation.matched) {
+                    if (Player::isPlayerAlive(prepared.battle.players[0])) return Match::Alive;
+                    // Seed lookup accepts any match. For defeat, first rule out
+                    // every surviving camera history with the same observations.
+                    if (!checkSurvival) return Match::Defeated;
+                    result = Match::Defeated;
+                } else if (complete(prepared, continuation, command, child)) {
                     retain(child);
                 } else if (camera::BranchPending() && BE::HeroCameraActor(command) < 0) {
                     const int count = 2 * prepared.battle.cameraRuntime.presentationActorCount;
@@ -642,7 +659,7 @@ public:
                 }
             }
             if (!outcomes.empty()) {
-                if (processed + 1 == turns) return true;
+                if (processed + 1 == turns) return Match::Alive;
                 // The first hypothesis is explored now; every other distinct
                 // hypothesis is deferred, never silently dropped at a width cap.
                 for (std::size_t i = outcomes.size(); i-- > 1;)
@@ -651,13 +668,21 @@ public:
                 ++processed;
                 continue;
             }
-            if (deferred.empty()) return false;
+            if (deferred.empty()) return result;
             current = std::move(deferred.back().branch);
             processed = deferred.back().processed;
             deferred.pop_back();
         }
     }
 };
+
+bool isDefeated(const Player initial[4], uint64_t seed, const int commands[350],
+                const int actions[350], const int damages[350]) {
+    BattleEmulator::SearchState state;
+    if (!BattleEmulator::InitializeSearchState(&state, initial)) return false;
+    BruteForceObservationMatcher matcher(state, 350, commands, actions, damages);
+    return matcher.defeated(seed);
+}
 }
 
 // ブルートフォースリクエスト関数
@@ -836,6 +861,10 @@ void mainLoop(const Player copiedPlayers[4]){
 
 			auto seed = BruteForceRequest(copiedPlayers, hours, minutes, seconds, turns, eActions, aActions, damages);
 			if(foundSeeds == 1){
+				if (isDefeated(copiedPlayers, seed, aActions, eActions, damages)) {
+					std::cout << "**YOU WILL NOW LOSE!**\n";
+					continue;
+				}
 				std::stringstream ss2;
 				gerunikku_search::Limits observed;
 				observed.observedActions.assign(eActions, std::find(eActions, eActions + 350, -1));
@@ -963,6 +992,9 @@ namespace {
 
     	std::stringstream ss;
         (void)numThreads;
+        if (isDefeated(copiedPlayers, seed, aActions5, eActions5, damages5)) {
+            return "**YOU WILL NOW LOSE!**\nstartturn=" + std::to_string(BattleEmulator::getStartTurn()) + "\n";
+        }
 #if defined(gerunikku) && !defined(OPTIMIZE_MODE)
         std::vector<int32_t> prefix;
         for (int i = 0; i < MAX - 1 && aActions5[i] > 0; ++i)

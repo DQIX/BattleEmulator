@@ -1327,12 +1327,13 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                         traceBoundary("end FUN_021ebd9c_ct");
                         addResult(selection.action, basedamage, true, actor,
                                   selection.originalSlot, selection.slot);
-                        if (basedamage > 0 && selection.target >= 0 && selection.target < 4) {
-                            Player::reduceHp(players[selection.target], basedamage);
-                        }
+                        // The sentinel stops before this attack, not after its damage.
                         const int validation = validateEnemy(selection.action, basedamage);
                         if (validation < 0) return false;
                         if (validation > 0) return true;
+                        if (basedamage > 0 && selection.target >= 0 && selection.target < 4) {
+                            Player::reduceHp(players[selection.target], basedamage);
+                        }
                         traceBoundary("start FUN_021594bc");
                         postEnemyAction(actor);
                         traceBoundary("end FUN_021594bc");
@@ -1369,12 +1370,12 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                             traceBoundary("end FUN_021ebd9c_ct");
                             addResult(selection.action, basedamage, true, 2,
                                       selection.originalSlot, selection.slot);
-                            if (basedamage > 0 && selection.target >= 0 && selection.target < 4) {
-                                Player::reduceHp(players[selection.target], basedamage);
-                            }
                             const int validation = validateEnemy(selection.action, basedamage);
                             if (validation < 0) return false;
                             if (validation > 0) return true;
+                            if (basedamage > 0 && selection.target >= 0 && selection.target < 4) {
+                                Player::reduceHp(players[selection.target], basedamage);
+                            }
                             traceBoundary("start FUN_021594bc");
                             postEnemyAction(2);
                             traceBoundary("end FUN_021594bc");
