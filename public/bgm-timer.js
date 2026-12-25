@@ -5,6 +5,8 @@
     const toggle = document.getElementById('bgmToggle');
     const level = document.getElementById('bgmLevel');
     const status = document.getElementById('bgmStatus');
+    const metalEntrances = new Set(['metaru', 'metalBros', 'liquidMetal']);
+    const encounterMaxAgeMs = 40_000;
     let session = null;
     let generation = 0;
 
@@ -64,7 +66,30 @@
     }
 
     function waiting() {
-        if (session) label(status, timer.isRunning() ? 'bgmListening' : 'bgmWaiting');
+        if (!session) return;
+        session.pending = null;
+        label(status, timer.isRunning() ? 'bgmListening' : 'bgmWaiting');
+    }
+
+    function applySample(sample, score) {
+        const result = timer.applyAudioFrame(sample);
+        if (!result) return label(status, 'bgmSkipped');
+        const frames = result.frames === null ? '' : ` +${result.frames}F`;
+        label(status, frames ? 'bgmCaptured' : 'bgmRaw',
+            ` ${result.time.replaceAll(' ', ':')}.${result.fraction}${frames} · ${score.toFixed(2)}`);
+    }
+
+    function expired({sample}) {
+        return performance.now() - sample.captureTime >= encounterMaxAgeMs;
+    }
+
+    function onEntrance({detail}) {
+        // The first confirmed entrance consumes the sample, even for a different enemy.
+        const pending = session?.pending;
+        if (!pending) return;
+        session.pending = null;
+        if (!metalEntrances.has(detail) || expired(pending)) return waiting();
+        applySample(pending.sample, pending.score);
     }
 
     async function start() {
@@ -95,17 +120,21 @@
                 if (session !== current) return;
                 if ('peak' in data) {
                     level.value = Math.sqrt(data.peak);
+                    if (current.pending && expired(current.pending)) waiting();
                     return;
                 }
                 if (!timer.isRunning() || context.state !== 'running') return;
                 // Convert the start sample (not the message delivery time) to
                 // the same monotonic clock as manual and white-screen starts.
                 const capture = performance.now() - (context.currentTime - data.onset) * 1000;
-                const result = timer.useFrameFromCapture(capture);
-                if (!result) return label(status, 'bgmSkipped');
-                const frames = result.frames === null ? '' : ` +${result.frames}F`;
-                label(status, frames ? 'bgmCaptured' : 'bgmRaw',
-                    ` ${result.time.replaceAll(' ', ':')}.${result.fraction}${frames} · ${data.score.toFixed(2)}`);
+                current.pending = null;
+                const sample = timer.sampleAudioFrame(capture);
+                if (!sample) return label(status, 'bgmSkipped');
+                if (data.kind === 'encounter') {
+                    current.pending = {sample, score: data.score};
+                    return label(status, 'bgmPending');
+                }
+                applySample(sample, data.score);
             };
             current.source = context.createMediaStreamSource(stream);
             current.source.connect(node);
@@ -129,5 +158,6 @@
     });
     toggle.addEventListener('click', () => session ? stop() : start());
     window.addEventListener('battle-auto-timer-change', waiting);
+    window.addEventListener('vision-battle-entrance', onEntrance);
     window.addEventListener('pagehide', stop);
 })();

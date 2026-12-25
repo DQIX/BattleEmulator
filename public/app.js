@@ -1294,9 +1294,9 @@ window.battleAutoTimer = Object.freeze({
     clearAudioBase() {
         state.bgmFrameBase = null;
     },
-    useFrameFromCapture(captureTime) {
+    sampleAudioFrame(captureTime) {
         const now = performance.now();
-        if (!state.autoTimerAnchor || state.running || composing || !Number.isFinite(captureTime)
+        if (!state.autoTimerAnchor || !Number.isFinite(captureTime)
             || captureTime < state.autoTimerAnchor.perfNow || captureTime > now || now - captureTime > 3000
             || state.autoTimerLastUse?.perfNow >= captureTime) {
             return null;
@@ -1309,8 +1309,14 @@ window.battleAutoTimer = Object.freeze({
         const predicted = base
             ? state.offsetSeconds + base.seedSeconds + frames * DS_FRAME_SECONDS
             : computeAutoTimerAppliedSeconds(captureTime);
+        // Freeze both clocks at detection, not when OCR confirms the encounter.
+        return {captureTime, predicted, frames, autoTimerInternalSec: computeAutoTimerSeconds(now)};
+    },
+    applyAudioFrame({captureTime, predicted, frames, autoTimerInternalSec}) {
+        if (!state.autoTimerAnchor || state.running || composing || captureTime < state.autoTimerAnchor.perfNow
+            || state.autoTimerLastUse?.perfNow >= captureTime) return null;
         applyAutoTimerToInput(captureTime, predicted);
-        state.autoTimerLastUse.autoTimerInternalSec = computeAutoTimerSeconds(now);
+        state.autoTimerLastUse.autoTimerInternalSec = autoTimerInternalSec;
         return {frames, time: state.autoTimerLastUse.timeText,
             fraction: formatFractionDigits(state.autoTimerLastUse.fractionDigits)};
     }

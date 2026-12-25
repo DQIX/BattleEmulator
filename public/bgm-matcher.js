@@ -1,4 +1,4 @@
-// Streaming onset detector. Both songs are checked for every emulator. No
+// Streaming onset detector. All songs are checked for every emulator. No
 // seed, frame rate or assumed delay from BGM to battle initialization is used.
 const RATE = 8000;
 const SIZE = 160; // 20 ms Hann window, 5 ms hop
@@ -8,9 +8,9 @@ const FRAMES = 100;
 const MIN_SCORE = 0.36;
 
 // One bit per frequency per hop: above/below the time mean of that band.
-// References start at the first simultaneous SPU notes in the Bilyouma and
-// Erugiosu replays. Only the sign fingerprints are needed, not the recordings.
-function fingerprint(bits) {
+// References start at the first simultaneous SPU notes in each replay.
+// Only the sign fingerprints are needed, not the recordings.
+function fingerprint(kind, bits) {
     const pattern = new Float32Array(FRAMES * BANDS);
     const means = new Float64Array(BANDS);
     for (let i = 0; i < FRAMES; i++) {
@@ -26,11 +26,12 @@ function fingerprint(bits) {
         pattern[i] -= means[i % BANDS];
         energy += pattern[i] ** 2;
     }
-    return pattern.map(v => v / Math.sqrt(energy));
+    return {kind, pattern: pattern.map(v => v / Math.sqrt(energy))};
 }
 
 const references = [
-    fingerprint(
+    // Bilyouma and Erugiosu.
+    fingerprint('boss',
         'f2eb8836a0ed0917d4e7692f5568e92f914fd83cd90d1a8551b1468541d2e91be107a90e61c7fd16' +
         'e187e1536181cd71e49585e863d691e1c354cf604196c970e595c661e380c1a3f79709b0d30f03a2' +
         'db16e8a1c697e9a1869578369677382043d5be2143bfca32e16dc763f1a5cfa1e08d87316bcce721' +
@@ -41,7 +42,7 @@ const references = [
         '12a367cb907238df845b54d3205d6ccd10457f9c188536dc88dc29dc289f2b0c3a9523dc3a97a95c' +
         '2837edcc0817a9cc0892f6ce78d42e8e58d2aa8d38522acf38502eea38530ab038d913f038db1079' +
         '309332da30b2e0da28f282db38b2f23bb8b2b21b30d2d39f10979c9ff0a9425fb0ac585f30aeea4b'),
-    fingerprint(
+    fingerprint('boss',
         '9ab348370633cd8d26312de52269cd5e237245fe8b135cf45f170e0ff716e60ba556cf94b754d396' +
         'afc1d7b02ad293712e5859e9f8185fc1f05ea7d2e459c8d0dad1a8e2d783f961d726f9717decf168' +
         'e9e793d0b99cf2c81b97604f20b40a07b437ca25f414862de60c165cececbf25cdace893cd841ce1' +
@@ -51,7 +52,19 @@ const references = [
         'c26f86e8c26b17d3d94a1743ddebb34251f8135e39d0a07e3b11647ebf35eb461037ae4d9c0fa49e' +
         'a8eea0784ceff0d446eaf5874fca778b5d597917d404fdbc5d0ea9ba394e39b42d6a34b724fe1ca9' +
         'e1f80eaafdfe12b25057bfb055372f82db273323ff2783a879349ab83f6652ac3f4f409e344e401e' +
-        '06cec04f02e6cc27f2f602bf52b6021fdea464195cbb6e91c2f06e89cbf24e03cd324b15ee160b99')
+        '06cec04f02e6cc27f2f602bf52b6021fdea464195cbb6e91c2f06e89cbf24e03cd324b15ee160b99'),
+    // Normal encounter: metar5.dst, v9, hold Up, sample 23356 at 44100 Hz.
+    fingerprint('encounter',
+        'f25c90ee80d216eb90c34eab04935aef8c9a722facc63207a6897e0de790760defd3a205e893c441' +
+        '789ba649f4b3e255d292f045f214d99d7800db55786093d5b8e0dbd5d860cbd5ca808db5bc8089b5' +
+        '26b6897407f4c5fc03b59a7453656cfe296546af29e5522329e57b2b1da632232d647c0b9b34bf09' +
+        'db71b801dc32cf41cd33e149e1f7aa51a6f770996bb6d8996924fa7129249ef9a934daf12f36d8f1' +
+        'af360db1df3c1df18f36097dc752495c479a59d417434bfca2e767fc2e63f2f02e733aa85e223788' +
+        '3f5ab7285e1af708dc77bd00fc37e748d83fe7c87874e3d08674f5dcb654d99c2e30bbf03860b7f8' +
+        'a8e2dbd8feb2cdd0ded2d5b8de92ed7086d6fff0c6feb8f0d35de864879da8e487cde0ac67ede924' +
+        '61ed7d04710db78cc34d3686811f5f96034f478ed70b4f94854dcc4c792d86ce292eadf4490b2db6' +
+        '490f84b4690bb256792992dc09e930de862da4873f092497dd19289705102a17849b24af949a583d' +
+        '118a18a7b7ca082b37c3002b31824a2f950a7a0705c2560bb4c6080bd0cb0007f8c241077c9ae107')
 ];
 
 const hann = Float32Array.from({length: SIZE}, (_, i) => Math.sin(Math.PI * i / SIZE) ** 2);
@@ -125,7 +138,7 @@ export class BgmMatcher {
         // already centered, so only the denominator needs the running means.
         const variance = this.energy - bias;
         if (variance > 1) {
-            for (const ref of references) {
+            for (const {kind, pattern: ref} of references) {
                 let dot = 0, j = (this.frames % FRAMES) * BANDS;
                 for (let i = 0; i < ref.length; i++) {
                     dot += ref[i] * this.history[j++];
@@ -133,12 +146,12 @@ export class BgmMatcher {
                 }
                 const score = dot / Math.sqrt(variance);
                 if (score >= MIN_SCORE && (!this.best || score > this.best.score)) {
-                    this.best = {score, start: this.frames - FRAMES, end: this.best?.end ?? this.frames + 8};
+                    this.best = {kind, score, start: this.frames - FRAMES, end: this.best?.end ?? this.frames + 8};
                 }
             }
         }
         if (this.best && this.frames >= this.best.end) {
-            this.onMatch(this.best.start * HOP / RATE, this.best.score);
+            this.onMatch(this.best.start * HOP / RATE, this.best.score, this.best.kind);
             this.best = null;
             this.blocked = this.frames + 3 * RATE / HOP;
         }

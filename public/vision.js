@@ -574,7 +574,7 @@
         updateEngineLabel();
     }
 
-    function startOcrBattle() {
+    function startOcrBattle(entrance) {
         // The reader already switched rules and latched this entrance. Keep that latch.
         const target = getOcrEmulator();
         if (target && target !== window.getVisionBattleEmulator?.()) {
@@ -582,6 +582,7 @@
         }
         state.activeTurnActions = normalizeTurnActions(state.reader.profile?.turnActions);
         resetConsoleState({resetReader: false, clearActions: true});
+        window.dispatchEvent(new CustomEvent("vision-battle-entrance", {detail: entrance}));
         updateEngineLabel();
     }
 
@@ -1245,7 +1246,7 @@
                     const healing = state.pendingDamage1Enabled && getActionDefinition(state.history.at(-1)?.actionId)?.damage === 'heal';
                     const message = state.reader.readFrame(readPixels(VisionNew.crop), mediaTime,
                         healing ? readPixels(VisionNew.healCrop) : null);
-                    if (message.entrance) startOcrBattle();
+                    if (message.entrance) startOcrBattle(message.entrance);
                     ui.messageText.textContent = message.text || "-";
                     drawOverlay(message.damageReadings);
                     handlePendingDamages(message.matches, message.damageReadings, Boolean(message.candidate));

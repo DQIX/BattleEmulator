@@ -4,8 +4,8 @@ class BgmInput extends AudioWorkletProcessor {
     constructor() {
         super();
         this.peak = this.samples = 0;
-        this.matcher = new BgmMatcher(sampleRate, (seconds, score) => {
-            this.port.postMessage({onset: this.origin / sampleRate + seconds, score});
+        this.matcher = new BgmMatcher(sampleRate, (seconds, score, kind) => {
+            this.port.postMessage({onset: this.origin / sampleRate + seconds, score, kind});
         });
     }
 
