@@ -157,7 +157,7 @@ const VisionNew = (() => {
         gilyumei2:   ['ギュメイ将軍',        106, .55, .54, .53, .50],
         goreonn2:    ['ゴレオン将軍',        103, .56, .52, .70, .51],
         baruborosu:  ['闇竜バルボロス',       99, .50, .55, .54, .50],
-        metalSlime:  ['メタルスライム',       94, .54, .52, .53, .49],
+        metaru:      ['メタルスライム',       96, .60, .51, .53, .49], // Same floor as Panderm.
         metalBros:   ['メタルブラザーズ',     80, .55, .30, .53, .48],
         liquidMetal: ['はぐれメタル',        127, .51, .54, .54, .49],
         early:       ['メラゴースト',        176, .48, .68, .53, .56], // 00:27, cyan tiles
@@ -1189,6 +1189,63 @@ const VisionNew = (() => {
             // Unlike buildGroupedInput, prepare() expects exactly two separators.
             if (!hero.length || (!enemies.length && !damages.length)) return '';
             return `${h} ${m} ${s} ${enemies.join(' ')}-${hero.join(' ')}-${damages.join(' ')}`;
+        }
+    });
+
+    const metaruCues = [
+        ['メタルスライムはメラを',197], ['メタルスライムはにげだした',195],
+        ['あはメタル斬り',196], ['あはドラゴン斬り',59], ['あはホイミを',26],
+        ['あはヒャドを',61], ['あはバギを',58], ['あはやくそうを',23],
+        ['あは上やくそうを',198], ['あは特やくそうを',50]
+    ];
+    registerBoss('metaru_new_arugo', {
+        bossName: battleThresholds.metaru[0],
+        phrases: [...metaruCues.map(([cue]) => cue), 'みとれて', 'ダメージをあたえられない'],
+        turnActions: {enemyOdd:1, enemyEven:1, ally:1},
+        actions: {
+            1:   {names:{ja:'攻撃（メタルスライム）'}, ally:false, damage:true},
+            197: {names:{ja:'メラ'}, ally:false, damage:true},
+            195: {names:{ja:'にげる（メタルスライム）'}, ally:false, damage:false},
+            21:  {names:{ja:'みとれる'}, ally:false, damage:false},
+            25:  {names:{ja:'攻撃（あ）'}, ally:true, damage:true},
+            196: {names:{ja:'メタル斬り'}, ally:true, damage:true},
+            59:  {names:{ja:'ドラゴン斬り'}, ally:true, damage:true},
+            27:  defendAction,
+            53:  {names:{ja:'にげる（あ）'}, ally:true, damage:false},
+            26:  {names:{ja:'ホイミ'}, ally:true, damage:false},
+            61:  {names:{ja:'ヒャド'}, ally:true, damage:false},
+            58:  {names:{ja:'バギ'}, ally:true, damage:false},
+            23:  {names:{ja:'やくそう'}, ally:true, damage:false},
+            198: {names:{ja:'上やくそう'}, ally:true, damage:false},
+            50:  {names:{ja:'特やくそう'}, ally:true, damage:false}
+        },
+        actionFor(text) {
+            if (allyHit[2].test(text)) return 25;
+            if (defendCue.test(text)) return 27;
+            if (text.includes(failedFlee)) return 53;
+            if (text.startsWith('メタルスライムの') && enemyHit[2].test(text)) return 1;
+            if (text.startsWith('メタルスライムは') && text.includes('みとれて')) return 21;
+            return metaruCues.find(([cue]) => text.startsWith(cue))?.[1] ?? null;
+        },
+        setup({register, submit, guard, finishBattle}) {
+            register(text => {
+                if (text.includes('ミス！メタルスライムにダメージをあたえられない')) return guard();
+                const id = this.actionFor(text);
+                if (id != null) submit(id);
+                if (id === 195) finishBattle();
+            });
+        },
+        encode(history, h, m, s) {
+            // WebApi requires a hero command for every enemy action. Keep an
+            // enemy-first escape in history without inventing the unplayed move.
+            let end = 0;
+            for (const [i, {actionId, damage}] of history.entries()) {
+                const action = this.actions[actionId];
+                if (!action || (action.damage && (!Number.isInteger(damage) || damage < 0))) break;
+                if (i % 2 && action.ally === this.actions[history[i-1].actionId].ally) break;
+                if (i % 2 || action.ally) end = i+1;
+            }
+            return buildGroupedInput.call(this, history.slice(0,end), h, m, s);
         }
     });
 
