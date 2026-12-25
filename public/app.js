@@ -60,6 +60,10 @@ const MEMO_WINDOW_MS = 10 * 60 * 1000;
 const DS_TIMER_CLOCK_HZ = 33513982n; // 重要定数、変更するな
 const DS_TIMER_PRESCALER = 64n; //重要定数、変更するな
 const DS_FRAME_SECONDS = Number(FRAME_TICKS_32 * DS_TIMER_PRESCALER) / (32 * Number(DS_TIMER_CLOCK_HZ));
+// v9: RAM 0x02385f0c initialization minus matched onset. Metal encounters
+// (metar5.dst, Up) precede the music; bosses follow it by 1.145–1.400 s.
+const ENCOUNTER_SEED_LEAD_MS = 263;
+const BOSS_SEED_LAG_MS = 1270;
 const MICROSECONDS_PER_SECOND = 1_000_000n;
 const SHORTCUT_MODIFIER_CODES = new Set([
     "ShiftLeft",
@@ -1294,28 +1298,32 @@ window.battleAutoTimer = Object.freeze({
     clearAudioBase() {
         state.bgmFrameBase = null;
     },
-    sampleAudioFrame(captureTime) {
+    sampleAudioFrame(onset, kind) {
         const now = performance.now();
-        if (!state.autoTimerAnchor || !Number.isFinite(captureTime)
-            || captureTime < state.autoTimerAnchor.perfNow || captureTime > now || now - captureTime > 3000
+        const encounter = kind === 'encounter';
+        const captureTime = encounter ? onset - ENCOUNTER_SEED_LEAD_MS : onset;
+        if (!state.autoTimerAnchor || !Number.isFinite(onset)
+            || captureTime < state.autoTimerAnchor.perfNow || onset > now || now - onset > 3000
             || state.autoTimerLastUse?.perfNow >= captureTime) {
             return null;
         }
-        // The first onset is uncalibrated. Only a full-range unique seed can
-        // establish a mapping from this input's audio clock to the DS timer.
-        // This assumes similar onset-to-read delays, not a VBlank at onset.
+        // Keep the existing raw boss input. For calibrated intervals compare
+        // estimated seed times, so the boss lag cancels between two bosses
+        // but is accounted for when switching between bosses and metal fights.
+        const seedPerfNow = encounter ? captureTime : onset + BOSS_SEED_LAG_MS;
         const base = state.bgmFrameBase;
-        const frames = base ? Math.round((captureTime - base.perfNow) / (1000 * DS_FRAME_SECONDS)) : null;
+        const frames = base ? Math.round((seedPerfNow - base.seedPerfNow) / (1000 * DS_FRAME_SECONDS)) : null;
         const predicted = base
             ? state.offsetSeconds + base.seedSeconds + frames * DS_FRAME_SECONDS
             : computeAutoTimerAppliedSeconds(captureTime);
         // Freeze both clocks at detection, not when OCR confirms the encounter.
-        return {captureTime, predicted, frames, autoTimerInternalSec: computeAutoTimerSeconds(now)};
+        return {captureTime, seedPerfNow, predicted, frames, autoTimerInternalSec: computeAutoTimerSeconds(now)};
     },
-    applyAudioFrame({captureTime, predicted, frames, autoTimerInternalSec}) {
+    applyAudioFrame({captureTime, seedPerfNow, predicted, frames, autoTimerInternalSec}) {
         if (!state.autoTimerAnchor || state.running || composing || captureTime < state.autoTimerAnchor.perfNow
             || state.autoTimerLastUse?.perfNow >= captureTime) return null;
         applyAutoTimerToInput(captureTime, predicted);
+        state.autoTimerLastUse.seedPerfNow = seedPerfNow;
         state.autoTimerLastUse.autoTimerInternalSec = autoTimerInternalSec;
         return {frames, time: state.autoTimerLastUse.timeText,
             fraction: formatFractionDigits(state.autoTimerLastUse.fractionDigits)};
@@ -1623,7 +1631,7 @@ function applySearchResultAutoTimerCorrection(seed) {
     const periodUnits = offsetSecondsToTimeUnits(lastUse.offsetSecondsAtUse);
     if (lastUse.fromAudio) {
         const seedSeconds = Number(seed) * Number(DS_TIMER_PRESCALER) / Number(DS_TIMER_CLOCK_HZ);
-        state.bgmFrameBase = {perfNow: lastUse.perfNow, seedSeconds};
+        state.bgmFrameBase = {seedPerfNow: lastUse.seedPerfNow, seedSeconds};
         // Search subtracts Offset from the input; the preview also subtracts
         // Offset from the internal clock. Keep manual and BGM captures aligned.
         const inputSeconds = seedSeconds + lastUse.offsetSecondsAtUse;

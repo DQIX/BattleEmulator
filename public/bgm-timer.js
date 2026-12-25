@@ -79,8 +79,8 @@
             ` ${result.time.replaceAll(' ', ':')}.${result.fraction}${frames} · ${score.toFixed(2)}`);
     }
 
-    function expired({sample}) {
-        return performance.now() - sample.captureTime >= encounterMaxAgeMs;
+    function expired({onset}) {
+        return performance.now() - onset >= encounterMaxAgeMs;
     }
 
     function onEntrance({detail}) {
@@ -126,12 +126,12 @@
                 if (!timer.isRunning() || context.state !== 'running') return;
                 // Convert the start sample (not the message delivery time) to
                 // the same monotonic clock as manual and white-screen starts.
-                const capture = performance.now() - (context.currentTime - data.onset) * 1000;
+                const onset = performance.now() - (context.currentTime - data.onset) * 1000;
                 current.pending = null;
-                const sample = timer.sampleAudioFrame(capture);
+                const sample = timer.sampleAudioFrame(onset, data.kind);
                 if (!sample) return label(status, 'bgmSkipped');
                 if (data.kind === 'encounter') {
-                    current.pending = {sample, score: data.score};
+                    current.pending = {onset, sample, score: data.score};
                     return label(status, 'bgmPending');
                 }
                 applySample(sample, data.score);
