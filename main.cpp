@@ -371,6 +371,18 @@ namespace {
         return true;
     }
 
+    // 敵先行で死亡したターンは味方行動列にない。入力照合側でのみ観測末尾まで再生する。
+    static bool isDefeated(const Player initial[2], uint64_t seed, const int aActions[350],
+                           const int damages[350]) {
+        Player players[2] = {initial[0], initial[1]};
+        int position = 1;
+        uint64_t nowState = 0;
+        lcg::init(seed);
+        const bool matched = BattleEmulator::Main(&position, 350, aActions, players, nullptr, seed,
+                                                  nullptr, damages, 350, &nowState);
+        return matched && !Player::isPlayerAlive(players[0]);
+    }
+
     NOINLINE int ProgramMain(int hours, int minutes, int seconds) {
         // 構造体の組み合わせを作成
         try {
@@ -400,6 +412,10 @@ namespace {
                 auto seed = BruteForceRequest(BasePlayers, hours, minutes, seconds, result.AactionsCounter, aActions,
                                               damages);
                 if (foundSeeds == 1) {
+                    if (isDefeated(BasePlayers, seed, aActions, damages)) {
+                        std::cout << "**YOU WILL NOW LOSE!**\n";
+                        continue;
+                    }
                     std::stringstream ss;
                     SearchRequest(BasePlayers, seed, aActions, ss);
                     std::cout << ss.str() << std::endl;
@@ -1050,6 +1066,17 @@ EMSCRIPTEN_KEEPALIVE const char *wasm_search_dump(int resultIndex, uint64_t seed
         return wasmLastDump.c_str();
     }
 
+    const auto &result = wasmResults[static_cast<size_t>(resultIndex)];
+    if (result.AactionsCounter >= 0 && result.AactionsCounter < 350 &&
+        result.AII_damageCounter >= 0 && result.AII_damageCounter < 350) {
+        int actions[350] = {}, damages[350] = {};
+        fillArraysFromResult(result, actions, damages);
+        if (isDefeated(BasePlayers, seed, actions, damages)) {
+            wasmLastDump = "**YOU WILL NOW LOSE!**\n";
+            wasmLastTurnProcessed = BattleEmulator::getTurnProcessed();
+            return wasmLastDump.c_str();
+        }
+    }
     wasmLastDump = buildDumpOutput(BasePlayers, seed, wasmResults[static_cast<size_t>(resultIndex)], numThreads,
                                    dropbug != 0);
     wasmLastTurnProcessed = BattleEmulator::getTurnProcessed();
