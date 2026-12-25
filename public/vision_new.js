@@ -1059,6 +1059,8 @@ const VisionNew = (() => {
     const claws = [85, 'ツメできりさく', 'するどいツメ', true];
     const fireBreath = [83, 'かえんのいき', 'もえさかるかえん', true];
     const critical = [6, '痛恨の一撃', 'つうこんのいちげき', true, {replaces:1}];
+    // シビれてうごけなくなった reports the hit, not a lost ally action.
+    const paralysis = [[24,'マヒで動けない',/シビれてう[ごこ]けない/], [28,'マヒ回復','シビれがきえた']];
 
     function registerTextBattle(branch, turns, enemies, allies, grouped=false) {
         const bossName = sceneForBranch(branch)[0];
@@ -1169,7 +1171,7 @@ const VisionNew = (() => {
         [75,'ヒャド','ヒャドを',true], [76,'あやしいまなざし','あやしいまなざし',true],
         [77,'バンパイアエッジ','バンパイアエッジ',true]
     ], [...oldSkills, defend, [23,'やくそう','はやくそうを','heal'], [26,'ホイミ','はホイミを','heal'],
-        [22,'うっとり','うっとりしている'], [28,'マヒ回復','しびれがきれた']]);
+        [22,'うっとり','うっとりしている'], [28,'マヒ回復','しびれがきれた'], ...paralysis]);
     registerTextBattle('zilyadama_new_arugo', [2,1], [
         [73,'マホトラ','マホトラを'], [74,'スカラ','スカラを'],
         [75,'いなずま','いなずまを',true], [76,'バギ','バギを',true],
@@ -1199,7 +1201,7 @@ const VisionNew = (() => {
     registerTextBattle('gadonnko_new_arugo', [1], [critical,
         [17,'やけつくいき','やけつくいき'], [83,'ハートブレイク','ハートブレイクを',true],
         [84,'地面をゆらす','はげしくゆさぶった',true], [85,'シールドアタック',/身がまえつつこう[げけ]き|シールドアタック/,true]
-    ], [...allyBoosts, moreheal, fullheal]);
+    ], [...allyBoosts, moreheal, fullheal, ...paralysis]);
     registerTextBattle('gureinaru_new_arugo', [1], [fireBreath, claws,
         [82,'ひかりのほのお','光のほのお',true], [162,'いなずま','いなずまを',true]
     ], allyBoosts);
@@ -1244,8 +1246,7 @@ const VisionNew = (() => {
         [10,'こごえるふぶき','こごえるふぶき',true], [12,'あやしいひとみ',/ひとみがあやしくひかった|あやしいひとみ/],
         [17,'やけつくいき','やけつくいき'], laugh, [41,'めいそう','めいそう'],
         [42,'マダンテ',/マダンテ|まりょくをときはなった/,true], [43,'いのり',/いのりはじめた|いのりを/]
-    ], [...bossAlly,
-        [24,'マヒで動けない',/シビれてう[ごこ]けない/], [28,'マヒ回復','シビれがきえた'],
+    ], [...bossAlly, ...paralysis,
         [35,'ねむり','ねむっている'], [38,'大ぼうぎょ',/こうげきにそなえ身がまえている|大ぼうぎょ/],
         [40,'眠り回復','目をさました'], [51,'死亡','しんでしまった'],
         [1001,'きゅうしょづき','きゅうしょづき',true,{historyOnly:true}]
