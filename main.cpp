@@ -44,9 +44,6 @@ std::string rtrim(const std::string &s);
 
 std::string trim(const std::string &s);
 
-bool SearchRequest(const Player copiedPlayers2[2], uint64_t seed, const int aActions[350], bool dropbug,
-                   std::stringstream &ss);
-
 uint64_t BruteForceRequest(const Player copiedPlayers2[2], int hours, int minutes, int seconds,
                            int eActions[350],
                            int aActions[350], int damages[350]);
@@ -240,23 +237,19 @@ void showHeader() {
 
 //int main(int argc, char *argv[]) {
 
-bool SearchRequest(const Player copiedPlayers2[2], uint64_t seed, const int aActions[350], bool dropbug,
+bool SearchRequest(const Player copiedPlayers2[2], uint64_t seed, const int aActions[350], const int damages[350],
                    std::stringstream &ss) {
-	(void) dropbug;
-
-	auto currentTurn = 0;
-	int32_t pastActions[350] = {0};
-	for (int i = 0; i < 349; ++i) {
-		if (aActions[i] == -1) {
-			break;
-		}
-		pastActions[i] = aActions[i];
-		currentTurn++;
-	}
-	pastActions[currentTurn] = -1;
+	const int currentTurn = static_cast<int>(std::find(aActions, aActions + 349, -1) - aActions);
+	Player players[2] = {copiedPlayers2[0], copiedPlayers2[1]};
+	int position = 1;
+	uint64_t nowState = 0;
+	lcg::init(seed);
+	// 敵先行で死亡した場合に備え、次ターンも入力済みのダメージまで再現する。
+	BattleEmulator::Main(&position, currentTurn + 1, aActions, players, nullptr, seed, nullptr, damages, 350, &nowState);
+	if (!Player::isPlayerAlive(players[0])) return false;
 
 	const ActionOptimizer::Result searchResult = ActionOptimizer::FindShortestWin(
-		copiedPlayers2, seed, pastActions, currentTurn);
+		copiedPlayers2, seed, aActions, currentTurn);
 	if (!searchResult.solved) {
 		ss << "Search failed: currentTurn=" << currentTurn
 				<< " maxDepth=" << searchResult.maxDepth
@@ -275,7 +268,7 @@ bool SearchRequest(const Player copiedPlayers2[2], uint64_t seed, const int aAct
 
 	int32_t fullActions[350] = {0};
 	for (int i = 0; i < currentTurn; ++i) {
-		fullActions[i] = pastActions[i];
+		fullActions[i] = aActions[i];
 	}
 	for (int i = 0; i < searchResult.turn; ++i) {
 		fullActions[currentTurn + i] = searchResult.actions[i];
@@ -458,12 +451,12 @@ void mainLoop(const Player copiedPlayers[2], std::string &input) {
 	auto seed = BruteForceRequest(copiedPlayers, hours, minutes, seconds, eActions, aActions, damages);
 	if (foundSeeds == 1) {
 		std::stringstream ss2;
-		if (!SearchRequest(copiedPlayers, seed, aActions, true, ss2)) {
-			// std::cout << std::endl;
-			// std::cout << "=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=" << std::endl;
-			// std::cout << "      **YOU WILL NOW LOSE!**       " << std::endl;
-			// std::cout << "=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=" << std::endl;
-			// std::cout << std::endl;
+		if (!SearchRequest(copiedPlayers, seed, aActions, damages, ss2)) {
+			std::cout << std::endl;
+			std::cout << "=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=" << std::endl;
+			std::cout << "      **YOU WILL NOW LOSE!**       " << std::endl;
+			std::cout << "=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=" << std::endl;
+			std::cout << std::endl;
 		}
 		std::cout << ss2.str();
 	}
@@ -555,12 +548,13 @@ namespace {
 	}
 
 	std::string buildDumpOutput(const Player copiedPlayers[2], uint64_t seed, int numThreads, bool dropbug) {
-		lcg::init(seed, true);
-
 		BattleEmulator::ResetTurnProcessed();
 
 		std::stringstream ss;
-		if (!SearchRequest(copiedPlayers, seed, aActions5, true, ss)) {
+		if (!SearchRequest(copiedPlayers, seed, aActions5, damages5, ss)) {
+			ss << "\n=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=\n"
+			   << "      **YOU WILL NOW LOSE!**       \n"
+			   << "=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=\n\n";
 			ss << "startturn=" << startturn << std::endl;
 			wasmLastTurnProcessed = BattleEmulator::getTurnProcessed();
 			return ss.str();
@@ -574,7 +568,6 @@ namespace {
 
 extern "C" {
 EMSCRIPTEN_KEEPALIVE int wasm_prepare_input(const char *input) {
-	;
 	if (!buildResultsFromInput(input)) {
 		return 0;
 	}
@@ -813,12 +806,10 @@ int main(int argc, char *argv[]) {
 #ifdef DEBUG3
 	uint64_t time1 = 0x048ec3ef;
 
-	auto counter = 0;
-	int actions[350] = {0};
-	actions[counter] = -1;
+	const int emptyInput[350] = {-1};
 
 	std::stringstream ss;
-	SearchRequest(copiedPlayers, time1, actions, false, ss);
+	SearchRequest(copiedPlayers, time1, emptyInput, emptyInput, ss);
 	ss << std::endl;
 
 	std::cout << ss.str();
