@@ -21,7 +21,14 @@
     ]);
     // Normal battle music alone is not enough to identify a timed encounter.
     const encounterLagMs = new Map([
-        ['metaru', -264.3], ['metalBros', -286.3], ['liquidMetal', -259.4],
+        ['metaru', -264.3],
+        // メタルブラザーズは1体を基準にする（buraza-zu.dst、v9、各編成6回）。
+        // 1体：暗転81F（約1354ms）、BGM始点からシード初期化まで −286.3ms。
+        // 2体：暗転81F（約1354ms）、補正 −286.3ms。
+        // 1体＋ベホイミスライム（CSVの編成）：暗転83F（約1387ms）、補正 −286.3ms。
+        // 暗転の差はシード初期化後に生じるため、補正に加算しない。
+        ['metalBros', -286.3],
+        ['liquidMetal', -259.4],
         ['killerArmor', 1130.4], ['naitoritti', 1261.1], ['wingDevil', -713.1]
     ]);
     const encounterMaxAgeMs = 40_000;
