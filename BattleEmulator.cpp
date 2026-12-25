@@ -646,13 +646,9 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         }
 #endif
 
-        if (!Player::isPlayerAlive(players[1])) {
+        if (!Player::isPlayerAlive(players[0]) || !Player::isPlayerAlive(players[1])) {
             resetCombo(NowState);
-            return false;
-        }
-        if (!Player::isPlayerAlive(players[0])) {
-            resetCombo(NowState);
-            return false;
+            return mode != -1 && mode != -2 && damages[exCounter] == -1;
         }
     }
 
