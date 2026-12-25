@@ -430,6 +430,8 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                     }
                     if (damages[exCounter] == -1) {
                         startTurn = counterJ;
+                        // 照合済みの最後の一撃も、早期 return 前に HP に反映する。
+                        Player::reduceHp(players[0], basedamage);
                         return true;
                     }
                     if (mode <= exCounter) {

@@ -449,6 +449,18 @@ namespace {
     }
 
 
+    // 敵先行で死亡したターンは味方行動列にない。入力照合側でのみ観測末尾まで再生する。
+    static bool isDefeated(const Player initial[2], uint64_t seed, const int aActions[350],
+                           const int damages[350]) {
+        Player players[2] = {initial[0], initial[1]};
+        int position = 1;
+        uint64_t nowState = 0;
+        lcg::init(seed);
+        const bool matched = BattleEmulator::Main(&position, 350, aActions, players, nullptr, seed,
+                                                  nullptr, damages, 350, &nowState);
+        return matched && !Player::isPlayerAlive(players[0]);
+    }
+
     //入力パーサー
     NOINLINE int ProgramMain(Player players[2], int hours, int minutes, int seconds, int argc, char *argv[]) {
         const int MAX = 350;
@@ -466,6 +478,10 @@ namespace {
         auto seed = BruteForceRequest(players, hours, minutes, seconds, valuesIndex, values, aActions);
         std::cout << "foundTurn: " << (foundTurn + foundTurnOffset) << ", " << valuesIndex << std::endl;
         if (foundSeeds == 1) {
+            if (isDefeated(players, seed, aActions, values)) {
+                std::cout << "**YOU WILL NOW LOSE!**\n";
+                return 0;
+            }
             std::stringstream ss;
             SearchRequest(players, seed, aActions,foundTurn + foundTurnOffset, THREAD_COUNT, ss);
             std::cout << ss.str() << std::endl;
@@ -881,6 +897,10 @@ namespace {
     }
 
     std::string buildDumpOutput(const Player copiedPlayers[2], uint64_t seed, int numThreads, bool dropbug) {
+        if (isDefeated(copiedPlayers, seed, aActions1, values1)) {
+            return "**YOU WILL NOW LOSE!**\n";
+        }
+
         int32_t gene[350] = {0};
         int turns = 0;
         for (int i = 0; i < 349; ++i) {
