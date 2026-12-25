@@ -125,7 +125,8 @@ const VisionNew = (() => {
     }
     // One scan covers the two 12px message lines in the upper-left 960x720 capture.
     const crop = {x:64,y:568,w:864,h:136};
-    const healCrop = {x:440,y:80,w:80,h:64};
+    // Approximate head area only; the digits can move and scale within it.
+    const healCrop = {x:400,y:48,w:160,h:208};
     const pitch = 3.75, width = 216;
     // D-uw5B9n3_8: calibrated from the entrance, lit floor and dimmed attack
     // frames. Keys are emulator branch prefixes, not action definitions.
@@ -390,25 +391,46 @@ const VisionNew = (() => {
         8:'222223221212221212322223000000000000',
         9:'132322312132312113132230000000000000'
     });
-    function readHeal(pixels, channels, layout) {
-        if (pixels.length !== healCrop.w*healCrop.h*channels) throw Error('回復量の入力サイズが不正です');
-        const light = grid(pixels,channels,healCrop,118,22,20,16,{light:135,sat:1,layout});
-        const glyph = new Uint16Array(12);
+    function findHealDigits(light, w, h) {
+        const cols = new Uint16Array(w), glyph = new Uint16Array(12);
+        // The bubble is bright beside the middle six rows of each number.
+        const margin = x => !((cols[x]|cols[x+1]|cols[x+2]|cols[x+3]) & 0x1f8);
         let best = null;
-        for (const y of [2,1]) {
-            const cols = columns(light,20,y);
-            for (let i=0; i<cols.length; i++) cols[i] ^= 0xfff;
-            // The two actors' bubbles differ by one pixel horizontally.
-            for (const x of [1,2]) {
-                const single = !cols.subarray(x,x+4).some(Boolean) && !cols.subarray(x+12,x+16).some(Boolean);
+        for (let y=0; y<h; y++) {
+            // Slide the 12-row dark outline down the sampled area.
+            for (let x=0; x<w; x++) cols[x] = (cols[x]>>1) | ((1-light[y*w+x])<<11);
+            if (y<11) continue;
+            for (let x=4; x+12<=w; x++) {
+                if (!(cols[x]|cols[x+1]) || !margin(x-4)) continue;
+                // Check extra space for a lone digit; don't read 18 as 8.
+                const single = x>=6 && x+14<=w && margin(x-6) && margin(x+8) && margin(x+10);
+                if (!single && (x+20>w || !margin(x+16))) continue;
                 let value = 0, score = 1;
-                for (const left of single ? [x+4] : [x,x+8]) {
+                for (let left=x; left<x+(single ? 8 : 16); left+=8) {
                     glyph.set(cols.subarray(left,left+8));
                     const digit = healDigits.nearest(glyph,0,inkAt(glyph,0));
                     score = Math.min(score,digit.iou);
                     value = value*10 + digit.idx;
                 }
                 if (score >= .8 && (single || value >= 10) && (!best || score > best.score)) best = {value,score};
+            }
+        }
+        return best;
+    }
+    function readHeal(pixels, channels, layout) {
+        if (pixels.length !== healCrop.w*healCrop.h*channels) throw Error('回復量の入力サイズが不正です');
+        let best = null;
+        // Search around the message pitch, including sub-dot translations.
+        for (const scale of [1,.95,1.05,.9,1.1,.85,1.15,.8,1.2,.75,1.25]) {
+            const step = (layout?.step ?? pitch)*scale;
+            const offsets = [0,step/3,2*step/3];
+            for (const dx of offsets) for (const dy of offsets) {
+                const w = Math.floor((healCrop.w-dx)/step), h = Math.floor((healCrop.h-dy)/step);
+                const local = {step,dx:healCrop.x+dx,dy:healCrop.y+dy};
+                const light = grid(pixels,channels,healCrop,0,0,w,h,{light:150,sat:1,layout:local});
+                const hit = findHealDigits(light,w,h);
+                if (hit && (!best || hit.score > best.score)) best = hit;
+                if (best?.score >= .95) return best;
             }
         }
         return best;
@@ -891,6 +913,8 @@ const VisionNew = (() => {
             78:n=>`i${n}`, 79:n=>n < 28 ? 'h0' : number(n), 80:n=>`s${n}`
         },
         yo2_lv5_algorithm_v4: {
+            // Bare h tells the emulator to skip only the amount check, not the action.
+            unread: {26:'h'},
             1:number, 22:'y', 23:medicinalHerb, 24:'', 25:attack, 26:heal, 27:'def', 28:'r', 56:'ac', 59:dragonSlash, 61:crack,
             73:number, 74:'p', 75:number, 76:number, 77:number
         },
@@ -945,8 +969,9 @@ const VisionNew = (() => {
             const format = formats[id];
             if (format == null || actions?.[actionId]?.historyOnly) break;
             if (typeof format === 'function') {
-                if (!Number.isInteger(damage) || damage < 0) break;
-                tokens.push(format(damage));
+                const token = Number.isInteger(damage) && damage >= 0 ? format(damage) : formats.unread?.[id];
+                if (token == null) break;
+                tokens.push(token);
             } else if (format) tokens.push(format);
         }
         return tokens.length ? `${h} ${m} ${s} ${tokens.join(' ')}` : '';
@@ -991,8 +1016,11 @@ const VisionNew = (() => {
         if (!definition.encode && Object.hasOwn(earlyInputs, branch)) {
             const actions = {};
             for (const [id, action] of Object.entries(definition.actions)) {
-                const supported = Object.hasOwn(earlyInputs[branch], action.commandId ?? id);
-                actions[id] = supported ? action : {...action, historyOnly:true};
+                const commandId = action.commandId ?? id;
+                const formats = earlyInputs[branch];
+                if (!Object.hasOwn(formats, commandId)) actions[id] = {...action, historyOnly:true};
+                else if (formats.unread?.[commandId]) actions[id] = {...action, amountOptional:true};
+                else actions[id] = action;
             }
             definition = {...definition, actions, encode(history,h,m,s) {
                 return buildEarlyInput(branch,history,h,m,s,this.actions);
@@ -1042,6 +1070,8 @@ const VisionNew = (() => {
     const doubleUp = [33, 'すてみ', 'すてみのかまえ'];
     // A single landed hit (including a finishing blow) omits 合計.
     const thrust = [34, 'さみだれづき', 'さみだれづき', 'total', {allowSingle:true}];
+    // A missing が in the power-up result can be completed as the cast cue を.
+    const healPowerUp = /(?:ベ?ホイミ|ベホイム).?パワーアップ/;
     const fullheal = [37, 'ベホマ', 'ベホマを'];
     const moreheal = [32, 'ベホイム', 'ベホイムを'];
     const mirror = [31, 'ミラーシールド', 'ミラーシールドを'];
@@ -1081,6 +1111,7 @@ const VisionNew = (() => {
             phrases: [...enemyRules, ...allyRules].map(rule => rule[2]).filter(cue => typeof cue === 'string'),
             turnActions:{enemyOdd:turns[0], enemyEven:turns[1] ?? turns[0], ally:1},
             actionFor(text) {
+                if (healPowerUp.test(text)) return null;
                 // The blank upper line can read as □― while あのこうげき！
                 // is already visible below. Don't count it first as an enemy hit.
                 text = text.replace(/^[□ー―…。]+(?=あの)/, '');
@@ -1162,14 +1193,15 @@ const VisionNew = (() => {
     });
 
     registerTextBattle('reokonn_lv8_new_arugo', [1], [
-        [78,'いなずまづき','いなずまづき',true], [79,'ホイミ','はホイミを','heal'],
-        [80,'さみだれづき','さみだれづき','total',{allowSingle:true}]
+        [78,'いなずまづき',/いな[ずす]ま[づつ]き/,true], [79,'ホイミ','はホイミを','heal'],
+        [80,'さみだれづき',/さみだれ[づつ]き/,'total',{allowSingle:true}]
     ], [...oldSkills, [26,'ホイミ','はホイミを','heal'], defend, [62,'やくそう','はやくそうを','heal'],
         [49,'まほうのせいすい','まほうのせいすいを'], [151,'せいすい','せいすいを',true]]);
     registerTextBattle('yo2_lv5_algorithm_v4', [1], [
-        [73,'タナトスハント','タナトスハント',true], [74,'ぱふぱふ','ぱふぱふ'],
+        // Only the announcement is an action, not the following ぱふぱふぱふぱふ….
+        [73,'タナトスハント','タナトスハント',true], [74,'ぱふぱふ',/[ぱばは]ふ[ぱばは]ふをしてあげた/],
         [75,'ヒャド','ヒャドを',true], [76,'あやしいまなざし','あやしいまなざし',true],
-        [77,'バンパイアエッジ','バンパイアエッジ',true]
+        [77,'バンパイアエッジ',/[バハ]ンパイアエッジ/,true]
     ], [...oldSkills, defend, [23,'やくそう','はやくそうを','heal'], [26,'ホイミ','はホイミを','heal'],
         [22,'うっとり','うっとりしている'], [28,'マヒ回復','しびれがきれた'], ...paralysis]);
     registerTextBattle('zilyadama_new_arugo', [2,1], [
@@ -1276,7 +1308,7 @@ const VisionNew = (() => {
             if (/^.{0,2}身をまもってい?る/.test(str)) return 27;
             if (str.includes('ガレキ')) return 150;
             if (str.includes('やくそう')) return 23;
-            if (str.includes('ホイミ')) return 26;
+            if (str.includes('ホイミを') && !healPowerUp.test(str)) return 26;
             if (str.includes('にげ') || str.includes(failedFlee)) return 53;
             if (str.includes('せいすい')) return 151;
             if (!str.includes('こう')) return null;
@@ -1515,6 +1547,11 @@ const VisionNew = (() => {
             const options = {bossName, scene, dim, layout};
             recognize = recognizer(dict, options);
             damageRetries = [recognizer(dict, {...options, light:195}), recognizer(dict, {...options, dy:-.5})];
+            // A layout fitted on an earlier message can lose a digit at the
+            // sampling boundary. Recheck the original grid for Ishudar hits.
+            if (scene === battleThresholds.yo2) {
+                damageRetries.push(recognizer(dict, {scene,dim}), recognizer(dict, {scene,dim,dy:-.5}));
+            }
             // The lit floor can hide the hit preceding Defend on a scaled capture.
             if (scene === battleThresholds.burudoga && !dim) {
                 damageRetries.push(recognizer(dict, {...options, dy:.5}));
@@ -1675,7 +1712,7 @@ const VisionNew = (() => {
             const result = readRows(rows.filter(r=>r.glyphs.length>=2 || r.damage),time,undefined,pixels,channels,level);
             let amount = null;
             if (healPixels?.length && !result.candidate && !result.entrance) {
-                if (result.text.includes('キズがかいふく')) amount = readHeal(healPixels,channels,layout);
+                if (/キ[ズス][がか]かいふく/.test(result.text)) amount = readHeal(healPixels,channels,layout);
                 else if (result.text.includes('なにもおこらなかった')) amount = {value:0};
             }
             const confirmed = healing(amount ? [{damage:amount}] : [],time);

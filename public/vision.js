@@ -278,7 +278,10 @@
         state.bridgeStatusKey = key;
         ui.bridgeStatus.textContent = t(key, key);
         if (key === "visionBridgeTurn") {
-            const blocked = state.history.find(entry => entry.damage < 0 || getActionDefinition(entry.actionId)?.historyOnly);
+            const blocked = state.history.find(entry => {
+                const action = getActionDefinition(entry.actionId);
+                return action?.historyOnly || (entry.damage < 0 && !action?.amountOptional);
+            });
             if (blocked) {
                 const label = `T${blocked.turn} / A${blocked.slot} ${getActionLabel(blocked.actionId)}`;
                 const unsupported = getActionDefinition(blocked.actionId)?.historyOnly;
