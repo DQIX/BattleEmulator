@@ -481,7 +481,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 		int32_t actionTable = -1;
 		int32_t requestedAction = -1;
 
-		if (Gene[genePosition] == 0 || Gene[genePosition] == -1) {
+		if (genePosition != -1 && (Gene[genePosition] == 0 || Gene[genePosition] == -1)) {
 			genePosition = -1;
 			//throw std::invalid_argument("GenePosition is invalid");
 		}
@@ -616,6 +616,8 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 						if (damages[exCounter] == -1) {
 							//const int pendingActionIndex = (t == 1 && player0_has_initiative) ? counterJ : counterJ - 1;
 							startTurn = counterJ;
+							// 照合済みの最後の一撃も、早期 return 前に HP に反映する。
+							Player::reduceHp(players[0], basedamage);
 							return true;
 						}
 					}

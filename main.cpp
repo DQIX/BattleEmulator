@@ -579,6 +579,18 @@ namespace {
 		return true;
 	}
 
+	// 敵先行で死亡したターンは味方行動列にない。入力照合側でのみ観測末尾まで再生する。
+	static bool isDefeated(const Player initial[2], uint64_t seed, const int aActions[350],
+	                       const int damages[350]) {
+		Player players[2] = {initial[0], initial[1]};
+		int position = 1;
+		uint64_t nowState = 0;
+		lcg::init(seed);
+		const bool matched = BattleEmulator::Main(&position, 350, aActions, players, nullptr, seed,
+		                                          nullptr, damages, 350, &nowState);
+		return matched && !Player::isPlayerAlive(players[0]);
+	}
+
 	/**
 	 * このexeのメインロジック。
 	 *
@@ -614,6 +626,10 @@ namespace {
 				auto seed = BruteForceRequest(BasePlayers, hours, minutes, seconds, result.AactionsCounter, aActions,
 				                              damages);
 				if (foundSeeds == 1) {
+					if (isDefeated(BasePlayers, seed, aActions, damages)) {
+						std::cout << "**YOU WILL NOW LOSE!**\n";
+						continue;
+					}
 					std::stringstream ss2;
 					auto test = SearchRequest(BasePlayers, seed, aActions, ss2);
 					std::cout << ss2.str() << std::endl;
@@ -1021,6 +1037,10 @@ namespace {
 
 	std::string buildDumpOutput(const Player copiedPlayers[2], uint64_t seed,
 	                            int numThreads, bool dropbug) {
+		if (isDefeated(copiedPlayers, seed, aActions2, value2)) {
+			return "**YOU WILL NOW LOSE!**\nstartturn=" + std::to_string(BattleEmulator::getStartTurn()) + "\n";
+		}
+
 		lcg::init(seed, true);
 
 		BattleEmulator::ResetTurnProcessed();
