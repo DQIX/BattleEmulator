@@ -7,19 +7,17 @@
     const status = document.getElementById('bgmStatus');
     // Signed ms from matched onset to the first InitRandom write to 0x02385f0c.
     // v9 means, start delays 0/11/23/37/84 F, A 3F on/off (Up for metals).
-    // Key by OCR scene, not WASM availability. gerunikku1.dst shows Gyumei 1.
-    const meanBossLagMs = 1132.5; // Mean of the 22 measured boss-music scenes.
+    // Key by OCR scene, not WASM availability. See DQ9_BGM_TIMING.csv.
+    const meanBossLagMs = 1062.7; // Mean of the 24 measured boss-music scenes.
     const bossLagMs = new Map([
         ['burudoga', 1227.1], ['reokonn', 1346.7], ['yo2', 1245.0],
         ['bilyouma', 1144.5], ['zilyadama', 1267.4], ['nusisama1', 1251.6],
         ['zuo', 1147.2], ['anonn', 1294.4], ['silyarumana', 2078.3],
         ['isinobanninn', 2046.5], ['erusionn', 1268.3], ['gadonnko', 1147.3],
-        ['gureinaru', 1330.6], ['goreonn', 1139.7], ['gilyumei1', 1144.5],
-        ['ganasadai1', 1145.5], ['ganasadai2', 1251.2], ['erugiosu1', 1133.4],
-        ['goreonn2', -748.0], ['gerunikku2', -723.8],
-        ['baruborosu', 1393.9], ['erugiosu', 1384.6],
-        // No matching DST yet. Don't inherit the previously selected boss's lag.
-        ['gerunikku1', meanBossLagMs], ['gilyumei2', meanBossLagMs]
+        ['gureinaru', 1330.6], ['goreonn', 1139.7], ['gerunikku1', 1333.5],
+        ['gilyumei1', 1144.5], ['ganasadai1', 1145.5], ['ganasadai2', 1251.2],
+        ['erugiosu1', 1133.4], ['goreonn2', -748.0], ['gerunikku2', -723.8],
+        ['gilyumei2', -745.0], ['baruborosu', 1393.9], ['erugiosu', 1384.6]
     ]);
     // Normal battle music alone is not enough to identify a timed encounter.
     const encounterLagMs = new Map([
@@ -162,8 +160,10 @@
                 if (data.kind === 'encounter') return label(status, 'bgmPending');
                 // Audio-only users still get an immediate estimate. OCR can later
                 // distinguish a rematch or replace a stale emulator selection.
-                const selected = window.getVisionBattleEmulator?.()?.branch?.split('_')[0];
-                pending.provisionalLagMs = bossLagMs.get(selected) ?? meanBossLagMs;
+                const selected = window.getVisionBattleEmulator?.();
+                // Both Gyumei fights share one branch but have distinct variant IDs.
+                pending.provisionalLagMs = bossLagMs.get(selected?.id?.split('_')[0])
+                    ?? bossLagMs.get(selected?.branch?.split('_')[0]) ?? meanBossLagMs;
                 applySample(pending, pending.provisionalLagMs);
             };
             current.source = context.createMediaStreamSource(stream);
