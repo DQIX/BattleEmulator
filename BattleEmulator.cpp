@@ -244,10 +244,11 @@ RBE_FORCE_INLINE BattleEmulator::StepResult BattleEmulator::Step(int *position, 
     }
     camera::Main(position, turnActions, &nowState, player0_has_initiative);
 
-    if (players[1].hp == 0) {
-        return {true, false};
-    }
-    if (players[0].hp == 0) {
+    if (players[0].hp == 0 || players[1].hp == 0) {
+        if (validateDamage && damages[exCounter] == -1) {
+            startTurn = counterJ - 1;
+            return {true, true};
+        }
         return {true, false};
     }
 
