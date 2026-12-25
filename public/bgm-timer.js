@@ -6,7 +6,7 @@
     const level = document.getElementById('bgmLevel');
     const status = document.getElementById('bgmStatus');
     // Signed ms from matched onset to the first InitRandom write to 0x02385f0c.
-    // v9 means, start delays 0/11/23/37/84 F, A 3F on/off (Up for metals).
+    // v9 means, start delays 0/11/23/37/84 F, A 3F on/off except for metals.
     // Key by OCR scene, not WASM availability. See DQ9_BGM_TIMING.csv.
     const meanBossLagMs = 1062.7; // Mean of the 24 measured boss-music scenes.
     const bossLagMs = new Map([
@@ -21,14 +21,14 @@
     ]);
     // Normal battle music alone is not enough to identify a timed encounter.
     const encounterLagMs = new Map([
-        ['metaru', -264.3],
-        // メタルブラザーズは1体を基準にする（buraza-zu.dst、v9、各編成6回）。
-        // 1体：暗転81F（約1354ms）、BGM始点からシード初期化まで −286.3ms。
-        // 2体：暗転81F（約1354ms）、補正 −286.3ms。
-        // 1体＋ベホイミスライム（CSVの編成）：暗転83F（約1387ms）、補正 −286.3ms。
+        // メタル3種はBT（0x02108D20）をずらし、単体で各32回の平均を採用。
+        // 上入力開始は0～64Fの偶数（53Fの検証と同じ戦闘フレームになる52Fを除外）。
         // 暗転の差はシード初期化後に生じるため、補正に加算しない。
-        ['metalBros', -286.3],
-        ['liquidMetal', -259.4],
+        ['metaru', -264.0],     // 単体：暗転77～78F
+        // メタルブラザーズ1体・2体：81F（約1354ms）、ベホイミスライム同伴：83F（約1387ms）。
+        ['metalBros', -285.5],
+        // はぐれメタル1体・2体：78F（約1304ms）、おどるほうせき同伴：81F（約1354ms）。
+        ['liquidMetal', -258.6],
         ['killerArmor', 1130.4], ['naitoritti', 1261.1], ['wingDevil', -713.1]
     ]);
     const encounterMaxAgeMs = 40_000;
