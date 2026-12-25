@@ -1386,8 +1386,12 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                     break;
             }
 
-            if (!Player::isPlayerAlive(players[0])) return false;
-            if (!anyEnemyAlive()) return false;
+            if (!Player::isPlayerAlive(players[0]) || !anyEnemyAlive()) {
+                if (mode == -1 || mode == -2 || damages[exCounter] != -1) return false;
+                startTurn = counterJ - 1;
+                if (observationCursor != nullptr) observationCursor->matched = true;
+                return true;
+            }
         }
 
         if (Player::isPlayerAlive(players[0]) && anyEnemyAlive()) {
