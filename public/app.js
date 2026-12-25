@@ -60,10 +60,6 @@ const MEMO_WINDOW_MS = 10 * 60 * 1000;
 const DS_TIMER_CLOCK_HZ = 33513982n; // 重要定数、変更するな
 const DS_TIMER_PRESCALER = 64n; //重要定数、変更するな
 const DS_FRAME_SECONDS = Number(FRAME_TICKS_32 * DS_TIMER_PRESCALER) / (32 * Number(DS_TIMER_CLOCK_HZ));
-// v9: RAM 0x02385f0c initialization minus matched onset. Metal encounters
-// (metar5.dst, Up) precede the music; bosses follow it by 1.145–1.400 s.
-const ENCOUNTER_SEED_LEAD_MS = 263;
-const BOSS_SEED_LAG_MS = 1270;
 const MICROSECONDS_PER_SECOND = 1_000_000n;
 const SHORTCUT_MODIFIER_CODES = new Set([
     "ShiftLeft",
@@ -1298,31 +1294,31 @@ window.battleAutoTimer = Object.freeze({
     clearAudioBase() {
         state.bgmFrameBase = null;
     },
-    sampleAudioFrame(onset, kind) {
+    sampleAudioFrame(onset) {
         const now = performance.now();
-        // A boss seed can still be in the future when the matcher fires. Check
-        // freshness against the audio, but use estimated seed times for both
-        // the first input and subsequent frame-to-frame calibration.
-        const captureTime = onset + (kind === 'encounter' ? -ENCOUNTER_SEED_LEAD_MS : BOSS_SEED_LAG_MS);
-        const earliest = Math.min(onset, captureTime);
-        if (!state.autoTimerAnchor || !Number.isFinite(onset)
-            || earliest < state.autoTimerAnchor.perfNow || onset > now || now - onset > 3000
-            || state.autoTimerLastUse?.perfNow >= earliest) {
-            return null;
-        }
+        if (!state.autoTimerAnchor || !Number.isFinite(onset) || onset < state.autoTimerAnchor.perfNow
+            || onset > now || now - onset > 3000 || state.autoTimerLastUse?.perfNow >= onset) return null;
+        // OCR may identify the enemy several seconds later. Freeze both clocks now.
+        return {onset, seconds: computeAutoTimerAppliedSeconds(onset), autoTimerInternalSec: computeAutoTimerSeconds(now)};
+    },
+    applyAudioFrame(sample, lagMs) {
+        const captureTime = sample.onset + lagMs;
+        if (!state.autoTimerAnchor || state.running || composing || !Number.isFinite(captureTime)
+            || captureTime < state.autoTimerAnchor.perfNow) return null;
+        const last = state.autoTimerLastUse;
+        if (last?.audioSample === sample) {
+            // OCR can move this provisional boss capture backwards, never a manual edit.
+            if (extractInputTimeText(ui.actionInput.value) !== last.timeText
+                || (getAutoTimerFractionDigits() ?? 0) !== last.fractionDigits) return null;
+        } else if (last?.perfNow >= Math.min(sample.onset, captureTime)) return null;
         const base = state.bgmFrameBase;
         const frames = base ? Math.round((captureTime - base.perfNow) / (1000 * DS_FRAME_SECONDS)) : null;
         const predicted = base
             ? state.offsetSeconds + base.seedSeconds + frames * DS_FRAME_SECONDS
-            : computeAutoTimerAppliedSeconds(captureTime);
-        // Freeze both clocks at detection, not when OCR confirms the encounter.
-        return {captureTime, predicted, frames, autoTimerInternalSec: computeAutoTimerSeconds(now)};
-    },
-    applyAudioFrame({captureTime, predicted, frames, autoTimerInternalSec}) {
-        if (!state.autoTimerAnchor || state.running || composing || captureTime < state.autoTimerAnchor.perfNow
-            || state.autoTimerLastUse?.perfNow >= captureTime) return null;
+            : sample.seconds + lagMs / 1000;
         applyAutoTimerToInput(captureTime, predicted);
-        state.autoTimerLastUse.autoTimerInternalSec = autoTimerInternalSec;
+        state.autoTimerLastUse.audioSample = sample;
+        state.autoTimerLastUse.autoTimerInternalSec = sample.autoTimerInternalSec;
         return {frames, time: state.autoTimerLastUse.timeText,
             fraction: formatFractionDigits(state.autoTimerLastUse.fractionDigits)};
     }

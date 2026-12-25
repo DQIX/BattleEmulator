@@ -160,6 +160,10 @@ const VisionNew = (() => {
         metaru:      ['メタルスライム',       96, .60, .51, .53, .49], // Same floor as Panderm.
         metalBros:   ['メタルブラザーズ',     80, .55, .30, .53, .48],
         liquidMetal: ['はぐれメタル',        127, .51, .54, .54, .49],
+        // Entrance-only scenes for timed story encounters with normal battle music.
+        killerArmor: ['キラーアーマー',      100, .55, .51, .55, .51],
+        naitoritti:  ['ナイトリッチ',        100, .55, .51, .55, .51],
+        wingDevil:   ['ウィングデビル',      100, .55, .51, .55, .51],
         early:       ['メラゴースト',        176, .48, .68, .53, .56], // 00:27, cyan tiles
         gerunikku2:  ['ゲルニック将軍',      163, .47, .58, .54, .51]
     };
