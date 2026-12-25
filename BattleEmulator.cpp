@@ -590,11 +590,8 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         }
 #endif
 
-        if (!Player::isPlayerAlive(players[1])) {
-            return false;
-        }
-        if (!Player::isPlayerAlive(players[0])) {
-            return false;
+        if (!Player::isPlayerAlive(players[0]) || !Player::isPlayerAlive(players[1])) {
+            return mode != -1 && mode != -2 && damages[exCounter] == -1;
         }
     }
 
