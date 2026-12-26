@@ -1726,7 +1726,8 @@ const VisionNew = (() => {
             }
             const target = damage && stable && profile?.targetFor?.(text);
             const damageReadings = damage ? {[damage.sum ? 'damage2' : 'damage1']:target ? {...damage, target} : damage} : {};
-            return {text, candidate, matches, damageReadings, entrance, scene:sceneKeys.get(scene) ?? null};
+            const memoEnded = defeated || (stable && text === 'あはしんでしまった！');
+            return {text, candidate, matches, damageReadings, entrance, memoEnded, scene:sceneKeys.get(scene) ?? null};
         }
         // Same 864x136 crop as vision_solver.html, from the unscaled camera frame.
         function readFrame(pixels, time, healPixels, channels = 4) {

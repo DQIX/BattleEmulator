@@ -59,7 +59,6 @@ const SEED_MEMO_LIMIT = 1000;
 const MEMO_WINDOW_MS = 10 * 60 * 1000;
 const DS_TIMER_CLOCK_HZ = 33513982n; // 重要定数、変更するな
 const DS_TIMER_PRESCALER = 64n; //重要定数、変更するな
-const DS_FRAME_SECONDS = Number(FRAME_TICKS_32 * DS_TIMER_PRESCALER) / (32 * Number(DS_TIMER_CLOCK_HZ));
 const MICROSECONDS_PER_SECOND = 1_000_000n;
 const SHORTCUT_MODIFIER_CODES = new Set([
     "ShiftLeft",
@@ -107,7 +106,6 @@ const state = {
     autoTimerFractionHideHandle: null,
     autoTimerFractionSourceTimeText: "",
     autoTimerCorrectionCount: 0,
-    bgmFrameBase: null,
     phaseBase: null,
     shortcutBindings: {},
     shortcutCaptureTarget: "",
@@ -379,6 +377,8 @@ function buildOverrideUrl(entry) {
     if (entry.fractionDigits > 0) {
         url.searchParams.set("fraction", String(entry.fractionDigits));
     }
+    // Diagnostic only. The URL loader still uses input, not the later OCR command.
+    if (entry.visionInput) url.searchParams.set("vision", entry.visionInput);
     return url.toString();
 }
 
@@ -480,16 +480,37 @@ function renderSeedMemos(list) {
     });
 }
 
-function recordSeedMemo(seed, matchType, parsed, input, preciseTimeUnits, autoTimerInternalSec) {
+window.freezeVisionMemo = () => {
+    const battle = state.visionSearch;
+    // The seed search may still be running when the last action is recognized.
+    if (battle) battle.finalVisionInput ??= battle.command;
+};
+
+function updateVisionMemo(battle) {
+    if (!battle.memoId || battle.finalVisionInput !== undefined) return;
+    const entry = state.memoList.find(item => item.id === battle.memoId);
+    if (!entry || entry.visionInput === battle.command) return;
+    entry.visionInput = battle.command;
+    saveSeedMemos(state.memoList);
+    const link = ui.memoTableBody?.querySelector(`[data-copy-url="${CSS.escape(entry.id)}"]`);
+    if (link) link.href = buildOverrideUrl(entry);
+}
+
+function recordSeedMemo(seed, matchType, parsed, input, preciseTimeUnits, autoTimerInternalSec, battle) {
     const now = Date.now();
     const seedText = seed.toString();
     const index = state.memoList.findIndex(item => sameMemoWindow(item, seedText, now));
     const previous = state.memoList[index];
+    const id = previous?.id ?? `${seedText}:${now}`;
+    if (battle) battle.memoId = id;
     // Re-checking with the filter on must not downgrade a full-range hit.
-    if (previous?.matchType === "full" && matchType !== "full") return;
+    if (previous?.matchType === "full" && matchType !== "full") {
+        if (battle) updateVisionMemo(battle);
+        return;
+    }
     const entry = {
-        id: previous?.id ?? `${seedText}:${now}`,
-        seed: seedText, matchType, input,
+        id, seed: seedText, matchType, input,
+        visionInput: battle?.finalVisionInput ?? battle?.command ?? previous?.visionInput,
         memo: previous?.memo || "",
         autoTimerInternalSec: autoTimerInternalSec ?? previous?.autoTimerInternalSec,
         emulatorLabel: state.searchAllVariants ? `auto:${state.active.branch}` : state.active.label,
@@ -1291,9 +1312,6 @@ window.battleAutoTimer = Object.freeze({
         startManualAutoTimer(captureTime);
         return true;
     },
-    clearAudioBase() {
-        state.bgmFrameBase = null;
-    },
     sampleAudioFrame(onset) {
         const now = performance.now();
         if (!state.autoTimerAnchor || !Number.isFinite(onset) || onset < state.autoTimerAnchor.perfNow
@@ -1311,22 +1329,16 @@ window.battleAutoTimer = Object.freeze({
             if (extractInputTimeText(ui.actionInput.value) !== last.timeText
                 || (getAutoTimerFractionDigits() ?? 0) !== last.fractionDigits) return null;
         } else if (last?.perfNow >= Math.min(sample.onset, captureTime)) return null;
-        const base = state.bgmFrameBase;
-        const frames = base ? Math.round((captureTime - base.perfNow) / (1000 * DS_FRAME_SECONDS)) : null;
-        const predicted = base
-            ? state.offsetSeconds + base.seedSeconds + frames * DS_FRAME_SECONDS
-            : sample.seconds + lagMs / 1000;
-        applyAutoTimerToInput(captureTime, predicted);
+        applyAutoTimerToInput(captureTime, sample.seconds + lagMs / 1000);
         state.autoTimerLastUse.audioSample = sample;
         state.autoTimerLastUse.autoTimerInternalSec = sample.autoTimerInternalSec;
-        return {frames, time: state.autoTimerLastUse.timeText,
+        return {time: state.autoTimerLastUse.timeText,
             fraction: formatFractionDigits(state.autoTimerLastUse.fractionDigits)};
     }
 });
 
 function clearAutoTimerAnchor() {
     state.autoTimerAnchor = null;
-    state.bgmFrameBase = null;
     state.phaseBase = null;
     state.autoTimerAppliedPrefix = "";
     state.autoTimerLastUse = null;
@@ -1625,7 +1637,6 @@ function applySearchResultAutoTimerCorrection(seed) {
     const periodUnits = offsetSecondsToTimeUnits(lastUse.offsetSecondsAtUse);
     if (lastUse.fromAudio) {
         const seedSeconds = Number(seed) * Number(DS_TIMER_PRESCALER) / Number(DS_TIMER_CLOCK_HZ);
-        state.bgmFrameBase = {perfNow: lastUse.perfNow, seedSeconds};
         // Search subtracts Offset from the input; the preview also subtracts
         // Offset from the internal clock. Keep manual and BGM captures aligned.
         const inputSeconds = seedSeconds + lastUse.offsetSecondsAtUse;
@@ -1633,7 +1644,6 @@ function applySearchResultAutoTimerCorrection(seed) {
         state.autoTimerCorrectionCount += 1;
         return true; // Keep the captured fraction intact for the memo.
     }
-    state.bgmFrameBase = null;
     const correctedTimeUnits = periodUnits > 0n
         ? seedTimeUnits
             + divideBigIntByPositiveRounded(lastUse.preciseTimeUnitsAtUse - seedTimeUnits, periodUnits) * periodUnits
@@ -1776,6 +1786,7 @@ window.requestVisionSearch = (command, target) => {
     const battle = state.visionSearch;
     if (battle.command === command) return;
     battle.command = command;
+    updateVisionMemo(battle);
     if (battle.done) return;
     // The disabled button ignores clicks. Keep only the newest recognition.
     if (state.running) state.pendingSearch = {rawInput: command, battle};
@@ -1925,7 +1936,7 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
         setSeedState(phase ? `memoMatch_${matchType}` : "found", totalFound);
         appendLog(`${phase ? "estimated" : "found"} seed ${foundSeed}, phase ${ui.seedPhase.textContent}`);
         // Persist before requesting tactics: that worker can fail or be interrupted.
-        recordSeedMemo(seed, matchType, parsed, input, preciseTimeUnits, timerSample?.autoTimerInternalSec);
+        recordSeedMemo(seed, matchType, parsed, input, preciseTimeUnits, timerSample?.autoTimerInternalSec, battle);
         if (seedOnly) return;
 
         clients.forEach((client, index) => {

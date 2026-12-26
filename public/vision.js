@@ -1251,6 +1251,7 @@
                     drawOverlay(message.damageReadings);
                     handlePendingDamages(message.matches, message.damageReadings, Boolean(message.candidate));
                     acceptCandidate(message.candidate);
+                    if (message.memoEnded) window.freezeVisionMemo?.();
                 } catch (error) {
                     console.error("vision OCR error:", error);
                     setStatus("visionStatusError");

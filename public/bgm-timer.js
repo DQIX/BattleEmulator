@@ -99,9 +99,8 @@
     function applySample({sample, score}, lagMs) {
         const result = timer.applyAudioFrame(sample, lagMs);
         if (!result) return label(status, 'bgmSkipped');
-        const frames = result.frames === null ? '' : ` +${result.frames}F`;
-        label(status, frames ? 'bgmCaptured' : 'bgmRaw',
-            ` ${result.time.replaceAll(' ', ':')}.${result.fraction}${frames} · ${score.toFixed(2)}`);
+        label(status, 'bgmRaw',
+            ` ${result.time.replaceAll(' ', ':')}.${result.fraction} · ${score.toFixed(2)}`);
     }
 
     function expired({sample}) {
@@ -187,7 +186,6 @@
     void refreshInputs();
     navigator.mediaDevices?.addEventListener('devicechange', refreshInputs);
     input.addEventListener('change', () => {
-        timer.clearAudioBase();
         if (session) {
             stop();
             void start();
