@@ -23,6 +23,19 @@ public:
     //0は配列の初期であり、永久欠番とする
 
     static constexpr int UNKNOWN_ACTION = 0;
+    static constexpr int ACTION_ID_MASK = 0xffff;
+    static constexpr int ACTION_BARE_HANDS = 1 << 16;
+    static constexpr int ACTION_EQUIPMENT_CHANGED = 1 << 17;
+#if defined(reo_lv7)
+    static constexpr int EquippedATK = 44;
+    static constexpr int BareHandsATK = 25;
+#elif defined(reo_lv6)
+    static constexpr int EquippedATK = 42;
+    static constexpr int BareHandsATK = 23;
+#else
+    static constexpr int EquippedATK = 57;
+    static constexpr int BareHandsATK = 28;
+#endif
 
     //2A
     static constexpr int ATTACK_ENEMY = 1;
@@ -155,9 +168,11 @@ private:
 
     static int FUN_0207564c(int *position, int atk, int def);
 
-    static int FUN_021e8458_typeC(int *position, double min, double max, double base);
+    template<int Min, int Max, int Base>
+    static int FUN_021e8458_typeC(int *position);
 
-    static int FUN_021e8458_typeD(int *position, double difference, double base);
+    template<int Difference>
+    static int FUN_021e8458_typeD(int *position, float base);
 
     static int callAttackFun(int32_t Id, int *position, Player *players, int attacker, int defender,
                              uint64_t *NowState);

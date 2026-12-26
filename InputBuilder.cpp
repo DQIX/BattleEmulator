@@ -6,7 +6,11 @@ void InputBuilder::push(int damage, const char prefix) {
     InputEntry entry;
     entry.damage = damage;
 
-    if (prefix == 'd') {
+    if (prefix == 'x' && damage == 0) {
+        entry.candidates.push_back(BattleEmulator::FLEE_ALLY);
+    } else if (prefix == 'z' && damage == 0) {
+        entry.candidates.push_back(BattleEmulator::ACROBATIC_STAR);
+    } else if (prefix == 'd') {
         entry.candidates.push_back(BattleEmulator::DEFENCE);
     } else if (prefix == 'h') {
         if (damage == 0) {
@@ -19,9 +23,16 @@ void InputBuilder::push(int damage, const char prefix) {
     } else if (prefix == 'y') {
         push(-15, 'n');
         entry.candidates.push_back(BattleEmulator::MEDICINAL_HERBS);
-    } else if (prefix == 'a') {
-        push(-6, 'n'); //攻撃フォローアップ
-        entry.candidates.push_back(BattleEmulator::ATTACK_ALLY);
+    } else if (prefix == 'a' || prefix == 'k' || prefix == 'l' || prefix == 'v' || prefix == 'g' || prefix == 'q') {
+        push(-6, 'n'); // 味方ダメージの直前にマーカーを入れる
+        switch (prefix) {
+            case 'k': entry.candidates.push_back(BattleEmulator::CRACK_ALLY); break;
+            case 'l': entry.candidates.push_back(BattleEmulator::CRACKLE); break;
+            case 'v': entry.candidates.push_back(BattleEmulator::WOOSH_ALLY); break;
+            case 'g': entry.candidates.push_back(BattleEmulator::DRAGON_SLASH); break;
+            case 'q': entry.candidates.push_back(BattleEmulator::MIRACLE_SLASH); break;
+            default: entry.candidates.push_back(BattleEmulator::ATTACK_ALLY); break;
+        }
     } else if (prefix == 's' || prefix == 'm') {
         push(-10, 'n'); //さみだれづきフォローアップ
         entry.candidates.push_back(BattleEmulator::MULTITHRUST_ENEMY);
@@ -65,6 +76,14 @@ void InputBuilder::generateCombinations(size_t index, ResultStructure current, s
     if (index == inputs.size()) {
         results.push_back(current);
         return;
+    }
+
+    // 逃げるは味方の行動枠だけを消費する。回避の 0 とは区別する。
+    const auto &candidates = inputs[index].candidates;
+    if (candidates.size() == 1 && (candidates.front() == BattleEmulator::FLEE_ALLY ||
+                                   candidates.front() == BattleEmulator::ACROBATIC_STAR)) {
+        current.Aactions[current.AactionsCounter++] = candidates.front();
+        return generateCombinations(index + 1, current, results);
     }
 
     // 入力の順番情報を保持するため、各入力のダメージを1度だけ追加

@@ -7,6 +7,7 @@
 #include <iostream>
 #include <cmath>
 #include "BattleEmulator.h"
+#include "DamageSources.h"
 #include "lcg.h"
 #include "Player.h"
 #include "camera.h"
@@ -24,6 +25,21 @@ constexpr double kaisinnP = 200;//会心率
 constexpr double ShieldGuardP = 0.5;//シールドガード率
 constexpr int baseHP = 65;//ベースのhp
 #endif
+
+#if defined(reo_lv7)
+constexpr double mitoreP = -0.0150;//見惚れ率
+constexpr double kaisinnP = 200;//会心率
+constexpr double ShieldGuardP = -0.1;//絶対に盾guardなし、シールドガード率
+constexpr int baseHP = 51;//ベースのhp
+#endif
+
+#if defined(reo_lv6)
+constexpr double mitoreP = -0.0150;//見惚れ率
+constexpr double kaisinnP = 200;//会心率
+constexpr double ShieldGuardP = -0.1;//絶対に盾guardなし、シールドガード率
+constexpr int baseHP = 46;//ベースのhp
+#endif
+
 constexpr double DragonSlashKaisinnP = kaisinnP / 2;
 constexpr int WooshSlashKaisinnP = 100;
 
@@ -215,6 +231,14 @@ const char *BattleEmulator::getActionName(int actionId) {
 
 thread_local int threadTurnProcessed = 0;
 
+// 照合専用。選択しただけで行動枠が来なかった場合は、今ターンの入力も未消費。
+static inline bool allyInputEnded(const int32_t gene[350], int current, bool acted) noexcept {
+    if (current < 0) return true;
+    if (!acted) return false;
+    const int next = current + 1;
+    return next >= 350 || gene[next] == 0 || gene[next] == -1;
+}
+
 void BattleEmulator::ResetTurnProcessed() {
     threadTurnProcessed = 0;
 }
@@ -286,6 +310,19 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         if (!logicalTurnStart && genePosition != -1) {
             genePosition = counterJ - 1;
         }
+        // Equipment requests, as in gilyumei2, take effect before initiative.
+        int equipmentChange = 0;
+        if (genePosition >= 0 && Gene[genePosition] > 0 && !players[0].sleeping && !players[0].paralysis) {
+            const int command = Gene[genePosition];
+            const int id = command & ACTION_ID_MASK;
+            const bool bare = (command & ACTION_BARE_HANDS) &&
+                (id == DEFENCE || id == FLEE_ALLY || id == HEAL || id == MEDICINAL_HERBS);
+            const int requested = bare ? BareHandsATK : EquippedATK;
+            if (players[0].defaultATK != requested && (bare || players[0].defaultATK == BareHandsATK)) {
+                players[0].defaultATK = players[0].atk = requested;
+                equipmentChange = ACTION_EQUIPMENT_CHANGED | (bare ? ACTION_BARE_HANDS : 0);
+            }
+        }
         //現在ターンを保存
         (*NowState) &= ~0xFFFFF000;
         (*NowState) |= (counterJ << 12);
@@ -318,8 +355,8 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         int32_t actions[3] = {0, 0, 0};
         int actionsPosition = 0;
         if constexpr (setting::SPEED_IMMUTABLE) {
-            double speed0 = setting::ALLY_SPEED * lcg::floatRand(position, 0.51, 1.0);
-            double speed1 = setting::ENEMY_SPEED * lcg::floatRand(position, 0.51, 1.0);
+            float speed0 = setting::ALLY_SPEED * lcg::floatRand051_1(position);
+            float speed1 = setting::ENEMY_SPEED * lcg::floatRand051_1(position);
             // 素早さを比較
             if (speed0 > speed1) {
                 player0_has_initiative = true;
@@ -327,8 +364,8 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                 player0_has_initiative = false;
             }
         } else {
-            double speed0 = players[0].speed * lcg::floatRand(position, 0.51, 1.0);
-            double speed1 = players[1].speed * lcg::floatRand(position, 0.51, 1.0);
+            float speed0 = players[0].speed * lcg::floatRand051_1(position);
+            float speed1 = players[1].speed * lcg::floatRand051_1(position);
             // 素早さを比較
             if (speed0 > speed1) {
                 player0_has_initiative = true;
@@ -351,7 +388,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 
         int32_t actionTable = -1;
 
-        if (Gene[genePosition] == 0 || Gene[genePosition] == -1) {
+        if (genePosition != -1 && (Gene[genePosition] == 0 || Gene[genePosition] == -1)) {
             genePosition = -1;
             //throw std::invalid_argument("GenePosition is invalid");
         }
@@ -375,12 +412,14 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
             actionTable = SLEEPING;
         }
 
-        if (actionTable == DEFENCE) {
+        if ((actionTable & ACTION_ID_MASK) == DEFENCE) {
             players[0].defence = 0.5;
         }
 
         // ソートされた結果を出力
-        for (int t = 0; t < 2; ++t) {
+        // 両者の処理を終えた場合（ターン末の毒など）は t == 2。
+        int t;
+        for (t = 0; t < 2; ++t) {
             if (!Player::isPlayerAlive(players[1])) {
                 break;
             }
@@ -440,29 +479,12 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                          basedamage) != 0) {
                                 return false;
                             }
-                        } else if (damages[exCounter] == -10) {
-                            if (c != MULTITHRUST_ENEMY) {
-                                return false;
-                            }
-                            exCounter++;
-                            if (damages[exCounter] == -1) {
-                                return true;
-                            }
-                            if (damages[exCounter++] != basedamage) {
-                                return false;
-                            }
-                        } else if (damages[exCounter] == -12) {
-                            if (c != BOLT_CUTTER) {
-                                return false;
-                            }
-                            exCounter++;
-                            if (damages[exCounter] == -1) {
-                                return true;
-                            }
-                            if (damages[exCounter++] != basedamage) {
-                                return false;
-                            }
-                        } else if (damages[exCounter++] != basedamage) {
+                        } else if (damages[exCounter] == -10 || damages[exCounter] == -12) {
+                            const int expected = damages[exCounter++] == -10 ? MULTITHRUST_ENEMY : BOLT_CUTTER;
+                            if (c != expected) return false;
+                            if (damages[exCounter] == -1) return true;
+                            if (!damage_source::matches(damages[exCounter++], basedamage, c, true)) return false;
+                        } else if (!damage_source::matches(damages[exCounter++], basedamage, c, true)) {
                             if (c == HEAL_ENEMY) {
                                 if ((players[1].maxHp - players[1].hp) != damages[exCounter - 1]) {
                                     return false;
@@ -472,7 +494,9 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                             }
                         }
                         if (damages[exCounter] == -1) {
-                            return true;
+                            // 照合済みの最後の一撃も、早期 return 前に HP に反映する。
+                            if (c != HEAL_ENEMY) Player::reduceHp(players[0], basedamage);
+                            return Player::isPlayerAlive(players[0]) || allyInputEnded(Gene, genePosition - logicalTurnStart, t == 1);
                         }
                     }
                 }
@@ -511,7 +535,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                         if (players[0].sleepingTurn <= 0) {
                             const int sleepTable[4] = {37, 62, 87, 100};
                             auto probability1 = sleepTable[std::abs(players[0].sleepingTurn)];
-                            auto probability2 = lcg::getPercent(position, 100);
+                            auto probability2 = lcg::getPercent<100>(position);
                             if (probability1 >= probability2) {
                                 players[0].sleeping = false;
                                 players[0].sleepingTurn = 0;
@@ -528,7 +552,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                     actions[actionsPosition++] = action;
 
                     if (mode == -1) {
-                        BattleResult::add(result, action, basedamage, false,
+                        BattleResult::add(result, action | equipmentChange, basedamage, false,
                                           counterJ - 1,
                                           player0_has_initiative, ehp, ahp,
                                           tmpState, players[0].specialChargeTurn, players[0].mp);
@@ -558,14 +582,16 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                         Player::reduceHp(players[1], basedamage);
 
                         if (mode != -1 && mode != -2) {
-                            if (action == ATTACK_ALLY || action == MIRACLE_SLASH) {
+                            if (!Player::isPlayerAlive(players[1]) && !allyInputEnded(Gene, genePosition - logicalTurnStart, true)) return false;
+                            if (action == ATTACK_ALLY || action == MIRACLE_SLASH || action == DRAGON_SLASH ||
+                                action == CRACK_ALLY || action == CRACKLE || action == WOOSH_ALLY) {
                                 if (damages[exCounter] == -1) {
                                     return true;
                                 }
                                 if (damages[exCounter++] != -6) {
                                     return false;
                                 }
-                                if (damages[exCounter++] != basedamage) {
+                                if (!damage_source::matches(damages[exCounter++], basedamage, action, false)) {
                                     return false;
                                 }
                             }
@@ -588,7 +614,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                         }
                     }
                 } else if (mode == -1) {
-                    BattleResult::add(result, action, 0, false, counterJ - 1,
+                    BattleResult::add(result, action | equipmentChange, 0, false, counterJ - 1,
                                       player0_has_initiative, ehp, ahp,
                                       tmpState, players[0].specialChargeTurn, players[0].mp);
                 }
@@ -617,20 +643,17 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         }
 #endif
 
-        if (!Player::isPlayerAlive(players[1])) {
+        if (!Player::isPlayerAlive(players[0]) || !Player::isPlayerAlive(players[1])) {
             resetCombo(NowState);
-            return false;
-        }
-        if (!Player::isPlayerAlive(players[0])) {
-            resetCombo(NowState);
-            return false;
+            return mode != -1 && mode != -2 && damages[exCounter] == -1 &&
+                allyInputEnded(Gene, genePosition - logicalTurnStart, t == 2 || player0_has_initiative);
         }
     }
 
     resetCombo(NowState);
 
     if (mode != -1 && mode != -2) {
-        return true;
+        return damages[exCounter] == -1;
     } else {
         return false;
     }
@@ -696,7 +719,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             (*position)++; //0x021ec6f8
             (*position)++; //0x02158584 会心
             (*position)++; //偽回避 0x02157f58
-            baseDamage = FUN_021e8458_typeD(position, 5.0, 35.0);
+            baseDamage = FUN_021e8458_typeD<5>(position, 35.0);
             (*position)++; //0x021e54fc
             break;
         case BattleEmulator::MEDICINAL_HERBS:
@@ -705,11 +728,11 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             (*position)++; // 関係ない
             (*position)++; // 会心判定
             (*position)++; // 回避
-            baseDamage = FUN_021e8458_typeC(position, 35.0, 35.0, 5.0);
+            baseDamage = FUN_021e8458_typeC<35, 35, 5>(position);
             (*position)++; // 不明
             if (!players[attacker].specialCharge) {
                 (*position)++; // 必殺チャージ(敵)　0%
-                if (lcg::getPercent(position, 100) < 1) {
+                if (lcg::getPercent<100>(position) < 1) {
                     //0x021ed7a8
                     players[attacker].specialCharge = true;
                     players[attacker].specialChargeTurn = 6;
@@ -727,7 +750,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
                     kaihi = false;
                     tate = false;
                     if (players[0].acrobaticStar) {
-                        percent_tmp = lcg::getPercent(position, 100);
+                        percent_tmp = lcg::getPercent<100>(position);
                         if (percent_tmp >= 0 && percent_tmp <= 49) {
                             //return callAttackFun(ACROBATSTAR_KAIHI, position, players, attacker, defender, NowState);
                             (*position)++; //会心 0x02158584
@@ -742,11 +765,11 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
 
                     (*position)++; //会心 0x02158584
                     if (!players[0].paralysis && !players[0].sleeping) {
-                        if (!players[0].acrobaticStar && lcg::getPercent(position, 100) < 2) {
+                        if (!players[0].acrobaticStar && lcg::getPercent<100>(position) < 2) {
                             // = 10%
                             kaihi = true;
                         }
-                        if (!kaihi && lcg::getPercent(position, 100) < ShieldGuardP) {
+                        if (!kaihi && lcg::getPercent<100>(position) < ShieldGuardP) {
                             //TODO 盾の条件調べる 盾ガード
                             tate = true;
                         }
@@ -765,7 +788,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
                         baseDamage = static_cast<int>((tmp));
                         if (baseDamage == 0) {
                             //&& players[0].defence != 0.1
-                            baseDamage = lcg::getPercent(position, 2); //TODO: 0x021e81a0
+                            baseDamage = lcg::getPercent<2>(position); //TODO: 0x021e81a0
                             if (baseDamage == 1) {
                                 defenseFlag = true;
                             }
@@ -817,14 +840,14 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
         case WOOSH_ALLY:
             players[attacker].mp -= 3;
             (*position) += 2;
-            if (lcg::getPercent(position, 0x2710) < WooshSlashKaisinnP) {
+            if (lcg::getPercent<10000>(position) < WooshSlashKaisinnP) {
                 kaisinn = true;
             }
             (*position)++; //関係ない 0x021ec6f8
             (*position)++; //偽回避 0x02157f58
-            baseDamage = FUN_021e8458_typeD(position, 8, 16);
+            baseDamage = FUN_021e8458_typeD<8>(position, 16);
             if (kaisinn) {
-                tmp = baseDamage * lcg::floatRand(position, 1.5, 2.0);
+                tmp = baseDamage * lcg::floatRand<15, 20, 10>(position);
                 baseDamage = static_cast<int>((tmp));
             }
             ProcessRage(position, baseDamage, players, kaisinn); // 適当
@@ -838,7 +861,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             }
             (*position)++; //0x021e54fc
             if (!players[0].specialCharge) {
-                if (lcg::getPercent(position, 100) < 1) {
+                if (lcg::getPercent<100>(position) < 1) {
                     //0x021edaf4
                     players[attacker].specialCharge = true;
                     players[attacker].specialChargeTurn = 6;
@@ -851,14 +874,14 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             players[attacker].mp -= 3;
             (*position) += 2;
             (*position)++; //関係ない 0x021ec6f8
-            if (lcg::getPercent(position, 0x2710) < WooshSlashKaisinnP) {
+            if (lcg::getPercent<10000>(position) < WooshSlashKaisinnP) {
                 kaisinn = true;
             }
             (*position)++; //盾 0x021586fc
             (*position)++; //偽回避 0x02157f58
-            baseDamage = FUN_021e8458_typeD(position, 5, 30);
+            baseDamage = FUN_021e8458_typeD<5>(position, 30);
             if (kaisinn) {
-                tmp = baseDamage * lcg::floatRand(position, 1.5, 2.0);
+                tmp = baseDamage * lcg::floatRand<15, 20, 10>(position);
                 baseDamage = static_cast<int>((tmp));
             }
             tmp = baseDamage * 0.5;
@@ -875,7 +898,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             }
             (*position)++; //0x021e54fc
             if (!players[0].specialCharge) {
-                if (lcg::getPercent(position, 100) < 1) {
+                if (lcg::getPercent<100>(position) < 1) {
                     //0x021edaf4
                     players[attacker].specialCharge = true;
                     players[attacker].specialChargeTurn = 6;
@@ -889,7 +912,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             (*position)++; //0x02157f58 偽回避
             baseDamage = FUN_0207564c(position, players[attacker].atk, players[defender].def);
             if (baseDamage == 0) {
-                baseDamage = lcg::getPercent(position, 2); //0x021e81a0
+                baseDamage = lcg::getPercent<2>(position); //0x021e81a0
             }
             if (baseDamage != 0) {
                 (*position)++; //不明 0x021e54fc
@@ -907,7 +930,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
 
             baseDamage = FUN_0207564c(position, players[attacker].defaultATK, players[attacker].def);
             if (baseDamage == 0) {
-                baseDamage = lcg::getPercent(position, 2); //0x021e81a0
+                baseDamage = lcg::getPercent<2>(position); //0x021e81a0
             }
             if (baseDamage != 0) {
                 (*position)++; //不明 0x021e54fc
@@ -927,7 +950,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             (*position)++; //0x02158584 会心
             (*position)++; //0x021ec6f8 不明
             (*position)++; //0x02157f58 偽回避
-            baseDamage = FUN_021e8458_typeD(position, 5, 22);
+            baseDamage = FUN_021e8458_typeD<5>(position, 22);
             tmp = baseDamage * players[defender].defence;
 #if defined(lv16_sp22_hagane_atk106_def86) || defined(lv16_sp22_tamahagane_atk123_def86)
             tmp *= 0.8;
@@ -945,9 +968,9 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             (*position)++; //0x021ec6f8 不明
             (*position)++; //0x02157f58 偽回避
             if ((Id % 0xffff) == WOOSH) {
-                baseDamage = FUN_021e8458_typeD(position, 8, 14);
+                baseDamage = FUN_021e8458_typeD<8>(position, 14);
             } else {
-                baseDamage = FUN_021e8458_typeD(position, 11, 22);
+                baseDamage = FUN_021e8458_typeD<11>(position, 22);
             }
             tmp = baseDamage * players[defender].defence;
             baseDamage = static_cast<int>((tmp));
@@ -957,15 +980,15 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
         case CRACKLE:
             players[attacker].mp -= 8;
             (*position) += 2;
-            if (lcg::getPercent(position, 0x2710) < 100) {
+            if (lcg::getPercent<10000>(position) < 100) {
                 kaisinn = true;
             }
             (*position)++; //関係ない 0x021ec6f8
             (*position)++; //盾ガード 0x021586fc
             (*position)++; //偽回避 0x02157f58
-            baseDamage = FUN_021e8458_typeD(position, 8, 50);
+            baseDamage = FUN_021e8458_typeD<8>(position, 50);
             if (kaisinn) {
-                tmp = baseDamage * lcg::floatRand(position, 1.5, 2.0);
+                tmp = baseDamage * lcg::floatRand<15, 20, 10>(position);
                 baseDamage = static_cast<int>((tmp));
             }
             ProcessRage(position, baseDamage, players, kaisinn); // 適当
@@ -979,7 +1002,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             }
             (*position)++; //0x021e54fc
             if (!players[0].specialCharge) {
-                if (lcg::getPercent(position, 100) < 1) {
+                if (lcg::getPercent<100>(position) < 1) {
                     //0x021edaf4
                     players[attacker].specialCharge = true;
                     players[attacker].specialChargeTurn = 6;
@@ -992,11 +1015,11 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             (*position)++; //0x021ec6f8 不明
             (*position)++; //0x02158584 会心
             (*position)++; //0x02157f58 ニセ回避
-            baseDamage = FUN_021e8458_typeC(position, 105, 105, 15);
+            baseDamage = FUN_021e8458_typeC<105, 105, 15>(position);
             (*position)++; //0x021e54fc
             if (!players[0].specialCharge) {
                 (*position)++; //0x021ed7a8
-                if (lcg::getPercent(position, 100) < 1) {
+                if (lcg::getPercent<100>(position) < 1) {
                     //0x021edaf4
                     players[attacker].specialCharge = true;
                     players[attacker].specialChargeTurn = 6;
@@ -1017,11 +1040,11 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             (*position)++; //0x021ec6f8 不明
             (*position)++; //0x02158584 会心
             (*position)++; //0x02157f58 ニセ回避
-            baseDamage = FUN_021e8458_typeC(position, 33, 33, 3);
+            baseDamage = FUN_021e8458_typeC<33, 33, 3>(position);
             (*position)++; //不明 0x021e54fc
             if (!players[attacker].specialCharge) {
                 (*position)++; //0x021ed7a8
-                if (lcg::getPercent(position, 100) < 1) {
+                if (lcg::getPercent<100>(position) < 1) {
                     //0x021edaf4
                     players[attacker].specialCharge = true;
                     players[attacker].specialChargeTurn = 6;
@@ -1042,7 +1065,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             (*position)++; //不明
             if (!players[attacker].specialCharge && !players[attacker].sleeping && !players[attacker].paralysis) {
                 (*position)++; //必殺チャージ(敵)
-                if (lcg::getPercent(position, 100) < 1) {
+                if (lcg::getPercent<100>(position) < 1) {
                     //0x021ed7a8
                     players[attacker].specialCharge = true;
                     players[attacker].specialChargeTurn = 6;
@@ -1058,14 +1081,14 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             (*position)++; //回避
             baseDamage = FUN_0207564c(position, players[attacker].defaultATK, players[attacker].def);
             if (baseDamage == 0) {
-                baseDamage = lcg::getPercent(position, 2); //0x021e81a0
+                baseDamage = lcg::getPercent<2>(position); //0x021e81a0
             }
             if (baseDamage != 0) {
                 (*position)++; //不明 0x021e54fc
             }
             if (!players[attacker].specialCharge && !players[attacker].sleeping && !players[attacker].paralysis) {
                 (*position)++; //必殺チャージ(敵) 0x021ed7a8
-                if (lcg::getPercent(position, 100) < 1) {
+                if (lcg::getPercent<100>(position) < 1) {
                     //0x021edaf4
                     players[attacker].specialCharge = true;
                     players[attacker].specialChargeTurn = 6;
@@ -1076,10 +1099,10 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             break;
         case BattleEmulator::COUNTER:
             (*position)++; //0x02158584 会心(無効)
-            if (lcg::getPercent(position, 0x2710) < kaisinnP) {
+            if (lcg::getPercent<10000>(position) < kaisinnP) {
                 kaisinn = true;
             }
-            if (lcg::getPercent(position, 100) < 2) {
+            if (lcg::getPercent<100>(position) < 2) {
                 kaihi = true;
             }
             if (!kaihi) {
@@ -1089,7 +1112,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             if (!kaihi) {
                 baseDamage = FUN_0207564c(position, players[attacker].atk, players[defender].def);
                 if (kaisinn) {
-                    tmp = players[attacker].atk * lcg::floatRand(position, 0.95, 1.05);
+                    tmp = players[attacker].atk * lcg::floatRand<95, 105, 100>(position);
                     baseDamage = static_cast<int>((tmp));
                 }
                 //if (!kaihi) {
@@ -1133,7 +1156,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
         case BOLT_CUTTER:
             (*position) += 2;
             if (players[0].acrobaticStar) {
-                percent_tmp = lcg::getPercent(position, 100);
+                percent_tmp = lcg::getPercent<100>(position);
                 if (percent_tmp >= 0 && percent_tmp <= 49) {
                     return callAttackFun(ACROBATSTAR_KAIHI, position, players, attacker, defender, NowState);
                 }
@@ -1147,10 +1170,10 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
 
             (*position)++; //会心
             if (!players[0].paralysis && !players[0].sleeping) {
-                if (!players[defender].acrobaticStar && lcg::getPercent(position, 100) < 2) {
+                if (!players[defender].acrobaticStar && lcg::getPercent<100>(position) < 2) {
                     kaihi = true;
                 }
-                if (!kaihi && lcg::getPercent(position, 100) < ShieldGuardP) {
+                if (!kaihi && lcg::getPercent<100>(position) < ShieldGuardP) {
                     tate = true;
                 }
             }
@@ -1161,7 +1184,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
                 baseDamage = 0;
             } else {
                 if ((Id & 0xffff) == POISON_ATTACK) {
-                    if (lcg::getPercent(position, 100) < 12) {
+                    if (lcg::getPercent<100>(position) < 12) {
                         //0x021e3978 毒
                         players[defender].PoisonEnable = true;
                         players[defender].PoisonTurn = 0;
@@ -1191,7 +1214,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
                 //防御が適応される時期を調べる
                 if (baseDamage == 0) {
                     // && players[0].defence != 0.1
-                    baseDamage = lcg::getPercent(position, 2); //TODO: 0x021e81a0
+                    baseDamage = lcg::getPercent<2>(position); //TODO: 0x021e81a0
                     if (baseDamage == 1) {
                         defenseFlag = true;
                     }
@@ -1228,13 +1251,13 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             players[attacker].mp -= 2;
             (*position) += 2;
             (*position)++; //関係ない
-            if (lcg::getPercent(position, 0x2710) < 100) {
+            if (lcg::getPercent<10000>(position) < 100) {
                 kaisinn = true;
             }
             (*position)++; //回避
-            baseDamage = FUN_021e8458_typeD(position, 5, 35);
+            baseDamage = FUN_021e8458_typeD<5>(position, 35);
             if (kaisinn) {
-                tmp = baseDamage * lcg::floatRand(position, 1.5, 2.0);
+                tmp = baseDamage * lcg::floatRand<15, 20, 10>(position);
                 baseDamage = static_cast<int>((tmp));
             }
             (*position)++; //不明
@@ -1255,7 +1278,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
                 }
             }
             if (!players[0].paralysis && !players[0].sleeping) {
-                if (!players[attacker].specialCharge && lcg::getPercent(position, 100) < 1) {
+                if (!players[attacker].specialCharge && lcg::getPercent<100>(position) < 1) {
                     players[attacker].specialCharge = true;
                     players[attacker].specialChargeTurn = 6;
                 }
@@ -1270,7 +1293,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             (*position) += 2;
             (*position)++;
         //会心
-            percent_tmp = lcg::getPercent(position, 0x2710);
+            percent_tmp = lcg::getPercent<10000>(position);
             if (
                 ((Id & 0xffff) == BattleEmulator::ATTACK_ALLY && percent_tmp < kaisinnP) ||
                 ((Id & 0xffff) == BattleEmulator::DRAGON_SLASH && percent_tmp < DragonSlashKaisinnP)
@@ -1280,7 +1303,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
 
         //みかわし(相手)
             if ((Id & 0xffff) != ITEM_USE && !players[0].paralysis) {
-                if (lcg::getPercent(position, 100) < 2) {
+                if (lcg::getPercent<100>(position) < 2) {
                     kaihi = true;
                 }
                 if (!kaihi) {
@@ -1308,9 +1331,9 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
                 //0x020759ec
                 if ((Id & 0xffff) == BattleEmulator::MERCURIAL_THRUST || (Id & 0xffff) ==
                     BattleEmulator::MIRACLE_SLASH || (Id & 0xffff) == DRAGON_SLASH) {
-                    tmp *= lcg::floatRand(position, 1.5, 2.0);
+                    tmp *= lcg::floatRand<15, 20, 10>(position);
                 } else {
-                    tmp = OffensivePower * lcg::floatRand(position, 0.95, 1.05);
+                    tmp = OffensivePower * lcg::floatRand<95, 105, 100>(position);
                 }
             }
 
@@ -1335,7 +1358,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
                 }
             }
             if (players[defender].hp - baseDamage >= 0) {
-                if (!players[attacker].specialCharge && lcg::getPercent(position, 100) < 1) {
+                if (!players[attacker].specialCharge && lcg::getPercent<100>(position) < 1) {
                     players[attacker].specialCharge = true;
                     players[attacker].specialChargeTurn = 6;
                 }
@@ -1354,49 +1377,29 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
     return baseDamage;
 }
 
-//パーセントは絶対に100%にならないから誤差-1
-int BattleEmulator::FUN_021e8458_typeC(int *position, double min, double max, double base) {
-    //0x02075724
-    auto result = lcg::floatRand(position, min, max);
-    result += lcg::floatRand(position, -base, base);
-    return static_cast<int>((result));
+template<int Min, int Max, int Base>
+int BattleEmulator::FUN_021e8458_typeC(int *position) {
+    const float value = lcg::floatRand<Min, Max>(position); // consumes even for Min == Max
+    const float spread = lcg::floatRand<-Base, Base>(position); // lr: 0x02075724
+    return static_cast<int>(value + spread);
 }
 
-//パーセントは絶対に100%にならないから誤差-1
-int BattleEmulator::FUN_021e8458_typeD(int *position, double difference, double base) {
-    //0x021e8668
-    auto result = lcg::floatRand(position, -difference, difference);
-    result += base;
-    return static_cast<int>((result));
+template<int Difference>
+int BattleEmulator::FUN_021e8458_typeD(int *position, float base) {
+    const float spread = lcg::floatRand<-Difference, Difference>(position); // lr: 0x021e8668
+    return static_cast<int>(base + spread);
 }
 
-
+// The game consumes 0, 1 or 2 draws. Compare base/4 <= atk/16 in integers.
 int BattleEmulator::FUN_0207564c(int *position, int atk, int def) {
-    [[assume(atk >= 0)]];
-    [[assume(def >= 0)]];
-    double result;
-    double atk1;
-    {
-        double tmpAtk = atk * 0.5;
-        double tmpDef = def * 0.25;
-        atk1 = tmpAtk - tmpDef;
+    const int base = 2 * atk - def;
+    if (base <= 0) [[unlikely]] return 0;
+    if (base <= (atk >> 2)) [[unlikely]] {
+        return static_cast<int>(lcg::floatRand(position, 0.0f, atk * 0.0625f)); // lr: 0x020756e4
     }
-    if (atk1 <= 0) [[unlikely]] {
-        return 0;
-    }
-    auto atk2 = atk * 0.0625;
-    if (atk1 > atk2) [[likely]] {
-        auto atk4 = atk1 * 0.0625;
-        result = atk1 + lcg::floatRand(position, -atk4, atk4);
-        result = result + lcg::floatRandAttack(position);
-    } else {
-        result = lcg::floatRand(position, 0.0, atk2);
-    }
-    if (result <= 0) [[unlikely]] {
-       return 0;
-    }
-    return static_cast<int>((result));
-    //return 0;
+
+    const auto rolls = lcg::attackRolls(position); // lr: 0x02075724, then 0x02075738
+    return random_scale::attackDamage(static_cast<float>(base), rolls.spreadUnit, rolls.attack);
 }
 
 void BattleEmulator::process7A8(int *position, int baseDamage, Player players[2], int defender) {
@@ -1408,7 +1411,7 @@ void BattleEmulator::process7A8(int *position, int baseDamage, Player players[2]
         (*position)++;
         return;
     }
-    auto percent_tmp = lcg::getPercent(position, 100);
+    auto percent_tmp = lcg::getPercent<100>(position);
     for (int i = 0; i < 9; ++i) {
         if (baseDamage >= proportionTable3[i]) {
             if (percent_tmp < proportionTable2[i]) {
@@ -1425,7 +1428,7 @@ int BattleEmulator::ProcessEnemyRandomAction2A(int *position) {
     const int patternTable[6] = {43, 42, 43, 43, 42, 43};
     //125
     //43+42+43+43
-    int rand = lcg::getPercent(position, 0x100) + 1;
+    int rand = lcg::getPercent<256>(position) + 1;
 
     //std::cout << "actions rand: " << rand << std::endl;
 
@@ -1441,7 +1444,7 @@ int BattleEmulator::ProcessEnemyRandomAction2A(int *position) {
 
 int BattleEmulator::ProcessEnemyRandomAction44(int *position) {
     //0x0208aca8
-    int rnd = lcg::getPercent(position, 0x100) + 1;
+    int rnd = lcg::getPercent<256>(position) + 1;
     if (rnd <= 68) return ATTACK_ENEMY;
     if (rnd <= 68 + 58) return POISON_ATTACK;
     if (rnd <= 68 + 58 + 48) return ATTACK_ENEMY;
@@ -1531,8 +1534,8 @@ void BattleEmulator::ProcessRage(int *position, int baseDamage, Player *players,
 }
 
 int BattleEmulator::ProcessMagicBurst(int *position) {
-    auto rand1 = lcg::floatRand(position, 0.9, 1.0);
-    auto rand2 = lcg::floatRand(position, 0.9, 1.1);
+    auto rand1 = lcg::floatRand<9, 10, 10>(position);
+    auto rand2 = lcg::floatRand<9, 11, 10>(position);
     auto damage = 30 * 6 * rand1;
     auto guaranteed = 160 * rand2;
     if (damage > guaranteed) {

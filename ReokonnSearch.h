@@ -8,6 +8,7 @@ struct ReokonnState {
     uint64_t nowState = 0;
     int rngPosition = 1;
     int resultPosition = 0; // BattleResult event count, never the RNG cursor.
+    int equipmentChanges = 0;
 };
 
 struct ReokonnResult {
@@ -19,6 +20,8 @@ struct ReokonnResult {
     int length = 0;
     ReokonnState root{}, finalState{};
     BattleResult replay{};
+    int criticalHits = 0;
+    int cursorMoves = 0;
     uint64_t expanded = 0;
     uint64_t duplicates = 0;
     uint64_t collisions = 0;
@@ -33,8 +36,11 @@ struct ReokonnResult {
 
 class ReokonnSearch {
 public:
-    static constexpr int DefaultVariant = 16;
-    static constexpr int DefaultBudgetMs = 1000;
+#if defined(reo_lv6) || defined(reo_lv7)
+    static constexpr bool AllowDragonSlash = true;
+#endif
+    static constexpr int DefaultVariant = 0;
+    static constexpr int DefaultBudgetMs = 1500;
     // Replay the immutable prefix first; only the subsequent suffix is searched.
     // The default horizon is the baseline's prefixLength + 40 (at most 99).
     static ReokonnResult Run(const Player initial[2], uint64_t seed,

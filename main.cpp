@@ -1,5 +1,6 @@
 #include <iostream>
 #include <cstring>
+#include <charconv>
 #include <cmath>
 #include <vector>
 #include <iomanip>
@@ -12,6 +13,7 @@
 #include "ActionOptimizer.h"
 #include "ReokonnSearch.h"
 #include "InputBuilder.h"
+#include "LegacyDamageInput.h"
 
 #if defined(DEBUG)
 
@@ -72,9 +74,35 @@ namespace {
     constexpr int THREAD_COUNT = 4;
     // `InputBuilder` インスタンス作成
     InputBuilder builder;
+    LegacyDamageInput sources;
 
-
-#if defined(kbattle_v2_Normal)
+#if defined(reo_lv7)
+    constexpr Player BasePlayers[2] = {
+        // プレイヤー1
+        {
+            setting::Ally_MAX_HP, setting::Ally_MAX_HP, 44, 44, 41, 41, setting::ALLY_SPEED, setting::ALLY_SPEED, 20,setting::ALLY_CURRENT_MP, // 最初のメンバー
+            setting::Ally_MAX_MP, true
+        },//装備なし25
+        // プレイヤー2
+        {
+            setting::ENEMY_MAX_HP, setting::ENEMY_MAX_HP, 53, 53, 50, 50, setting::ENEMY_SPEED, setting::ENEMY_SPEED, 0, 255, // 最初のメンバー
+            255, false
+        }
+    };
+#elif defined(reo_lv6)
+    constexpr Player BasePlayers[2] = {
+        // プレイヤー1
+        {
+            setting::Ally_MAX_HP, setting::Ally_MAX_HP, 42, 42, 39, 39, setting::ALLY_SPEED, setting::ALLY_SPEED, 18,setting::ALLY_CURRENT_MP, // 最初のメンバー
+            setting::Ally_MAX_MP, true
+        },
+        // プレイヤー2
+        {
+            setting::ENEMY_MAX_HP, setting::ENEMY_MAX_HP, 53, 53, 50, 50, setting::ENEMY_SPEED, setting::ENEMY_SPEED, 0, 255, // 最初のメンバー
+            255, false
+        }
+    };
+#elif defined(kbattle_v2_Normal)
     constexpr Player BasePlayers[2] = {
         // プレイヤー1
         {
@@ -93,6 +121,7 @@ namespace {
     void printHeader(std::stringstream &ss) {
         ss << std::left << std::setw(6) << "turn"
                 << std::setw(18) << "sp"
+                << std::setw(8) << "equip"
                 << std::setw(18) << "aAct"
                 << std::setw(18) << "eAct1"
                // << std::setw(18) << "eAct2"
@@ -104,7 +133,7 @@ namespace {
                 << std::setw(6) << "amp"
                 << std::setw(6) << "ini"
                 << std::setw(6) << "Sct" << "\n";
-        ss << std::string(100, '-') << "\n"; // 区切り線を出力
+        ss << std::string(108, '-') << "\n"; // 区切り線を出力
     }
 
     std::string dumpTable(BattleResult &result, int32_t gene[350], int PastTurns);
@@ -115,13 +144,13 @@ namespace {
         int currentTurn = -1;
         int eDamage[2] = {-1, -1}, aDamage = -1;
         bool initiative_tmp = false;
-        std::string eAction[2], aAction, sp, tmpState, ATKTurn1, DEFTurn1, magicMirrorTurn1, specialChargeTurn1, amp1,
+        std::string eAction[2], aAction, equipmentChange, sp, tmpState, ATKTurn1, DEFTurn1, magicMirrorTurn1, specialChargeTurn1, amp1,
                 ahp2,
                 ehp2, amp2, poisonTurn1, SpeedTurn1;
         auto counter = 0;
         // データのループ
         for (int i = 0; i < result.position; ++i) {
-            auto action = result.actions[i];
+            auto action = result.actions[i] & BattleEmulator::ACTION_ID_MASK;
             auto damage = result.damages[i];
             auto turn = result.turns[i];
             auto initiative = result.initiative[i];
@@ -150,6 +179,7 @@ namespace {
                         ss6
                                 << std::left << std::setw(6) << (currentTurn + 1)
                                 << std::setw(18) << sp
+                                << std::setw(8) << equipmentChange
                                 << std::setw(18) << aAction
                                 << std::setw(18) << eAction[0]
                                 //<< std::setw(18) << eAction[1]
@@ -169,6 +199,7 @@ namespace {
                 eAction[0] = "";
                 eAction[1] = "";
                 aAction = "";
+                equipmentChange = "";
                 eDamage[0] = 0;
                 eDamage[1] = 0;
                 aDamage = 0;
@@ -193,6 +224,9 @@ namespace {
                 ehp2 = std::to_string(ehp1);
                 amp2 = std::to_string(amp);
                 aAction = BattleEmulator::getActionName(action);
+                if (result.actions[i] & BattleEmulator::ACTION_EQUIPMENT_CHANGED) {
+                    equipmentChange = (result.actions[i] & BattleEmulator::ACTION_BARE_HANDS) ? "sude" : "on";
+                }
                 aDamage = damage;
                 if (specialChargeTurn > 0) {
                     specialChargeTurn1 = std::to_string(specialChargeTurn);
@@ -220,6 +254,7 @@ namespace {
             ss6
                     << std::left << std::setw(6) << (currentTurn + 1)
                     << std::setw(18) << sp
+                    << std::setw(8) << equipmentChange
                     << std::setw(18) << aAction
                     << std::setw(18) << eAction[0]
                     //<< std::setw(18) << eAction[1]
@@ -286,6 +321,7 @@ namespace {
         std::cout  << R"(h0 = Enemy Heal 0)" << std::endl;
         std::cout  << R"(a13 = Ally Attack 13 damage)" << std::endl;
         std::cout  << R"(h35 = Ally Heal 35)" << std::endl;
+        std::cout  << R"(herb31 or y31 = Medicinal Herbs 31)" << std::endl;
         std::cout  << R"(35 = Enemy Heal 35)" << std::endl;
         std::cout  << R"(0 = Enemy Heal 0 or Enemy 0 Damage)" << std::endl;
         std::cout  << R"(b or d = Defense)" << std::endl;
@@ -297,9 +333,28 @@ namespace {
         std::cerr << "error: Not enough argc!!" << std::endl;
     }
 
-    NOINLINE bool ProcessInputBuilder(const int argc, char *argv[]) {
+    NOINLINE bool ProcessInputBuilder(int argc, char *argv[]) {
+        if (!sources.separate(argc, argv)) return false;
         // 4番目以降の引数を `push()` に入れる
         for (int i = 4; i < argc; ++i) {
+            if (std::strncmp(argv[i], "herb", 4) == 0) {
+                int amount = -5; // 数値なしの旧入力
+                if (argv[i][4] != '\0') {
+                    const char *end = argv[i] + std::strlen(argv[i]);
+                    const auto [ptr, ec] = std::from_chars(argv[i] + 4, end, amount);
+                    if (ec != std::errc{} || ptr != end || amount < 0) return false;
+                }
+                builder.push(amount, 'y'); // 既存の y数字 と同じ -15, 回復量
+                continue;
+            }
+            if (isMatchStrWithTrim(argv[i], "ac")) {
+                builder.push(0, 'z');
+                continue;
+            }
+            if (isMatchStrWithTrim(argv[i], "x")) {
+                builder.push(0, 'x');
+                continue;
+            }
             if (isMatchStrWithTrim(argv[i], "h") || isMatchStrWithTrim(argv[i], "ah")) {
                 builder.push(-5, 'h');
                 continue;
@@ -319,10 +374,22 @@ namespace {
         return true;
     }
 
+    // 敵先行で死亡したターンは味方行動列にない。入力照合側でのみ観測末尾まで再生する。
+    static bool isDefeated(const Player initial[2], uint64_t seed, const int aActions[350],
+                           const int damages[350]) {
+        Player players[2] = {initial[0], initial[1]};
+        int position = 1;
+        uint64_t nowState = 0;
+        lcg::init(seed);
+        const bool matched = BattleEmulator::Main(&position, 350, aActions, players, nullptr, seed,
+                                                  nullptr, damages, 350, &nowState);
+        return matched && !Player::isPlayerAlive(players[0]);
+    }
+
     NOINLINE int ProgramMain(int hours, int minutes, int seconds) {
         // 構造体の組み合わせを作成
         try {
-            auto results = builder.makeStructure();
+            auto results = sources.checked(builder.makeStructure(), true);
             for (const auto &result: results) {
                 result.print(); // 結果の出力
 
@@ -348,6 +415,10 @@ namespace {
                 auto seed = BruteForceRequest(BasePlayers, hours, minutes, seconds, result.AactionsCounter, aActions,
                                               damages);
                 if (foundSeeds == 1) {
+                    if (isDefeated(BasePlayers, seed, aActions, damages)) {
+                        std::cout << "**YOU WILL NOW LOSE!**\n";
+                        continue;
+                    }
                     std::stringstream ss;
                     SearchRequest(BasePlayers, seed, aActions, ss);
                     std::cout << ss.str() << std::endl;
@@ -387,7 +458,10 @@ namespace {
             << ", nowState: 0x" << std::hex << search.finalState.nowState << std::dec
             << ", replay: " << search.replayVerified
             << ", first_ms: " << search.firstVictoryMs
-            << ", elapsed_ms: " << search.elapsedMs << '\n';
+            << ", elapsed_ms: " << search.elapsedMs
+            << ", equipmentChanges: " << search.finalState.equipmentChanges
+            << ", criticalHits: " << search.criticalHits
+            << ", cursorMoves: " << search.cursorMoves << '\n';
     }
 
     void PerformanceDebug(const char *name, int turnProcessed, double elapsed_time1, uint64_t seeds) {
@@ -769,9 +843,13 @@ int main(int argc, char *argv[]) {
 
 #if defined(DEBUG3)
 
-    uint64_t seed = 0x03005d95;;
+    uint64_t seed = 0x0d2039a2;;
 
+#if defined(reo_lv6) || defined(reo_lv7)
+    int actions[350] = {BattleEmulator::HEAL, -1};
+#else
     int actions[350] = {BattleEmulator::ATTACK_ALLY, -1,};
+#endif
     std::stringstream ss;
     SearchRequest(BasePlayers, seed, actions, ss);
     std::cout << ss.str() << std::endl;
@@ -797,7 +875,7 @@ int main(int argc, char *argv[]) {
     }
 
 
-    ProcessInputBuilder(argc, argv);
+    if (!ProcessInputBuilder(argc, argv)) return 1;
     auto exitCode = ProgramMain(hours, minutes, seconds);
     std::cout << performanceLogger.rdbuf();
 #if defined(DEBUG)
@@ -874,7 +952,7 @@ namespace {
         }
 
         try {
-            wasmResults = builder.makeStructure();
+            wasmResults = sources.checked(builder.makeStructure(), true);
         } catch (const std::exception &e) {
             wasmLastError = e.what();
             return false;
@@ -991,6 +1069,17 @@ EMSCRIPTEN_KEEPALIVE const char *wasm_search_dump(int resultIndex, uint64_t seed
         return wasmLastDump.c_str();
     }
 
+    const auto &result = wasmResults[static_cast<size_t>(resultIndex)];
+    if (result.AactionsCounter >= 0 && result.AactionsCounter < 350 &&
+        result.AII_damageCounter >= 0 && result.AII_damageCounter < 350) {
+        int actions[350] = {}, damages[350] = {};
+        fillArraysFromResult(result, actions, damages);
+        if (isDefeated(BasePlayers, seed, actions, damages)) {
+            wasmLastDump = "**YOU WILL NOW LOSE!**\n";
+            wasmLastTurnProcessed = BattleEmulator::getTurnProcessed();
+            return wasmLastDump.c_str();
+        }
+    }
     wasmLastDump = buildDumpOutput(BasePlayers, seed, wasmResults[static_cast<size_t>(resultIndex)], numThreads,
                                    dropbug != 0);
     wasmLastTurnProcessed = BattleEmulator::getTurnProcessed();
