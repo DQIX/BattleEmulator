@@ -140,6 +140,7 @@ const VisionNew = (() => {
         bilyouma:    ['病魔パンデルム',       96, .60, .51, .53, .49],
         zilyadama:   ['魔神ジャダーマ',      135, .46, .58, .54, .50],
         nusisama1:   ['ぬしさま',            128, .43, .64, .62, .51],
+        nusisama2:   ['ぬしさま',            128, .43, .64, .62, .51],
         isinobanninn:['石の番人',             99, .51, .56, .54, .48],
         zuo:         ['妖毒虫ズオー',         86, .56, .53, .52, .49],
         anonn:       ['アノン',               43, .53, .52, .55, .50],
@@ -218,6 +219,8 @@ const VisionNew = (() => {
         if (!name) return null;
         const matches = Object.values(battleThresholds).filter(([n])=>n===name);
         if (matches.length<2) return matches[0];
+        // These entrances have the same text. Only select the rematch explicitly.
+        if (name === 'ぬしさま') return selected === battleThresholds.nusisama2 ? selected : battleThresholds.nusisama1;
         if (!pixels) return matches.includes(selected) ? selected : matches[0];
         // A rematch can follow the first battle without a manual branch change.
         // Use the floor during the entrance, not the previously selected boss.
@@ -967,7 +970,7 @@ const VisionNew = (() => {
     function buildEarlyInput(branch, history, h='?', m='?', s='?', actions) {
         const formats = earlyInputs[branch];
         if (!formats) return '';
-        const tokens = [];
+        const tokens = [], sources = [];
         for (const {actionId, damage} of history) {
             const id = actions?.[actionId]?.commandId ?? actionId;
             const format = formats[id];
@@ -976,15 +979,18 @@ const VisionNew = (() => {
                 const token = Number.isInteger(damage) && damage >= 0 ? format(damage) : formats.unread?.[id];
                 if (token == null) break;
                 tokens.push(token);
+                // Healing amounts and inferred status markers are not damage slots.
+                if (actions?.[actionId]?.damage && actions[actionId].damage !== 'heal') sources.push(id);
             } else if (format) tokens.push(format);
         }
-        return tokens.length ? `${h} ${m} ${s} ${tokens.join(' ')}` : '';
+        if (!tokens.length) return '';
+        const input = `${h} ${m} ${s} ${tokens.join(' ')}`;
+        return sources.length ? `${input}-${sources.join(' ')}-` : input;
     }
 
-    // Vision-native branches and Burudoga v9 use enemy-ally-damages instead.
+    // Grouped input: enemy-ally-damages-sourceIDs-. Old three-list inputs remain valid.
     function buildGroupedInput(history, h='?', m='?', s='?') {
-        const enemy = [], ally = [], damages = [];
-        let sources = '';
+        const enemy = [], ally = [], damages = [], sources = [];
         for (const {actionId, damage} of history) {
             const action = this.actions[actionId];
             // Never shift later damage values into an unread slot.
@@ -993,12 +999,12 @@ const VisionNew = (() => {
             if (action.damage) {
                 damages.push(damage);
                 // Grouping actions by side loses who dealt each chronological hit.
-                if (this.damageSources) sources += action.ally ? 'A' : 'E';
+                sources.push(action.commandId ?? actionId);
             }
         }
         if (!enemy.length && !ally.length) return '';
         const input = `${h} ${m} ${s} ${enemy.join(' ')}-${ally.join(' ')}-${damages.join(' ')}-`;
-        return sources ? `${input}${sources}-` : input;
+        return sources.length ? `${input}${sources.join(' ')}-` : input;
     }
 
     // Load boss scripts after vision_new.js and before vision.js. Example schema:
@@ -1188,17 +1194,20 @@ const VisionNew = (() => {
             return slimeEnemies.findIndex(name => text.startsWith(name+'に')) + 1;
         },
         encode(history, h='?', m='?', s='?') {
-            const enemies = [], hero = [], damages = [];
+            const enemies = [], hero = [], damages = [], sources = [];
             for (const {actionId, damage, target} of history) {
                 const action = this.actions[actionId];
                 if (!action || (action.damage && (!Number.isInteger(damage) || damage < 0))) break;
                 if (!action.ally) enemies.push(action.commandId ?? actionId);
                 else if (!action.guest) hero.push(actionId === 25 && target ? `25:${target}` : actionId);
-                if (action.damage) damages.push(damage);
+                if (action.damage) {
+                    damages.push(damage);
+                    sources.push(actionId); // Preserve the guest and individual enemy slots.
+                }
             }
-            // Unlike buildGroupedInput, prepare() expects exactly two separators.
             if (!hero.length || (!enemies.length && !damages.length)) return '';
-            return `${h} ${m} ${s} ${enemies.join(' ')}-${hero.join(' ')}-${damages.join(' ')}`;
+            const input = `${h} ${m} ${s} ${enemies.join(' ')}-${hero.join(' ')}-${damages.join(' ')}`;
+            return sources.length ? `${input}-${sources.join(' ')}-` : input;
         }
     });
 
@@ -1279,6 +1288,9 @@ const VisionNew = (() => {
     registerTextBattle('nusisama1_v2_new_arugo', [1], [
         [71,'つなみ','つなみを',true], [72,'なぎはらい','なぎはら',true]
     ], [...oldSkills, herb, defend]);
+    registerTextBattle('nusisama2_new_arugo', [2], [critical,
+        [69,'つなみ','つなみを',true], [70,'なぎはらい','なぎはら',true]
+    ], bossAlly, true);
     registerTextBattle('isinobanninn', [2], [enemyPsyche,
         [83,'マジックバリア','マジックバリアを'], [85,'ふみつけ',/おおきな.で.{1,3}[つづ□]けてき[ただ]/,true],
         [86,'じひびき','はげしくゆさぶった',true]
@@ -1355,7 +1367,6 @@ const VisionNew = (() => {
     // emulator uses its ATTACK_ENEMY=1 / ATTACK_ALLY=25 numbering.
     registerBoss('burudoga_v9_new_arugo', {
         bossName: 'ブルドーガ',
-        damageSources: true,
         phrases: ['ガレキを', 'やくそうを', 'ホイミを', 'せいすいを'],
         turnActions: {enemyOdd:1, enemyEven:1, ally:1},
         actions: {

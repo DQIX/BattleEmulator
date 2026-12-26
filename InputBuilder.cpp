@@ -45,8 +45,6 @@ void InputBuilder::push(int damage, const char prefix) {
         entry.candidates.push_back(BattleEmulator::KASAP);
     } else if (damage == -4) {
         entry.candidates.push_back(BattleEmulator::SWEET_BREATH);
-    } else if (damage == 0) {
-        entry.candidates.push_back(BattleEmulator::ATTACK_ENEMY);
     } else if (prefix == 'm') {
         entry.candidates.push_back(BattleEmulator::SLEEPING);
     } else if (prefix == 'a') {

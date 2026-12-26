@@ -6,6 +6,7 @@
 #include <iostream>
 #include <cmath>
 #include "BattleEmulator.h"
+#include "DamageSources.h"
 
 #include <array>
 
@@ -613,8 +614,13 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                     return false;
                                 }
                                 exCounter++;
-                            } else if (damages[exCounter++] != basedamage) {
-                                return false;
+                            } else {
+                                // OCR reports the same attack cue for 1 and 69. An explicit
+                                // poison ID still requires POISON_ATTACK, never a normal hit.
+                                const int hit = damages[exCounter++];
+                                if (!damage_source::matches(hit, basedamage, c, true) &&
+                                    !(c == POISON_ATTACK && damage_source::matches(hit, basedamage, ATTACK_ENEMY, true)))
+                                    return false;
                             }
                             if (damages[exCounter] == -1) {
                                 startTurn = counterJ;
@@ -727,8 +733,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                     startTurn = counterJ;
                                     return true;
                                 }
-                                //int need = ;
-                                if (damages[exCounter++] != basedamage) {
+                                if (!damage_source::matches(damages[exCounter++], basedamage, action, false)) {
                                     return false;
                                 }
                                 if (damages[exCounter] == -1) {
@@ -846,7 +851,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         }
     }
     if (mode != -1 && mode != -2) {
-        return true;
+        return damages[exCounter] == -1;
     } else {
         return false;
     }
