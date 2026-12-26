@@ -558,6 +558,14 @@ int BattleEmulator::getStartTurn() {
     return startTurn;
 }
 
+// 照合専用。選択しただけで行動枠が来なかった場合は、今ターンの入力も未消費。
+static inline bool allyInputEnded(const int32_t gene[350], int current, bool acted) noexcept {
+    if (current < 0) return true;
+    if (!acted) return false;
+    const int next = current + 1;
+    return next >= 350 || gene[next] == 0 || gene[next] == -1;
+}
+
 void BattleEmulator::ResetTurnProcessed() {
     threadTurnProcessed = 0;
 }
@@ -1280,7 +1288,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                 if (mode != -1 && mode != -2) {
                                     if (damages[exCounter] == -1) {
                                         startTurn = counterJ - 1;
-                                        return true;
+                                        return anyEnemyAlive() || (allyInputEnded(Gene, genePosition, true) && eActions[exCounter1] == -1);
                                     }
                                     if (damages[exCounter++] != basedamage) return false;
                                 }
@@ -1290,7 +1298,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                     (action == ATTACK_ALLY || action == MERCURIAL_THRUST)) {
                                     if (damages[exCounter] == -1) {
                                         startTurn = counterJ - 1;
-                                        return true;
+                                        return anyEnemyAlive() || (allyInputEnded(Gene, genePosition, true) && eActions[exCounter1] == -1);
                                     }
                                     if (damages[exCounter++] != basedamage) return false;
                                 }
@@ -1480,7 +1488,11 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
             }
 
             if (!Player::isPlayerAlive(players[0]) || !anyEnemyAlive()) {
-                if (mode == -1 || mode == -2 || damages[exCounter] != -1) return false;
+                if (mode == -1 || mode == -2 || damages[exCounter] != -1 ||
+                    eActions[exCounter1] != -1) return false;
+                const auto hero = std::find(std::begin(order), std::end(order), 0);
+                const auto last = std::find(std::begin(order), std::end(order), actor);
+                if (!allyInputEnded(Gene, genePosition, hero <= last)) return false;
                 startTurn = counterJ - 1;
                 return true;
             }
