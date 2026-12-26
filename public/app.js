@@ -822,26 +822,10 @@ function normalizeSearchRangeSeconds(value) {
 
 function setOffsetSeconds(value) {
     const normalized = normalizeOffsetSeconds(value);
+    state.offsetSeconds = normalized;
     if (ui.offsetSeconds) {
         ui.offsetSeconds.value = String(normalized);
     }
-    if (normalized === state.offsetSeconds) return;
-    // Rebase the internal clock as if the new Offset had been set at start.
-    // Keep the displayed time, capture timestamp and action input unchanged.
-    if (state.autoTimerAnchor) {
-        state.autoTimerAnchor.totalSeconds = state.autoTimerAnchor.totalSeconds - state.offsetSeconds + normalized;
-    }
-    const lastUse = state.autoTimerLastUse;
-    if (lastUse) {
-        lastUse.offsetSecondsAtUse = normalized;
-        lastUse.preciseTimeUnitsAtUse = lastUse.inputTimeUnitsAtUse + offsetSecondsToTimeUnits(normalized);
-        if (lastUse.fromAudio) {
-            lastUse.autoTimerInternalSec = lastUse.audioSample.detectionSeconds + normalized;
-        }
-    }
-    state.offsetSeconds = normalized;
-    state.searchWindow = null;
-    updateAutoTimerPreview();
 }
 
 function setSearchRangeSeconds(value) {
@@ -1231,7 +1215,7 @@ function computeAutoTimerAppliedSeconds(nowPerf = performance.now()) {
     if (seconds === null) {
         return null;
     }
-    return seconds - normalizeOffsetSeconds(state.offsetSeconds);
+    return seconds - state.autoTimerAnchor.displayOffsetSeconds;
 }
 
 function updateAutoTimerButtons() {
@@ -1277,7 +1261,9 @@ function scheduleAutoTimerTick() {
 function setAutoTimerAnchorSeconds(totalSeconds, perfNow) {
     state.autoTimerAnchor = {
         totalSeconds,
-        perfNow
+        perfNow,
+        // Keep the Offset used to build this anchor, independent of later search edits.
+        displayOffsetSeconds: state.autoTimerLastUse?.offsetSecondsAtUse ?? state.offsetSeconds
     };
     setAutoTimerStatusText(getAutoTimerStatusReadyText());
     scheduleAutoTimerTick();
@@ -1309,8 +1295,8 @@ window.battleAutoTimer = Object.freeze({
         const now = performance.now();
         if (!state.autoTimerAnchor || !Number.isFinite(onset) || onset < state.autoTimerAnchor.perfNow
             || onset > now || now - onset > 3000 || state.autoTimerLastUse?.perfNow >= onset) return null;
-        // OCR may identify the enemy several seconds later. Freeze both times without Offset.
-        return {onset, seconds: computeAutoTimerAppliedSeconds(onset), detectionSeconds: computeAutoTimerAppliedSeconds(now)};
+        // OCR may identify the enemy several seconds later. Freeze both clocks now.
+        return {onset, seconds: computeAutoTimerAppliedSeconds(onset), autoTimerInternalSec: computeAutoTimerSeconds(now)};
     },
     applyAudioFrame(sample, lagMs) {
         const captureTime = sample.onset + lagMs;
@@ -1324,7 +1310,7 @@ window.battleAutoTimer = Object.freeze({
         } else if (last?.perfNow >= Math.min(sample.onset, captureTime)) return null;
         applyAutoTimerToInput(captureTime, sample.seconds + lagMs / 1000);
         state.autoTimerLastUse.audioSample = sample;
-        state.autoTimerLastUse.autoTimerInternalSec = sample.detectionSeconds + state.offsetSeconds;
+        state.autoTimerLastUse.autoTimerInternalSec = sample.autoTimerInternalSec;
         return {time: state.autoTimerLastUse.timeText,
             fraction: formatFractionDigits(state.autoTimerLastUse.fractionDigits)};
     }
