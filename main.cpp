@@ -13,6 +13,7 @@
 #include "ActionOptimizer.h"
 #include "AnonnSearch.h"
 #include "InputBuilder.h"
+#include "LegacyDamageInput.h"
 
 #ifdef DEBUG
 
@@ -81,6 +82,7 @@ namespace {
 #endif
     // `InputBuilder` インスタンス作成
     InputBuilder builder;
+    LegacyDamageInput sources;
 
 #if defined(erusionn_lv21)
     constexpr Player BasePlayers[2] = {
@@ -397,9 +399,18 @@ namespace {
      * @return 入力が正常に処理され、ビルダーに追加された場合はtrueを返し、
      *         引数の個数が不十分または他のエラーが発生した場合はfalseを返します。
      */
-     NOINLINE bool ProcessInputBuilder(const int argc, char *argv[]) {
+     NOINLINE bool ProcessInputBuilder(int argc, char *argv[]) {
+        if (!sources.separate(argc, argv)) return false;
         // 4番目以降の引数を `push()` に入れる
         for (int i = 4; i < argc; ++i) {
+            if (isMatchStrWithTrim(argv[i], "u")) {
+                builder.push(0, 'u'); // すてみ
+                continue;
+            }
+            if (isMatchStrWithTrim(argv[i], "x")) {
+                builder.push(0, 'x');
+                continue;
+            }
             if (isMatchStrWithTrim(argv[i], "b") || isMatchStrWithTrim(argv[i], "s") || isMatchStrWithTrim(argv[i], "ab") || isMatchStrWithTrim(argv[i], "as")) {
                 builder.push(InputBuilder::TYPE_BUFF_ALLY, InputBuilder::PREFIX_BUFF_ALLY);
                 continue;
@@ -436,6 +447,18 @@ namespace {
         return true;
     }
 
+    // 敵先行で死亡したターンは味方行動列にない。入力照合側でのみ観測末尾まで再生する。
+    static bool isDefeated(const Player initial[2], uint64_t seed, const int aActions[350],
+                           const int damages[350]) {
+        Player players[2] = {initial[0], initial[1]};
+        int position = 1;
+        uint64_t nowState = 0;
+        lcg::init(seed);
+        const bool matched = BattleEmulator::Main(&position, 350, aActions, players, nullptr, seed,
+                                                  nullptr, damages, 350, &nowState);
+        return matched && !Player::isPlayerAlive(players[0]);
+    }
+
     /**
      * このexeのメインロジック。
      *
@@ -447,7 +470,7 @@ namespace {
     NOINLINE int ProgramMain(int hours, int minutes, int seconds) {
         // 構造体の組み合わせを作成
         try {
-            auto results = builder.makeStructure();
+            auto results = sources.checked(builder.makeStructure());
             for (const auto &result: results) {
                 result.print(); // 結果の出力
 
@@ -473,6 +496,10 @@ namespace {
                 auto seed = BruteForceRequest(BasePlayers, hours, minutes, seconds, result.AactionsCounter, aActions,
                                               damages);
                 if (foundSeeds == 1) {
+                    if (isDefeated(BasePlayers, seed, aActions, damages)) {
+                        std::cout << "**YOU WILL NOW LOSE!**\n";
+                        continue;
+                    }
                     auto test = SearchRequest(BasePlayers, seed, aActions, THREAD_COUNT, true);
                     if (!test) {
                         std::cout << "The first search request failed." << std::endl;
@@ -1130,7 +1157,7 @@ namespace {
         }
 
         try {
-            wasmResults = builder.makeStructure();
+            wasmResults = sources.checked(builder.makeStructure());
         } catch (const std::exception &e) {
             wasmLastError = e.what();
             return false;
@@ -1266,6 +1293,17 @@ EMSCRIPTEN_KEEPALIVE const char *wasm_search_dump(int resultIndex, uint64_t seed
         return wasmLastDump.c_str();
     }
 
+    const auto &result = wasmResults[static_cast<size_t>(resultIndex)];
+    if (result.AactionsCounter >= 0 && result.AactionsCounter < 350 &&
+        result.AII_damageCounter >= 0 && result.AII_damageCounter < 350) {
+        int actions[350] = {}, damages[350] = {};
+        fillArraysFromResult(result, actions, damages);
+        if (isDefeated(BasePlayers, seed, actions, damages)) {
+            wasmLastDump = "**YOU WILL NOW LOSE!**\n";
+            wasmLastTurnProcessed = BattleEmulator::getTurnProcessed();
+            return wasmLastDump.c_str();
+        }
+    }
     wasmLastDump = buildDumpOutput(BasePlayers, seed, wasmResults[static_cast<size_t>(resultIndex)], numThreads,
                                    dropbug != 0);
     wasmLastTurnProcessed = BattleEmulator::getTurnProcessed();
