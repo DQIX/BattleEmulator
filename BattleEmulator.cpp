@@ -167,6 +167,14 @@ int BattleEmulator::getStartTurn() {
     return startTurn;
 }
 
+// 照合専用。選択しただけで行動枠が来なかった場合は、今ターンの入力も未消費。
+static inline bool allyInputEnded(const int32_t gene[350], int current, bool acted) noexcept {
+    if (current < 0) return true;
+    if (!acted) return false;
+    const int next = current + 1;
+    return next >= 350 || gene[next] == 0 || gene[next] == -1;
+}
+
 void BattleEmulator::ResetTurnProcessed() {
     threadTurnProcessed = 0;
 }
@@ -370,7 +378,9 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         }
 
         // ソートされた結果を出力
-        for (int t = 0; t < 2; ++t) {
+        // 両者の処理を終えた場合（ターン末の毒など）は t == 2。
+        int t;
+        for (t = 0; t < 2; ++t) {
             if (!Player::isPlayerAlive(players[1])) {
                 break;
             }
@@ -433,7 +443,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                         startTurn = counterJ;
                         // 照合済みの最後の一撃も、早期 return 前に HP に反映する。
                         Player::reduceHp(players[0], basedamage);
-                        return true;
+                        return Player::isPlayerAlive(players[0]) || allyInputEnded(Gene, genePosition - logicalTurnStart, t == 1);
                     }
                     if (mode <= exCounter) {
                         startTurn = counterJ;
@@ -561,6 +571,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                     } else {
                         Player::reduceHp(players[1], basedamage);
                         if (mode != -1 && mode != -2) {
+                            if (!Player::isPlayerAlive(players[1]) && !allyInputEnded(Gene, genePosition - logicalTurnStart, true)) return false;
                             if (damages[exCounter] == -1) {
                                 startTurn = counterJ;
                                 return true;
@@ -635,6 +646,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 
         if (!Player::isPlayerAlive(players[0]) || !Player::isPlayerAlive(players[1])) {
             if (mode == -1 || mode == -2 || damages[exCounter] != -1) return false;
+            if (!allyInputEnded(Gene, genePosition - logicalTurnStart, t == 2 || player0_has_initiative)) return false;
             startTurn = counterJ;
             return true;
         }
