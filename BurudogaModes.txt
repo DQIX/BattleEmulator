@@ -1,0 +1,25 @@
+# Level Weapon Shield  Native suffix           Web suffix
+lv1 ougi  tate    lv1_tate                lv1_tate
+lv1 ougi  no_tate lv1_no_tate             lv1_no_tate
+lv1 heisi tate    lv1_tate_soldier        lv1_tate_soldier
+lv1 heisi no_tate lv1_no_tate_soldier     lv1_no_tate_soldier
+lv1 dou   tate    lv1_tate_copper         lv1_tate_copper
+lv1 dou   no_tate lv1_no_tate_copper      lv1_no_tate_copper
+lv2 ougi  tate    lv2_tate                lv2_tate
+lv2 ougi  no_tate lv2_no_tate             lv2_no_tate
+lv2 heisi tate    lv2_tate_soldier        lv2_tate_soldier
+lv2 heisi no_tate lv2_no_tate_soldier     lv2_no_tate_soldier
+lv2 dou   tate    lv2_tate_copper         lv2_tate_copper
+lv2 dou   no_tate lv2_no_tate_copper      lv2_no_tate_copper
+lv3 ougi  tate    lv3_tate_ougi           lv3_tate_ougi
+lv3 ougi  no_tate lv3_no_tate_ougi        lv3_no_tate_ougi
+lv3 heisi tate    lv3_tate                lv3_tate
+lv3 heisi no_tate no_lv3                  lv3_no_tate
+lv3 dou   tate    lv3_tate_copper         lv3_tate_copper
+lv3 dou   no_tate lv3_no_tate_copper      lv3_no_tate_copper
+lv4 ougi  tate    lv4_tate_ougi           lv4_tate_ougi
+lv4 ougi  no_tate lv4_no_tate_ougi        lv4_no_tate_ougi
+lv4 heisi tate    tate                    v9_tate
+lv4 heisi no_tate no                      v9_no_tate
+lv4 dou   tate    lv4_tate_copper         lv4_tate_copper
+lv4 dou   no_tate lv4_no_tate_copper      lv4_no_tate_copper

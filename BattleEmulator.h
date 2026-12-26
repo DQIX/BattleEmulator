@@ -9,14 +9,17 @@
 #include <cstdint>
 #include <optional>
 #include "Player.h"
+#include "BurudogaMode.h"
 #include "BattleResult.h"
 
 class BattleEmulator {
 public:
     static constexpr int ACTION_ID_MASK = 0xffff;
     static constexpr int ACTION_BARE_HANDS = 1 << 16;
-    static constexpr int BARUBOROSU_EQUIPPED_ATK = 29;
-    static constexpr int BARUBOROSU_BARE_HANDS_ATK = 16;
+
+    static constexpr int BARUBOROSU_EQUIPPED_ATK = BurudogaMode::attack;
+    static constexpr int BARUBOROSU_BARE_HANDS_ATK = BurudogaMode::stats.strength;
+
 
     static constexpr int TYPE_2A = 0;
     static constexpr int TYPE_2B = 1;
@@ -119,6 +122,8 @@ public:
         int exCounter = 0;
         uint64_t nowState = 0;
         StepSummary *summary = nullptr;
+        const int *enemyActions = nullptr;
+        const char *damageSources = nullptr; // Command ID or legacy A/E per damage, indexed by exCounter.
     };
 
     struct StepResult {
@@ -134,7 +139,8 @@ public:
 
     static bool
     Main(int *position, int RunCount, const int32_t Gene[350], Player *players,
-         BattleResult* result, uint64_t seed, const int eActions[350], const int damages[350], int mode, uint64_t *NowState);
+         BattleResult* result, uint64_t seed, const int eActions[350], const int damages[350], int mode, uint64_t *NowState,
+         const char damageSources[350] = nullptr);
 
     static std::string getActionName(int actionId);
 
@@ -159,9 +165,11 @@ private:
 
     static int ProcessEnemyRandomAction2b(int *position);
 
-    static int FUN_021e8458_typeC(int *position, double min, double max, double base);
+    template<int Min, int Max, int Base>
+    static int FUN_021e8458_typeC(int *position);
 
-    static int FUN_021e8458_typeD(int *position, double difference, double base);
+    template<int Difference>
+    static int FUN_021e8458_typeD(int *position, float base);
 
     static int callAttackFun(int32_t Id, int *position, Player *players, int attacker, int defender, uint64_t *NowState,
                              bool isDefending);

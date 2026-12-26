@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <iostream>
 #include <cstring>
 #include <cmath>
@@ -22,35 +23,7 @@
 
 int startturn = -1;
 
-#if defined(no_tate)
-
-const Player copiedPlayers[2] = {
-	// プレイヤー1
-	{
-		37, 37, BattleEmulator::BARUBOROSU_EQUIPPED_ATK, 21, 19, 0, 6, 6
-	},
-
-	// プレイヤー2
-	{
-		93, 93, 30, 22, 11, 0, 18, 18
-	}
-};
-
-#elif defined(tate)
-
-const Player copiedPlayers[2] = {
-	// プレイヤー1
-	{
-		37, 37, BattleEmulator::BARUBOROSU_EQUIPPED_ATK, 24, 19, 0, 6, 6
-	},
-
-	// プレイヤー2
-	{
-		93, 93, 30, 22, 11, 0, 18, 18
-	}
-};
-
-#endif
+constexpr Player copiedPlayers[2] = {BurudogaMode::hero, BurudogaMode::enemy};
 
 
 // 勝利フラグと確定した敵残HPを返す
@@ -71,12 +44,9 @@ std::string rtrim(const std::string &s);
 
 std::string trim(const std::string &s);
 
-bool SearchRequest(const Player copiedPlayers2[2], uint64_t seed, const int aActions[350], bool dropbug,
-                   std::stringstream &ss);
-
 uint64_t BruteForceRequest(const Player copiedPlayers2[2], int hours, int minutes, int seconds,
                            int eActions[350],
-                           int aActions[350], int damages[350]);
+                           int aActions[350], int damages[350], const char damageSources[350]);
 
 
 void mainLoop(const Player copiedPlayers2[2], std::string &input);
@@ -164,7 +134,7 @@ std::string dumpTable(const BattleResult &result, const int32_t gene[350], int P
 			// ターンの初期化
 			currentTurn = turn;
 			equipment = (special != 0 && special != -1
-			             && (special & BattleEmulator::ACTION_BARE_HANDS) != 0) ? "off" : "on";
+			             && (special & BattleEmulator::ACTION_BARE_HANDS) != 0) ? "off" : "";
 			eAction[0] = "";
 			eAction[1] = "";
 			aAction = "";
@@ -267,10 +237,17 @@ void showHeader() {
 
 //int main(int argc, char *argv[]) {
 
-bool SearchRequest(const Player copiedPlayers2[2], uint64_t seed, const int aActions[350], bool dropbug,
-                   std::stringstream &ss) {
-	(void) dropbug;
+static bool isDefeated(const Player initial[2], uint64_t seed, const int aActions[350], const int damages[350]) {
+	Player players[2] = {initial[0], initial[1]};
+	int position = 1;
+	uint64_t nowState = 0;
+	lcg::init(seed);
+	// 敵先行で死亡したターンには味方行動がないため、ダメージ列の末尾まで照合する。
+	BattleEmulator::Main(&position, 350, aActions, players, nullptr, seed, nullptr, damages, 350, &nowState);
+	return !Player::isPlayerAlive(players[0]);
+}
 
+bool SearchRequest(const Player copiedPlayers2[2], uint64_t seed, const int aActions[350], std::stringstream &ss) {
 	auto currentTurn = 0;
 	int32_t pastActions[350] = {0};
 	for (int i = 0; i < 349; ++i) {
@@ -336,7 +313,8 @@ bool SearchRequest(const Player copiedPlayers2[2], uint64_t seed, const int aAct
 
 
 void BruteForceMainLoop(const Player copiedPlayers[2], uint64_t start, uint64_t end, int gene[350],
-						int damages[350], int eaction1[350]) {
+						int damages[350], int eaction1[350], const char damageSources[350]) {
+	if (damageSources && !damageSources[0]) damageSources = nullptr;
 	int maxElement = 350;
 	for (uint64_t seed = start; seed < end; ++seed) {
 		BattleEmulator::resetStartTurn();
@@ -350,7 +328,7 @@ void BruteForceMainLoop(const Player copiedPlayers[2], uint64_t start, uint64_t 
 											   nullptr, seed, eaction1,
 											   damages,
 											   maxElement,
-											   &nowState);
+											   &nowState, damageSources);
 		if (resultBool) {
 			std::cout << seed << std::endl;
 			FoundSeed = seed;
@@ -364,7 +342,7 @@ void BruteForceMainLoop(const Player copiedPlayers[2], uint64_t start, uint64_t 
 // ブルートフォースリクエスト関数
 [[nodiscard]] uint64_t BruteForceRequest(const Player copiedPlayers2[2], int hours, int minutes, int seconds,
                                          int eActions[350],
-                                         int aActions[350], int damages[350]) {
+                                         int aActions[350], int damages[350], const char damageSources[350]) {
 	std::cout << "BruteForceRequest executed with time " << hours << ":" << minutes << ":" << seconds << std::endl;
 	std::cout << "eActions: ";
 	for (int i = 0; i < 350 && eActions[i] != -1; ++i) std::cout << eActions[i] << " ";
@@ -413,7 +391,7 @@ void BruteForceMainLoop(const Player copiedPlayers[2], uint64_t start, uint64_t 
 	                             合計 6Byte
 	*/
 
-	BruteForceMainLoop(copiedPlayers2, time1, time2, gene, damages, eActions);
+	BruteForceMainLoop(copiedPlayers2, time1, time2, gene, damages, eActions, damageSources);
 
 
 	std::cout << std::endl << "found: " << foundSeeds << std::endl;
@@ -432,15 +410,41 @@ void BruteForceMainLoop(const Player copiedPlayers[2], uint64_t start, uint64_t 
 
 
 // 入力文字列を配列に分割するヘルパー関数
-void parseActions(const std::string &str, int actions[350]) {
+int parseActions(const std::string &str, int actions[350]) {
 	std::istringstream iss(str);
 	int value, index = 0;
 	while (iss >> value && index < 349) {
 		actions[index++] = value;
 	}
-	actions[index++] = -1;
+	actions[index] = -1;
+	return index;
 }
 
+// 従来の3列入力はそのまま受け付ける。OCRの第4列はダメージごとの行動側。
+static bool readDamageSources(std::istream &input, int count, char (&sources)[350]) {
+	// New OCR sends the command ID of each hit. Keep the old A/E column readable.
+	if (input.peek() >= '0' && input.peek() <= '9') {
+		for (int i = 0; i < count; ++i) {
+			int id;
+			if (!(input >> id)) return false;
+			if (id != BattleEmulator::ATTACK_ENEMY && id != BattleEmulator::RUBBLE &&
+			    id != BattleEmulator::ATTACK_ALLY && id != BattleEmulator::HOLY_WATER) return false;
+			sources[i] = static_cast<char>(id);
+		}
+		sources[count] = '\0';
+		input >> std::ws;
+		if (input.peek() == '-') input.get();
+		return input.peek() == std::char_traits<char>::eof();
+	}
+	sources[0] = '\0';
+	input.getline(sources, sizeof(sources), '-');
+	if (input.fail() && !input.eof()) return false;
+	if (!sources[0]) return true;
+	for (int i = 0; i < count; ++i) {
+		if (sources[i] != 'A' && sources[i] != 'E') return false;
+	}
+	return sources[count] == '\0';
+}
 
 // メインループ
 void mainLoop(const Player copiedPlayers[2], std::string &input) {
@@ -480,17 +484,21 @@ void mainLoop(const Player copiedPlayers[2], std::string &input) {
 	// 各アクション配列に値を代入
 	parseActions(eActionsStr, eActions);
 	parseActions(aActionsStr, aActions);
-	parseActions(damagesStr, damages);
-
-	auto seed = BruteForceRequest(copiedPlayers, hours, minutes, seconds, eActions, aActions, damages);
+	const int damageCount = parseActions(damagesStr, damages);
+	char damageSources[350] = {};
+	if (!readDamageSources(ss, damageCount, damageSources)) {
+		std::cerr << "Expected one source ID per damage" << std::endl;
+		return;
+	}
+	auto seed = BruteForceRequest(copiedPlayers, hours, minutes, seconds, eActions, aActions, damages, damageSources);
 	if (foundSeeds == 1) {
 		std::stringstream ss2;
-		if (!SearchRequest(copiedPlayers, seed, aActions, true, ss2)) {
-			// std::cout << std::endl;
-			// std::cout << "=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=" << std::endl;
-			// std::cout << "      **YOU WILL NOW LOSE!**       " << std::endl;
-			// std::cout << "=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=" << std::endl;
-			// std::cout << std::endl;
+		if (isDefeated(copiedPlayers, seed, aActions, damages) || !SearchRequest(copiedPlayers, seed, aActions, ss2)) {
+			std::cout << std::endl;
+			std::cout << "=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=" << std::endl;
+			std::cout << "      **YOU WILL NOW LOSE!**       " << std::endl;
+			std::cout << "=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=" << std::endl;
+			std::cout << std::endl;
 		}
 		std::cout << ss2.str();
 	}
@@ -542,6 +550,7 @@ namespace {
 	const int MAX = 350;
 	int aActions5[MAX] = {0};
 	int damages5[MAX] = {0};
+	char damageSources5[MAX] = {};
 	// aActions[] は味方行動（ホイミ、味方攻撃、麻痺の場合は PARALYSIS）を格納する
 	int eActions5[MAX] = {0};
 
@@ -576,18 +585,23 @@ namespace {
 		// 各アクション配列に値を代入
 		parseActions(eActionsStr, eActions5);
 		parseActions(aActionsStr, aActions5);
-		parseActions(damagesStr, damages5);
+		const int damageCount = parseActions(damagesStr, damages5);
+		if (!readDamageSources(ss2, damageCount, damageSources5)) {
+			wasmLastError = "Expected one source ID per damage";
+			return false;
+		}
 
 		return true;
 	}
 
 	std::string buildDumpOutput(const Player copiedPlayers[2], uint64_t seed, int numThreads, bool dropbug) {
-		lcg::init(seed, true);
-
 		BattleEmulator::ResetTurnProcessed();
 
 		std::stringstream ss;
-		if (!SearchRequest(copiedPlayers, seed, aActions5, true, ss)) {
+		if (isDefeated(copiedPlayers, seed, aActions5, damages5) || !SearchRequest(copiedPlayers, seed, aActions5, ss)) {
+			ss << "\n=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=\n"
+			   << "      **YOU WILL NOW LOSE!**       \n"
+			   << "=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=\n\n";
 			ss << "startturn=" << startturn << std::endl;
 			wasmLastTurnProcessed = BattleEmulator::getTurnProcessed();
 			return ss.str();
@@ -601,7 +615,6 @@ namespace {
 
 extern "C" {
 EMSCRIPTEN_KEEPALIVE int wasm_prepare_input(const char *input) {
-	;
 	if (!buildResultsFromInput(input)) {
 		return 0;
 	}
@@ -618,7 +631,7 @@ EMSCRIPTEN_KEEPALIVE uint64_t wasm_bruteforce_range(int resultIndex, uint64_t st
 	foundSeeds = 0;
 	FoundSeed = 0;
 
-	BruteForceMainLoop(copiedPlayers, startSeed, endSeed, aActions5, damages5, eActions5);
+	BruteForceMainLoop(copiedPlayers, startSeed, endSeed, aActions5, damages5, eActions5, damageSources5);
 	wasmLastTurnProcessed = BattleEmulator::getTurnProcessed();
 
 
@@ -702,7 +715,60 @@ static void runDebug4Benchmark(const Player copiedPlayers[2]) {
 }
 #endif
 
+static int benchmarkAttackPrefix() {
+	constexpr uint64_t firstSeed = 0x029d6394;
+	constexpr int battles = 50;
+	const int32_t prefix[350] = {BattleEmulator::ATTACK_ALLY, -1};
+	struct Usage {
+		int total = 0, minimum = 0, maximum = 0, atLimit = 0;
+
+		void add(int count, int limit, int wins) {
+			total += count;
+			minimum = wins == 1 ? count : std::min(minimum, count);
+			maximum = std::max(maximum, count);
+			atLimit += limit > 0 && count == limit;
+		}
+		void print(const char *name, int wins) const {
+			std::cout << " total" << name << '=' << total;
+			if (wins) {
+				std::cout << " mean" << name << '=' << double(total) / wins
+				          << " min" << name << '=' << minimum << " max" << name << '=' << maximum;
+			} else {
+				std::cout << " mean" << name << "=N/A min" << name << "=N/A max" << name << "=N/A";
+			}
+			std::cout << " atLimit" << name << '=' << atLimit;
+		}
+	};
+	Usage herbs, heals;
+	int wins = 0, turns = 0, incomplete = 0;
+	for (int i = 0; i < battles; ++i) {
+		const auto result = ActionOptimizer::FindShortestWin(copiedPlayers, firstSeed + i, prefix, 1);
+		incomplete += !result.exhausted;
+		if (!result.solved) continue;
+		++wins;
+		turns += result.replay.turn + 1;
+		int herbCount = 0, healCount = 0;
+		for (int j = 0; j < result.replay.position; ++j) {
+			if (result.replay.isEnemy[j]) continue;
+			herbCount += result.replay.actions[j] == BattleEmulator::MEDICINAL_HERBS;
+			healCount += result.replay.actions[j] == BattleEmulator::HEAL;
+		}
+		herbs.add(herbCount, BurudogaMode::herbs, wins);
+		heals.add(healCount, BurudogaMode::startingMp / BurudogaMode::healCost, wins);
+	}
+	std::cout << "herbLimit=" << BurudogaMode::herbs << " waterLimit=" << BurudogaMode::holyWater
+	          << " wins=" << wins << '/' << battles
+	          << " totalTurns=" << turns << " meanTurns=";
+	if (wins) std::cout << std::fixed << std::setprecision(2) << double(turns) / wins;
+	else std::cout << "N/A";
+	herbs.print("Herbs", wins);
+	heals.print("Heals", wins);
+	std::cout << " incomplete=" << incomplete << '\n';
+	return incomplete ? 1 : 0;
+}
+
 int main(int argc, char *argv[]) {
+	if (argc == 2 && std::strcmp(argv[1], "--benchmark") == 0) return benchmarkAttackPrefix();
 	showHeader();
 
 	//https://zenn.dev/reputeless/books/standard-cpp-for-competitive-programming/viewer/library-ios-iomanip#3.1-c-%E8%A8%80%E8%AA%9E%E3%81%AE%E5%85%A5%E5%87%BA%E5%8A%9B%E3%82%B9%E3%83%88%E3%83%AA%E3%83%BC%E3%83%A0%E3%81%A8%E3%81%AE%E5%90%8C%E6%9C%9F%E3%82%92%E7%84%A1%E5%8A%B9%E3%81%AB%E3%81%99%E3%82%8B
@@ -728,7 +794,7 @@ int main(int argc, char *argv[]) {
 #ifdef DEBUG2
 	//THIS DEBUG CODE!
 	//THIS DEBUG CODE
-	uint64_t time1 = 0x2980bef;
+	uint64_t time1 = 0x04686f09;
 
 	int dummy[100];
 	lcg::init(time1);
@@ -751,7 +817,7 @@ int main(int argc, char *argv[]) {
 	Player players1[2];
 	//int32_t gene1[350] = {0};
 	//THIS DEBUG CODE!
-	int32_t gene1[350] = {25, 26, 25, 27, 25, 26, 53, 25, 25, 25,  };
+	int32_t gene1[350] = {BattleEmulator::ATTACK_ALLY, BattleEmulator::MEDICINAL_HERBS  };
 	//gene1[19-1] = BattleEmulator::DEFENCE;
 	int counter = 0;
 
@@ -785,16 +851,14 @@ int main(int argc, char *argv[]) {
 #endif
 
 #ifdef DEBUG3
-	uint64_t time1 = 0x029d63197;
+	uint64_t time1 = 0x048ec3ef;
 
 	auto counter = 0;
 	int actions[350] = {0};
-	// actions[counter++] = BattleEmulator::ATTACK_ALLY;
-	// actions[counter++] = BattleEmulator::HEAL;
 	actions[counter] = -1;
 
 	std::stringstream ss;
-	SearchRequest(copiedPlayers, time1, actions, false, ss);
+	SearchRequest(copiedPlayers, time1, actions, ss);
 	ss << std::endl;
 
 	std::cout << ss.str();
