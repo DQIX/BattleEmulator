@@ -5,36 +5,30 @@
   - worker からのネットワークリクエストは発生しない
 */
 
-let moduleReady = null;
-let moduleKey = "";
+// One worker owns one partition. Each prepare adds a build for that partition.
+const moduleCache = new Map();
 
 /**
  * Emscripten module をコード文字列から初期化する
  */
 function loadModuleFromSource(jsText, key) {
-  if (moduleReady && key === moduleKey) {
-    return moduleReady;
-  }
+  if (moduleCache.has(key)) return moduleCache.get(key).ready;
 
-  moduleKey = key;
-  moduleReady = new Promise((resolve, reject) => {
-    self.Module = {
-      onRuntimeInitialized() {
-        resolve(self.Module);
+  const entry = {label: key.split("/").at(-2), prepared: false};
+  entry.ready = new Promise(resolve => {
+    const Module = entry.Module = {
+      onRuntimeInitialized() { resolve(Module); },
+      print(line) {
+        // The paired builds print each hit but return only singleton seeds.
+        if (entry.hits && /^\d+$/.test(line)) entry.hits.push(BigInt(line));
+        else console.log(line);
       }
     };
-
-    try {
-      // SINGLE_FILE 出力をそのまま評価
-      // worker 内限定用途なので問題なし
-      (0, eval)(jsText);
-    } catch (err) {
-      console.error("worker module eval failed:", err);
-      reject(err);
-    }
+    // Scope each SINGLE_FILE build separately so its WASM globals cannot collide.
+    new Function("Module", jsText)(Module);
   });
-
-  return moduleReady;
+  moduleCache.set(key, entry);
+  return entry.ready;
 }
 
 self.onmessage = async (event) => {
@@ -70,6 +64,7 @@ self.onmessage = async (event) => {
           ["string"],
           [input || ""]
       );
+      moduleCache.get(key).prepared = count > 0;
 
       let error = "";
       if (!count) {
@@ -85,6 +80,7 @@ self.onmessage = async (event) => {
       return;
     }
 
+    const modules = [...moduleCache.values()].filter(entry => entry.prepared);
     if (type === "bruteforce") {
       const startTime = performance.now();
 
@@ -93,11 +89,28 @@ self.onmessage = async (event) => {
       let seedResult = 0n;
       let turns = 0n;
       let found = 0;
+      for (const entry of modules) entry.matched = false;
       for (const [start, end] of seedWindows ?? [[BigInt(startSeed), BigInt(endSeed)]]) {
-        const hit = Module._wasm_bruteforce_range(resultIndex || 0, start, end);
-        turns += BigInt(Module._wasm_get_turn_processed());
-        found += Module._wasm_get_found_seeds();
-        if (hit) seedResult = hit;
+        const seeds = modules.length > 1 ? new Set() : null;
+        for (const entry of modules) {
+          const {Module} = entry;
+          if (seeds) entry.hits = [];
+          const hit = Module._wasm_bruteforce_range(resultIndex || 0, start, end);
+          turns += BigInt(Module._wasm_get_turn_processed());
+          const count = Module._wasm_get_found_seeds();
+          if (hit) {
+            entry.matched = true;
+            seedResult = hit;
+          }
+          if (seeds && hit) seeds.add(hit);
+          else if (seeds && count && entry.hits.length === count) {
+            for (const value of entry.hits) seeds.add(value);
+          } else {
+            found += count;
+          }
+          entry.hits = null;
+        }
+        if (seeds) found += seeds.size;
       }
 
       const elapsedMs = Math.max(
@@ -118,15 +131,18 @@ self.onmessage = async (event) => {
 
     if (type === "search") {
       const startTime = performance.now();
-      const ptr = Module._wasm_search_dump(
-          resultIndex || 0,
-          BigInt(seed),
-          numThreads || 1,
-          dropbug ? 1 : 0
-      );
-
-      const output = Module.UTF8ToString(ptr);
-      const turns = Module._wasm_get_turn_processed();
+      let turns = 0n;
+      const outputs = [];
+      for (const {Module, matched, label} of modules) {
+        if (modules.length > 1 && !matched) continue;
+        const dump = flag => Module.UTF8ToString(Module._wasm_search_dump(
+            resultIndex || 0, BigInt(seed), numThreads || 1, flag));
+        let text = dump(dropbug ? 1 : 0);
+        if (modules.length > 1 && dropbug && text.startsWith("SearchRequest failed")) text = dump(0);
+        turns += BigInt(Module._wasm_get_turn_processed());
+        outputs.push(modules.length > 1 ? `=== ${label} ===\n${text}` : text);
+      }
+      const output = outputs.join("\n\n");
 
       const elapsedMs = Math.max(
           1,

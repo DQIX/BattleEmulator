@@ -6,7 +6,7 @@ on:
       branches:
         description: "Comma-separated branches to build"
         required: false
-        default: "reokonn_lv8_new_arugo,yo2_lv5_algorithm_v4,bilyouma_new_arugo,zilyadama_new_arugo,nusisama1_v2_new_arugo,zuo_v2_new_arugo,anonn_new_arugo,silyarumana_new_arugo,erusionn_new_arugo,erugiosu_new_arugo,gadonnko_new_arugo,goreonn_new_arugo,gilyumei2_new_arugo,burudoga_v9_new_arugo,baruborosu_new_arugo,erugiosu1_new_arugo,ganasadai1_new_arugo,ganasadai2_new_arugo"
+        default: "reokonn_lv8_new_arugo,yo2_lv5_algorithm_v4,bilyouma_new_arugo,zilyadama_new_arugo,nusisama1_v2_new_arugo,zuo_v2_new_arugo,anonn_new_arugo,silyarumana_new_arugo,erusionn_new_arugo,erugiosu_new_arugo,gadonnko_new_arugo,goreonn_new_arugo,gilyumei2_new_arugo,burudoga_v9_new_arugo,baruborosu_new_arugo,erugiosu1_new_arugo,ganasadai1_new_arugo,ganasadai2_new_arugo,gerunikku1_new_arugo,gureinaru_new_arugo,isinobanninn,nusisama2_new_arugo,slime_new_arugo,metaru_new_arugo"
       ui_branch:
         description: "Branch to take public UI from (default current)"
         required: false
@@ -16,8 +16,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: "pages"
@@ -116,9 +114,9 @@ jobs:
   assemble:
     runs-on: ubuntu-latest
     needs: [prepare, build]
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: read
     steps:
       - name: Checkout UI branch
         uses: actions/checkout@v7
@@ -146,17 +144,6 @@ jobs:
         run: |
           python webassembly/merge_manifests.py public/branches public/emulators.json
 
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: "8.4"
-          extensions: gd
-          coverage: none
-
-      - name: Build vision assets
-        run: |
-          php resource/build_all.php
-
       - name: Install JS minifier
         run: |
           npm install -g terser
@@ -168,14 +155,54 @@ jobs:
             echo "Minified: $f"
           done
 
+      - name: Version JavaScript URLs for this deployment
+        run: |
+          cd public
+          python - <<'PY'
+          import os
+          import re
+          import shutil
+          from pathlib import Path
+
+          version = f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+          root = Path('.')
+          scripts = list(root.rglob('*.js'))
+          manifest = Path('emulators.json')
+          names = {p: p.with_suffix(f'.{version}{p.suffix}') for p in [*scripts, manifest]}
+
+          # Match local URL literals, including Worker, AudioWorklet and './' imports.
+          url = re.compile(r'''(["'`])(\./)?([\w./-]+\.js|emulators\.json)\1''')
+          def replace(match):
+              quote, prefix, path = match.groups()
+              return f'{quote}{prefix or ""}{names[Path(path)]}{quote}'
+
+          # Branch modules are self-contained; only their manifests reference them.
+          for p in [*root.glob('*.html'), *root.glob('*.js'), *root.glob('branches/*/manifest.json'), manifest]:
+              text = p.read_text(encoding='utf-8')
+              p.write_text(url.sub(replace, text), encoding='utf-8')
+          for p in scripts:
+              p.rename(names[p])
+          shutil.copyfile(manifest, names[manifest])  # Keep the stable manifest URL available too.
+          PY
+
       - name: Setup Pages
         uses: actions/configure-pages@v6
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-pages-artifact@v5.0.1
         with:
           path: "public"
 
+  deploy:
+    runs-on: ubuntu-latest
+    needs: assemble
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@v5.0.1

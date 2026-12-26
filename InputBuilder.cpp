@@ -19,7 +19,23 @@ void InputBuilder::push(int damage, const char prefix) {
     InputEntry entry;
     entry.damage = damage;
 
-    if (prefix == 'd') {
+    if (prefix == 'x' && damage == 0) {
+        entry.candidates.push_back(BattleEmulator::FLEE_ALLY);
+    } else if (prefix == 'f' && damage == 0) {
+        entry.candidates.push_back(BattleEmulator::DEFENCE);
+    } else if (prefix == 'z' && damage == 0) {
+        entry.candidates.push_back(BattleEmulator::ACROBATIC_STAR);
+    } else if (prefix == 'k') {
+        entry.candidates.push_back(BattleEmulator::CRACK_ALLY);
+    } else if (prefix == 'l') {
+        entry.candidates.push_back(BattleEmulator::CRACKLE);
+    } else if (prefix == 'v') {
+        entry.candidates.push_back(BattleEmulator::WOOSH_ALLY);
+    } else if (prefix == 'g') {
+        entry.candidates.push_back(BattleEmulator::DRAGON_SLASH);
+    } else if (prefix == 'q') {
+        entry.candidates.push_back(BattleEmulator::MIRACLE_SLASH);
+    } else if (prefix == 'd') {
         entry.candidates.push_back(BattleEmulator::SPECIAL_ANTIDOTE);
     }else if (damage == -5) {
         entry.candidates.push_back(BattleEmulator::SPECIAL_MEDICINE);
@@ -29,13 +45,9 @@ void InputBuilder::push(int damage, const char prefix) {
         entry.candidates.push_back(BattleEmulator::KASAP);
     } else if (damage == -4) {
         entry.candidates.push_back(BattleEmulator::SWEET_BREATH);
-    } else if (damage == 0) {
-        entry.candidates.push_back(BattleEmulator::ATTACK_ENEMY);
     } else if (prefix == 'm') {
         entry.candidates.push_back(BattleEmulator::SLEEPING);
-    } else
-
-    if (prefix == 'a') {
+    } else if (prefix == 'a') {
         entry.candidates.push_back(BattleEmulator::ATTACK_ALLY);
     } else {
         entry.candidates.push_back(BattleEmulator::ATTACK_ENEMY);
@@ -93,6 +105,15 @@ void InputBuilder::generateCombinations(size_t index, ResultStructure current, s
     if (index == inputs.size()) {
         results.push_back(current);
         return;
+    }
+
+    // ダメージを伴わない味方行動。回避の 0 とは区別する。
+    const auto &candidates = inputs[index].candidates;
+    if (candidates.size() == 1 && (candidates.front() == BattleEmulator::FLEE_ALLY ||
+                                   candidates.front() == BattleEmulator::DEFENCE ||
+                                   candidates.front() == BattleEmulator::ACROBATIC_STAR)) {
+        current.Aactions[current.AactionsCounter++] = candidates.front();
+        return generateCombinations(index + 1, current, results);
     }
 
     // 入力の順番情報を保持するため、各入力のダメージを1度だけ追加

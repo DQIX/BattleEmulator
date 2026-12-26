@@ -5,6 +5,33 @@
     const toggle = document.getElementById('bgmToggle');
     const level = document.getElementById('bgmLevel');
     const status = document.getElementById('bgmStatus');
+    // Signed ms from matched onset to the first InitRandom write to 0x02385f0c.
+    // v9 means, start delays 0/11/23/37/84 F, A 3F on/off except for metals.
+    // Key by OCR scene, not WASM availability. See DQ9_BGM_TIMING.csv.
+    const meanBossLagMs = 1062.7; // Mean of the 24 measured boss-music scenes.
+    const bossLagMs = new Map([
+        ['burudoga', 1227.1], ['reokonn', 1346.7], ['yo2', 1245.0],
+        ['bilyouma', 1144.5], ['zilyadama', 1267.4], ['nusisama1', 1251.6],
+        ['zuo', 1147.2], ['anonn', 1294.4], ['silyarumana', 2078.3],
+        ['isinobanninn', 2046.5], ['erusionn', 1268.3], ['gadonnko', 1147.3],
+        ['gureinaru', 1330.6], ['goreonn', 1139.7], ['gerunikku1', 1333.5],
+        ['gilyumei1', 1144.5], ['ganasadai1', 1145.5], ['ganasadai2', 1251.2],
+        ['erugiosu1', 1133.4], ['goreonn2', -748.0], ['gerunikku2', -723.8],
+        ['gilyumei2', -745.0], ['baruborosu', 1393.9], ['erugiosu', 1384.6]
+    ]);
+    // Normal battle music alone is not enough to identify a timed encounter.
+    const encounterLagMs = new Map([
+        // メタル3種はBT（0x02108D20）をずらし、単体で各32回の平均を採用。
+        // 上入力開始は0～64Fの偶数（53Fの検証と同じ戦闘フレームになる52Fを除外）。
+        // 暗転の差はシード初期化後に生じるため、補正に加算しない。
+        ['metaru', -264.0],     // 単体：暗転77～78F
+        // メタルブラザーズ1体・2体：81F（約1354ms）、ベホイミスライム同伴：83F（約1387ms）。
+        ['metalBros', -285.5],
+        // はぐれメタル1体・2体：78F（約1304ms）、おどるほうせき同伴：81F（約1354ms）。
+        ['liquidMetal', -258.6],
+        ['killerArmor', 1130.4], ['naitoritti', 1261.1], ['wingDevil', -713.1]
+    ]);
+    const encounterMaxAgeMs = 40_000;
     let session = null;
     let generation = 0;
 
@@ -64,7 +91,37 @@
     }
 
     function waiting() {
-        if (session) label(status, timer.isRunning() ? 'bgmListening' : 'bgmWaiting');
+        if (!session) return;
+        session.pending = null;
+        label(status, timer.isRunning() ? 'bgmListening' : 'bgmWaiting');
+    }
+
+    function applySample({sample, score}, lagMs) {
+        const result = timer.applyAudioFrame(sample, lagMs);
+        if (!result) return label(status, 'bgmSkipped');
+        label(status, 'bgmRaw',
+            ` ${result.time.replaceAll(' ', ':')}.${result.fraction} · ${score.toFixed(2)}`);
+    }
+
+    function expired({sample}) {
+        return performance.now() - sample.onset >= encounterMaxAgeMs;
+    }
+
+    function discardPending() {
+        // A boss sample was already applied; keep its status if no OCR arrives.
+        if (session.pending.kind === 'encounter') waiting();
+        else session.pending = null;
+    }
+
+    function onEntrance({detail}) {
+        // The first confirmed entrance consumes the sample, even for a different enemy.
+        const pending = session?.pending;
+        if (!pending) return;
+        const lags = pending.kind === 'encounter' ? encounterLagMs : bossLagMs;
+        if (expired(pending) || !lags.has(detail)) return discardPending();
+        session.pending = null;
+        const lagMs = lags.get(detail);
+        if (lagMs !== pending.provisionalLagMs) applySample(pending, lagMs);
     }
 
     async function start() {
@@ -95,17 +152,25 @@
                 if (session !== current) return;
                 if ('peak' in data) {
                     level.value = Math.sqrt(data.peak);
+                    if (current.pending && expired(current.pending)) discardPending();
                     return;
                 }
                 if (!timer.isRunning() || context.state !== 'running') return;
                 // Convert the start sample (not the message delivery time) to
                 // the same monotonic clock as manual and white-screen starts.
-                const capture = performance.now() - (context.currentTime - data.onset) * 1000;
-                const result = timer.useFrameFromCapture(capture);
-                if (!result) return label(status, 'bgmSkipped');
-                const frames = result.frames === null ? '' : ` +${result.frames}F`;
-                label(status, frames ? 'bgmCaptured' : 'bgmRaw',
-                    ` ${result.time.replaceAll(' ', ':')}.${result.fraction}${frames} · ${data.score.toFixed(2)}`);
+                const onset = performance.now() - (context.currentTime - data.onset) * 1000;
+                current.pending = null;
+                const sample = timer.sampleAudioFrame(onset);
+                if (!sample) return label(status, 'bgmSkipped');
+                const pending = current.pending = {sample, kind: data.kind, score: data.score};
+                if (data.kind === 'encounter') return label(status, 'bgmPending');
+                // Audio-only users still get an immediate estimate. OCR can later
+                // distinguish a rematch or replace a stale emulator selection.
+                const selected = window.getVisionBattleEmulator?.();
+                // Both Gyumei fights share one branch but have distinct variant IDs.
+                pending.provisionalLagMs = bossLagMs.get(selected?.id?.split('_')[0])
+                    ?? bossLagMs.get(selected?.branch?.split('_')[0]) ?? meanBossLagMs;
+                applySample(pending, pending.provisionalLagMs);
             };
             current.source = context.createMediaStreamSource(stream);
             current.source.connect(node);
@@ -121,7 +186,6 @@
     void refreshInputs();
     navigator.mediaDevices?.addEventListener('devicechange', refreshInputs);
     input.addEventListener('change', () => {
-        timer.clearAudioBase();
         if (session) {
             stop();
             void start();
@@ -129,5 +193,6 @@
     });
     toggle.addEventListener('click', () => session ? stop() : start());
     window.addEventListener('battle-auto-timer-change', waiting);
+    window.addEventListener('vision-battle-entrance', onEntrance);
     window.addEventListener('pagehide', stop);
 })();

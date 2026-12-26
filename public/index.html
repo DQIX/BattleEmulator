@@ -65,33 +65,23 @@
                         title: "DQ9 Battle Emulator",
                         subtitle: "WebAssembly seed console for RTA analysis",
                         visionTitle: "Vision Console",
-                        visionSubtitle: "WebGPU template matching for OBS camera feeds",
+                        visionSubtitle: "Battle message OCR from the OBS camera",
                         visionStatusIdle: "idle",
                         visionStatusReady: "ready",
                         visionStatusWatching: "watching",
-                        visionStatusFallback: "cpu fallback",
                         visionStatusError: "error",
                         visionStatusDetached: "detached",
-                        visionGpuWarningTitle: "WebGPU unavailable",
-                        visionGpuWarningText: "Your environment does not seem to have a GPU connected. Vision recognition can run on CPU, but the browser may freeze heavily. Start anyway?",
-                        visionGpuWarningCancel: "Cancel",
-                        visionGpuWarningStart: "Start",
                         visionConnect: "Connect OBS Camera",
                         visionRequestPermission: "Request Camera Permission",
                         visionReset: "Reset Console",
-                         visionDebugExport: "Download Recognized Crops",
                          visionCamera: "Camera",
-                         visionMode: "Vision Mode",
-                         visionModeIdentify: "Identify Mode",
-                         visionModeErugiosu: "Erugiosu Mode",
-                         visionModeGilyumei1: "Gilyumei 1 Mode",
                          visionFps: "Inspect FPS",
                          visionPreview: "Preview",
                         visionBridge: "Bridge",
                         visionBridgeIdle: "Not sent yet",
                         visionBridgeReady: "bridge ready",
                         visionBridgeTurn: "Turn sync pending",
-                        visionMatches: "Current Matches",
+                        visionMatches: "Battle Message",
                         visionHistory: "Recognized Actions",
                         visionHistoryHint: "Duplicate prevention follows the desktop console flow",
                         visionEmpty: "No accepted actions yet",
@@ -116,8 +106,9 @@
                         visionConfirmCancel: "Cancel",
                         visionConfirmReset: "Reset",
                         emulator: "Emulator",
+                        autoVariants: "Auto (all variants)",
                         input: "Input",
-                        inputHint: "Enter runs, Shift+Enter adds a line",
+                        inputHint: "Space: seed · Enter: seed + tactics · Shift+Enter: new line",
                         seed: "Seed",
                         dump: "Dump Table",
                         dumpHint: "C++ dumpTable output",
@@ -175,23 +166,6 @@
                         visionCopyMd: "Copy markdown",
                         visionCopyCsv: "Copy CSV",
                         visionApplyFormat: "Use Format",
-                        visionRecognitionDebug: "Vision Recognition Debug",
-                        visionRecognitionDebugHint: "Enable the switch when you want to inspect what the recognizer is reading.",
-                        visionNumberWhiteDebugEnable: "Show number white params",
-                        visionNumberWhiteThresholdMove: "Threshold move",
-                        visionNumberWhiteBackgroundRatio: "Background ratio",
-                        visionNumberWhiteSaturationMove: "Saturation move",
-                        visionNumberWhiteDebugOutput: "Number white params",
-                        visionNumberWhiteDebugCopy: "Copy",
-                        visionNumberWhiteDebugPlaceholder: "Enable the switch to show how far the number-white threshold moved from the background brightness.",
-                        visionImageDebugEnable: "Show image debug",
-                        visionImageDebugTitle: "Image debug",
-                        visionImageDebugHint: "While enabled, recognized monochrome crops are refreshed every 500ms at 3x size.",
-                        visionImageDebugDescription: "Move the sliders while watching the crops to change the parameters used by the current recognizer immediately. When you find good values, copy them as a PHP 'thresholds' => [...] block.",
-                        visionImageDebugCrops: "Recognized monochrome crops",
-                        visionThresholdControls: "Realtime thresholds",
-                        visionThresholdCopy: "Copy thresholds",
-                        visionThresholdCopyHint: "The copied text contains every current slider value for a mode thresholds definition.",
                         memoCopyInput: "Copy input",
                         autoTimer: "Auto Timer",
                         autoTimerHint: "Starts timer from zero and auto-corrects it using search results",
@@ -200,21 +174,19 @@
                         autoTimerUse: "Use Current Time",
                         autoTimerFraction: "Fraction (4 digits)",
                         autoTimerReset: "Reset",
-                        autoTimerConfirm: "Confirm Reset",
-                        autoTimerCancel: "Cancel",
-                        autoTimerResetPrompt: "Disable the current timer anchor?",
                         autoTimerStatusIdle: "No timer anchor yet. Press Start Timer when the in-game timer begins.",
                         autoTimerStatusReady: "Timer is running. It will be corrected automatically when a search result is confirmed.",
-                        autoTimerStatusUnsafe: "Pointer just re-entered the window. Wait 1.5s and try again.",
+                        autoTimerStatusUnsafe: "Pointer just re-entered the window. Wait {seconds}s and try again.",
                         autoTimerUseHint: "Press Use Current Time the moment the boss BGM starts or the screen rotates.",
                         bgmDenied: "Microphone access denied. Allow it in site settings and try again.",
-                        bgmRaw: "Music onset (uncalibrated)",
+                        bgmRaw: "BGM-based time (uncalibrated)",
                         bgmInput: "Microphone / line in",
                         bgmDefault: "Default input",
                         bgmStart: "Listen for BGM",
                         bgmStop: "Stop listening",
                         bgmWaiting: "Waiting for timer start",
-                        bgmListening: "Listening for boss music",
+                        bgmListening: "Listening for battle music",
+                        bgmPending: "Normal battle music detected. Waiting up to 40s for a supported encounter on video.",
                         bgmCaptured: "Captured (estimated frame)",
                         bgmSkipped: "Detection skipped: check timer, manual capture or search status",
                         bgmError: "Audio input unavailable. Check HTTPS, input device and microphone permission.",
@@ -226,8 +198,7 @@
                         shortcutAutoTimerStartDescription: "Starts the timer from the current Offset value.",
                         shortcutAutoTimerUseDescription: "Puts the current predicted timer into the input time.",
                         visionApplyFormatButtonDescription: "Replace the current action input with the vision bridge format.",
-                        autoTimerResetButtonDescription: "Attempting to reset the timer.",
-                        autoTimerResetConfirmButtonDescription: "Confirm reset.",
+                        autoTimerResetButtonDescription: "Resets the timer without confirmation.",
                         runButtonDescription: "RUN Battle Emulator",
                         actionInputDescription: "Go to input.",
                         dumpOutputDescription: "Go to output."
@@ -242,21 +213,19 @@
                         autoTimerUse: "今の時刻を使う",
                         autoTimerFraction: "小数点以下4桁",
                         autoTimerReset: "リセット",
-                        autoTimerConfirm: "リセット確定",
-                        autoTimerCancel: "キャンセル",
-                        autoTimerResetPrompt: "現在のタイマー基準を無効化しますか？",
                         autoTimerStatusIdle: "まだタイマー基準がありません。ゲーム内タイマーがスタートしたらタイマー開始を押してください。",
                         autoTimerStatusReady: "タイマーが動作中です。検索結果が確定すると自動的に補正されます。",
-                        autoTimerStatusUnsafe: "ポインタがウィンドウに戻ったばかりです。1.5秒待ってから操作してください。",
+                        autoTimerStatusUnsafe: "ポインタがウィンドウに戻ったばかりです。{seconds}秒待ってから操作してください。",
                         autoTimerUseHint: "ボスBGMまたは画面回転の瞬間に今の時刻を使うを押してください。",
                         bgmDenied: "マイク権限が拒否されました。サイト設定で許可して再試行してください。",
-                        bgmRaw: "BGM開始時刻（未校正）",
+                        bgmRaw: "BGMからの推定時刻（未校正）",
                         bgmInput: "マイク / ライン入力",
                         bgmDefault: "既定の入力",
                         bgmStart: "BGM検出開始",
                         bgmStop: "検出停止",
                         bgmWaiting: "タイマー開始待ち",
-                        bgmListening: "ボスBGM待ち",
+                        bgmListening: "戦闘BGM待ち",
+                        bgmPending: "通常戦闘BGM検出：映像で対象の敵の出現待ち（最大40秒）",
                         bgmCaptured: "自動採取（推定フレーム）",
                         bgmSkipped: "採取見送り：タイマー・手動採取・検索状態を確認してください",
                         bgmError: "音声入力が利用できません。HTTPS・入力機器・マイク権限を確認してください。",
@@ -267,8 +236,7 @@
                         shortcutClear: "クリア",
                         shortcutAutoTimerStartDescription: "今のOffsetを基準にタイマーを開始します。",
                         shortcutAutoTimerUseDescription: "現在の推定タイマーを入力欄の時刻に入れます。",
-                        autoTimerResetButtonDescription: "タイマーをリセットしようとします。",
-                        autoTimerResetConfirmButtonDescription: "リセットを確定します。",
+                        autoTimerResetButtonDescription: "確認なしでタイマーをリセットします。",
                         runButtonDescription: "バトルエミュレーターを実行する",
                         actionInputDescription: "入力に行く",
                         dumpOutputDescription: "出力に行く",
@@ -277,35 +245,25 @@
                         title: "DQ9 Battle Emulator",
                         subtitle: "RTA向けWebAssemblyシードコンソール",
                         visionTitle: "映像認識コンソール",
-                        visionSubtitle: "OBSカメラ向けのWebGPUテンプレートマッチング",
+                        visionSubtitle: "OBSカメラの戦闘メッセージを文字認識（OCR）で判定",
                         visionStatusIdle: "待機",
                         visionStatusReady: "準備完了",
                         visionStatusWatching: "認識中",
-                        visionStatusFallback: "CPUフォールバック",
                         visionStatusError: "エラー",
                         visionStatusDetached: "デタッチ中",
-                        visionGpuWarningTitle: "WebGPUが使えません",
-                        visionGpuWarningText: "あなたの環境にはGPUが接続されていないようです。映像認識はCPU動作にも対応しておりますが、ブラウザがめちゃくちゃフリーズします。それでも開始しますか？",
-                        visionGpuWarningCancel: "キャンセル",
-                        visionGpuWarningStart: "開始",
                         visionConnect: "OBSカメラ接続",
                         visionDetach: "映像認識デタッチ",
                         visionResume: "映像認識再開",
                         visionRequestPermission: "カメラ権限を取得",
                         visionReset: "コンソール初期化",
-                         visionDebugExport: "認識枠モノクロ保存",
                          visionCamera: "カメラ",
-                         visionMode: "認識モード",
-                         visionModeIdentify: "識別モード",
-                         visionModeErugiosu: "エルギオスモード",
-                         visionModeGilyumei1: "ギュメイ1モード",
                          visionFps: "認識FPS",
                          visionPreview: "プレビュー",
                         visionBridge: "連携",
                         visionBridgeIdle: "未送信",
                         visionBridgeReady: "現在連携できる値がありません",
                         visionBridgeTurn: "ターン送信待ち",
-                        visionMatches: "現在の一致",
+                        visionMatches: "戦闘メッセージ",
                         visionHistory: "認識済みアクション",
                         visionHistoryHint: "重複防止はデスクトップ版の流れに合わせてあります",
                         visionEmpty: "まだ確定した行動はありません",
@@ -320,8 +278,9 @@
                         visionConfirmCancel: "戻る",
                         visionConfirmReset: "初期化",
                         emulator: "バトルエミュ",
+                        autoVariants: "自動（全構成）",
                         input: "入力",
-                        inputHint: "Enterで実行、Shift+Enterで改行",
+                        inputHint: "スペースでシード検索、Enterで戦術まで探索、Shift+Enterで改行",
                         seed: "シード",
                         dump: "出力",
                         dumpHint: "C++ dumpTableの出力",
@@ -378,23 +337,6 @@
                         memoCopyUrl: "URLコピー",
                         visionCopyMd: "markdownコピー",
                         visionCopyCsv: "CSVコピー",
-                        visionRecognitionDebug: "映像認識デバッグ",
-                        visionRecognitionDebugHint: "トグルを有効にすると、映像認識のデバッグに役立つ値を表示します。",
-                        visionNumberWhiteDebugEnable: "数字白判定を表示",
-                        visionNumberWhiteThresholdMove: "閾値移動量",
-                        visionNumberWhiteBackgroundRatio: "背景補間率",
-                        visionNumberWhiteSaturationMove: "彩度上限移動量",
-                        visionNumberWhiteDebugOutput: "数字白判定パラメータ",
-                        visionNumberWhiteDebugCopy: "コピー",
-                        visionNumberWhiteDebugPlaceholder: "ここにデバッグ情報が表示されます",
-                        visionImageDebugEnable: "画像デバッグを表示",
-                        visionImageDebugTitle: "画像デバッグ",
-                        visionImageDebugHint: "オンの間だけ、認識枠モノクロ保存と同じ切り抜きを500ms間隔で3倍表示します。",
-                        visionImageDebugDescription: "画像を見ながら下のスライダーを動かすと、現在の認識処理で使うパラメータがその場で変わります。最適値が見つかったら、PHPの 'thresholds' => [...] 形式でコピーできます。",
-                        visionImageDebugCrops: "認識枠モノクロ画像",
-                        visionThresholdControls: "リアルタイムしきい値",
-                        visionThresholdCopy: "しきい値をコピー",
-                        visionThresholdCopyHint: "コピー内容は現在の全スライダー値です。モード別定義の thresholds に貼り付けて使います。",
                         memoCopyInput: "Inputコピー",
                         visionApplyFormatButtonDescription: "現在のアクション入力を映像認識のデータで置き換えます。",
                         visionApplyFormat: "フォーマットを使用する",
@@ -460,15 +402,6 @@
                     />
                 </label>
 
-                <div id="autoTimerResetConfirm" class="auto-timer-confirm is-hidden" aria-live="polite">
-                    <span class="auto-timer-confirm-text" data-i18n="autoTimerResetPrompt">Disable the current timer anchor?</span>
-                    <button id="autoTimerResetConfirmButton" class="run-button auto-timer-confirm-button" type="button"
-                            data-i18n="autoTimerConfirm">Confirm Reset
-                    </button>
-                    <button id="autoTimerResetCancelButton" class="run-button auto-timer-cancel-button" type="button"
-                            data-i18n="autoTimerCancel">Cancel
-                    </button>
-                </div>
                 <div id="autoTimerStatus" class="auto-timer-status" data-i18n="autoTimerStatusIdle">No timer anchor yet.
                     Press Start Timer when the in-game timer begins.
                 </div>
@@ -508,23 +441,25 @@
                 <span>Offset (sec)</span>
                 <input
                         id="offsetSeconds"
+                        autocomplete="off"
                         type="number"
                         min="0"
                         step="0.0001"
                         inputmode="decimal"
-                        value="15"
+                        value="0"
                 />
             </label>
             <label class="field">
                 <span>Search range (sec)</span>
                 <input
                         id="searchRangeSeconds"
+                        autocomplete="off"
                         type="number"
                         min="0.05"
                         max="15"
                         step="0.01"
                         inputmode="decimal"
-                        value="6"
+                        value="0.9"
                 />
             </label>
             <div id="emulatorMeta" class="meta-line">manifest not loaded</div>
@@ -533,7 +468,7 @@
         <section class="panel panel-input" style="--delay: 80ms">
             <div class="panel-header">
                 <h2 data-i18n="input">Input</h2>
-                <span class="hint" data-i18n="inputHint">Enter runs, Shift+Enter adds a line</span>
+                <span class="hint" data-i18n="inputHint">Space: seed · Enter: seed + tactics · Shift+Enter: new line</span>
             </div>
             <div class="field-row">
                 <label class="field">
@@ -620,7 +555,7 @@
             <div class="panel-header">
                 <div>
                     <h2 data-i18n="visionTitle">Vision Console</h2>
-                    <div class="hint" data-i18n="visionSubtitle">WebGPU template matching for OBS camera feeds</div>
+                    <div class="hint" data-i18n="visionSubtitle">Battle message OCR from the OBS camera</div>
                 </div>
                 <span id="visionStatus" class="chip" data-i18n="visionStatusIdle">idle</span>
             </div>
@@ -632,27 +567,18 @@
                     </select>
                 </label>
                 <label class="field">
-                    <span data-i18n="visionMode">Vision Mode</span>
-                    <select id="visionModeSelect" class="emulator-select">
-                        <option value="identify" data-i18n="visionModeIdentify">Identify Mode</option>
-                    </select>
-                </label>
-                <label class="field">
                     <span data-i18n="visionFps">Inspect FPS</span>
-                    <input id="visionInspectRate" type="number" min="1" max="30" step="1" value="3"/>
+                    <input id="visionInspectRate" type="number" min="5" max="12" step="1" value="12"/>
                 </label>
                 <button id="visionPermissionButton" class="run-button run-button-secondary"
                         data-i18n="visionRequestPermission">Request Camera Permission
                 </button>
-                <button id="visionConnectButton" class="run-button" data-i18n="visionConnect">Connect OBS Camera
-                </button>
                 <button id="visionDetachButton" class="run-button run-button-secondary" data-i18n="visionDetach" disabled>Detach Vision
+                </button>
+                <button id="visionConnectButton" class="run-button" data-i18n="visionConnect">Connect OBS Camera
                 </button>
                 <button id="visionResetButton" class="run-button run-button-secondary" data-i18n="visionReset">Reset
                     Console
-                </button>
-                <button id="visionDebugExportButton" class="run-button run-button-secondary"
-                        data-i18n="visionDebugExport">Download Recognized Crops
                 </button>
                 <button id="visionApplyFormatButton" class="run-button run-button-secondary"
                         data-i18n="visionApplyFormat">Use Format
@@ -672,31 +598,10 @@
                 <div class="vision-side">
                     <div class="vision-card">
                         <div class="vision-label-row">
-                            <span data-i18n="visionMatches">Current Matches</span>
-                            <span id="visionEngine" class="chip chip-muted">WebGPU</span>
+                            <span data-i18n="visionMatches">Battle Message</span>
+                            <span id="visionEngine" class="chip chip-muted">OCR</span>
                         </div>
-                        <div id="visionMatches" class="vision-matches">
-                            <div class="vision-match-card" data-slot="main">
-                                <div class="vision-match-label">main</div>
-                                <div class="vision-match-name">-</div>
-                                <div class="vision-match-score">0.0%</div>
-                            </div>
-                            <div class="vision-match-card" data-slot="sub">
-                                <div class="vision-match-label">sub</div>
-                                <div class="vision-match-name">-</div>
-                                <div class="vision-match-score">0.0%</div>
-                            </div>
-                            <div class="vision-match-card" data-slot="ally">
-                                <div class="vision-match-label">ally</div>
-                                <div class="vision-match-name">-</div>
-                                <div class="vision-match-score">0.0%</div>
-                            </div>
-                            <div class="vision-match-card" data-slot="target">
-                                <div class="vision-match-label">target</div>
-                                <div class="vision-match-name">-</div>
-                                <div class="vision-match-score">0.0%</div>
-                            </div>
-                        </div>
+                        <output id="visionMessageText" class="vision-message">-</output>
                     </div>
                     <div class="vision-card">
                         <div class="vision-label-row">
@@ -881,7 +786,6 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="autoTimerStartButton"
-                        data-shortcut-default="KeyS"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="shortcutAutoTimerStartDescription">Starts the timer
@@ -914,7 +818,6 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="autoTimerUseButton"
-                        data-shortcut-default="KeyE"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="shortcutAutoTimerUseDescription">Puts the current
@@ -928,7 +831,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="autoTimerUseButton"
                         >
-                            E
+                            -
                         </button>
                         <button
                                 type="button"
@@ -947,11 +850,9 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="autoTimerResetButton"
-                        data-shortcut-default="Quote"
                 >
                     <div class="shortcut-copy">
-                        <div class="shortcut-description" data-i18n="autoTimerResetButtonDescription">Attempting to
-                            reset the timer.
+                        <div class="shortcut-description" data-i18n="autoTimerResetButtonDescription">Resets the timer without confirmation.
                         </div>
                     </div>
                     <div class="shortcut-actions">
@@ -961,7 +862,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="autoTimerResetButton"
                         >
-                            :
+                            -
                         </button>
                         <button
                                 type="button"
@@ -976,44 +877,10 @@
                 </div>
                 <!-- /ショートカット③ -->
 
-                <!-- ショートカット④: リセット確定 -->
-                <div
-                        class="shortcut-row"
-                        data-shortcut-target="autoTimerResetConfirmButton"
-                        data-shortcut-default="Slash"
-                >
-                    <div class="shortcut-copy">
-                        <div class="shortcut-description" data-i18n="autoTimerResetConfirmButtonDescription">Confirm
-                            reset.
-                        </div>
-                    </div>
-                    <div class="shortcut-actions">
-                        <button
-                                type="button"
-                                class="shortcut-key-button"
-                                data-shortcut-capture
-                                data-shortcut-target="autoTimerResetConfirmButton"
-                        >
-                            /
-                        </button>
-                        <button
-                                type="button"
-                                class="shortcut-clear-button"
-                                data-shortcut-clear
-                                data-shortcut-target="autoTimerResetConfirmButton"
-                                data-i18n="shortcutClear"
-                        >
-                            Clear
-                        </button>
-                    </div>
-                </div>
-                <!-- /ショートカット④ -->
-
                 <!-- ショートカット⑤: 検索実行 (Run) -->
                 <div
                         class="shortcut-row"
                         data-shortcut-target="runButton"
-                        data-shortcut-default="KeyQ"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="runButtonDescription">RUN Battle Emulator.
@@ -1026,7 +893,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="runButton"
                         >
-                            Q
+                            -
                         </button>
                         <button
                                 type="button"
@@ -1045,7 +912,6 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="actionInput"
-                        data-shortcut-default="KeyZ"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="actionInputDescription">Go to input.
@@ -1058,7 +924,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="actionInput"
                         >
-                            Z
+                            -
                         </button>
                         <button
                                 type="button"
@@ -1077,7 +943,6 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="dumpOutput"
-                        data-shortcut-default="KeyC"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="dumpOutputDescription">Go to output.
@@ -1090,7 +955,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="dumpOutput"
                         >
-                            C
+                            -
                         </button>
                         <button
                                 type="button"
@@ -1109,7 +974,6 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="visionConnectButton"
-                        data-shortcut-default="KeyV"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="visionConnectButtonDescription">Go to output.
@@ -1122,7 +986,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="visionConnectButton"
                         >
-                            V
+                            -
                         </button>
                         <button
                                 type="button"
@@ -1141,7 +1005,6 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="visionApplyFormatButton"
-                        data-shortcut-default="KeyL"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="visionApplyFormatButtonDescription">Replace the current
@@ -1155,7 +1018,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="visionApplyFormatButton"
                         >
-                            L
+                            -
                         </button>
                         <button
                                 type="button"
@@ -1172,7 +1035,6 @@
                 <div
                         class="shortcut-row"
                         data-shortcut-target="visionstage"
-                        data-shortcut-default="KeyM"
                 >
                     <div class="shortcut-copy">
                         <div class="shortcut-description" data-i18n="visionstageDescription">Go to vision-stage.
@@ -1185,7 +1047,7 @@
                                 data-shortcut-capture
                                 data-shortcut-target="visionstage"
                         >
-                            M
+                            -
                         </button>
                         <button
                                 type="button"
@@ -1202,61 +1064,6 @@
 
 
             </div><!-- /shortcut-list -->
-        </section>
-        <section class="panel panel-vision-debug" style="--delay: 180ms">
-            <div class="vision-debug-panel">
-                <div class="panel-header">
-                    <div>
-                        <h2 data-i18n="visionRecognitionDebug">Vision Recognition Debug</h2>
-                        <div class="hint" data-i18n="visionRecognitionDebugHint">Enable the switch when you want to inspect what the recognizer is reading.</div>
-                    </div>
-                </div>
-                <div class="vision-debug-body">
-                    <div class="vision-debug-controls">
-                        <label class="field field-inline vision-debug-toggle">
-                            <span data-i18n="visionNumberWhiteDebugEnable">Show number white params</span>
-                            <div class="toggle">
-                                <input id="visionNumberWhiteDebugToggle" type="checkbox"/>
-                                <div class="toggle-ui"></div>
-                            </div>
-                        </label>
-                        <div class="vision-debug-metrics" aria-label="Number white threshold movement">
-                            <div class="vision-debug-metric">
-                                <span data-i18n="visionNumberWhiteThresholdMove">Threshold move</span>
-                                <strong id="visionNumberWhiteThresholdMove">--</strong>
-                            </div>
-                            <div class="vision-debug-metric">
-                                <span data-i18n="visionNumberWhiteBackgroundRatio">Background ratio</span>
-                                <strong id="visionNumberWhiteBackgroundRatio">--</strong>
-                            </div>
-                            <div class="vision-debug-metric">
-                                <span data-i18n="visionNumberWhiteSaturationMove">Saturation move</span>
-                                <strong id="visionNumberWhiteSaturationMove">--</strong>
-                            </div>
-                        </div>
-                        <button id="visionNumberWhiteDebugCopy" class="run-button run-button-secondary"
-                                data-i18n="visionNumberWhiteDebugCopy">Copy
-                        </button>
-                    </div>
-                    <label class="field">
-                        <span data-i18n="visionNumberWhiteDebugOutput">Number white params</span>
-                        <!-- Add future vision debug text outputs here so startup HTML keeps the layout stable. -->
-                        <textarea id="visionNumberWhiteDebugOutput" class="vision-debug-output" readonly
-                                  data-i18n-placeholder="visionNumberWhiteDebugPlaceholder"
-                                  placeholder="Enable the switch to show how far the number-white threshold moved from the background brightness."></textarea>
-                    </label>
-                </div>
-                <div class="vision-image-debug-toggle-row">
-                    <label class="field field-inline vision-debug-toggle">
-                        <span data-i18n="visionImageDebugEnable">Show image debug</span>
-                        <div class="toggle">
-                            <input id="visionImageDebugToggle" type="checkbox"/>
-                            <div class="toggle-ui"></div>
-                        </div>
-                    </label>
-                </div>
-                <div id="visionImageDebugMount" class="vision-image-debug-mount" hidden></div>
-            </div>
         </section>
         <section class="panel panel-copyright" style="--delay: 320ms">
             <div class="panel-header">
@@ -1290,23 +1097,10 @@
     </div>
 </div>
 
-<div id="visionGpuWarningDialog" class="vision-dialog" hidden>
-    <div class="vision-dialog-card">
-        <h2 data-i18n="visionGpuWarningTitle">WebGPU unavailable</h2>
-        <p data-i18n="visionGpuWarningText">Your environment does not seem to have a GPU connected. Vision recognition
-            can run on CPU, but the browser may freeze heavily. Start anyway?</p>
-        <div class="vision-dialog-actions">
-            <button id="visionGpuWarningCancel" class="run-button run-button-secondary"
-                    data-i18n="visionGpuWarningCancel">Cancel
-            </button>
-            <button id="visionGpuWarningStart" class="run-button" data-i18n="visionGpuWarningStart">Start</button>
-        </div>
-    </div>
-</div>
-
 <script src="app.js" defer></script>
 <script src="white-screen-timer.js" defer></script>
 <script src="bgm-timer.js" defer></script>
+<script src="vision_new.js" defer></script>
 <script src="vision.js" defer></script>
 </body>
 </html>
