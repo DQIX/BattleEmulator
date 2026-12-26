@@ -32,6 +32,14 @@ int BattleEmulator::getStartTurn() {
     return startTurn;
 }
 
+// 照合専用。選択しただけで行動枠が来なかった場合は、今ターンの入力も未消費。
+static inline bool allyInputEnded(const int32_t gene[350], int current, bool acted) noexcept {
+    if (current < 0) return true;
+    if (!acted) return false;
+    const int next = current + 1;
+    return next >= 350 || gene[next] == 0 || gene[next] == -1;
+}
+
 void BattleEmulator::ResetTurnProcessed() {
     threadTurnProcessed = 0;
 }
@@ -215,6 +223,7 @@ RBE_FORCE_INLINE BattleEmulator::StepResult BattleEmulator::Step(int *position, 
                     Player::reduceHp(players[1], basedamage);
 
                     if (validateDamage) {
+                        if (players[1].hp == 0 && !allyInputEnded(Gene, genePosition, true)) return {true, false};
                         if (action == ATTACK_ALLY || action == HOLY_WATER) {
                             if (damages[exCounter] == -1) {
                                 startTurn = counterJ - 1;
@@ -254,7 +263,9 @@ RBE_FORCE_INLINE BattleEmulator::StepResult BattleEmulator::Step(int *position, 
     camera::Main(position, turnActions, &nowState, player0_has_initiative);
 
     if (players[0].hp == 0 || players[1].hp == 0) {
-        if (validateDamage && damages[exCounter] == -1) {
+        if (validateDamage && damages[exCounter] == -1 &&
+            allyInputEnded(Gene, genePosition, players[0].hp != 0 || player0_has_initiative) &&
+            (!context->enemyActions || *context->enemyActions == -1)) {
             startTurn = counterJ - 1;
             return {true, true};
         }
