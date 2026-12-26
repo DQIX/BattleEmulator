@@ -175,7 +175,8 @@ RBE_FORCE_INLINE BattleEmulator::StepResult BattleEmulator::Step(int *position, 
                         ++context->enemyActions;
                     }
                     if (damages[exCounter] != basedamage ||
-                        (!context->damageSources.empty() && context->damageSources[exCounter] != 'E')) {
+                        (context->damageSources && context->damageSources[exCounter] != 'E' &&
+                         static_cast<unsigned char>(context->damageSources[exCounter]) != c)) {
                         return {true, false};
                     }
                     ++exCounter;
@@ -220,7 +221,8 @@ RBE_FORCE_INLINE BattleEmulator::StepResult BattleEmulator::Step(int *position, 
                                 return {true, true};
                             }
                             if (damages[exCounter] != basedamage ||
-                                (!context->damageSources.empty() && context->damageSources[exCounter] != 'A')) {
+                                (context->damageSources && context->damageSources[exCounter] != 'A' &&
+                                 static_cast<unsigned char>(context->damageSources[exCounter]) != action)) {
                                 return {true, false};
                             }
                             ++exCounter;
@@ -278,7 +280,7 @@ BattleEmulator::StepResult BattleEmulator::StepAction(int *position, int counter
 bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], Player *players,
                           BattleResult* result,
                            uint64_t seed, const int eActions[350], const int damages[350], int mode,
-                           uint64_t *NowState, std::string_view damageSources) {
+                           uint64_t *NowState, const char damageSources[350]) {
     (void) seed;
     StepContext context;
     context.nowState = *NowState;
@@ -306,7 +308,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
     if (mode != -1 && mode != -2) {
         startTurn = RunCount - 2;
         storeNowState(RunCount - 1);
-        return true;
+        return damages[context.exCounter] == -1;
     } else {
         storeNowState(RunCount - 1);
         return false;

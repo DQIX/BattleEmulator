@@ -46,7 +46,7 @@ std::string trim(const std::string &s);
 
 uint64_t BruteForceRequest(const Player copiedPlayers2[2], int hours, int minutes, int seconds,
                            int eActions[350],
-                           int aActions[350], int damages[350], std::string_view damageSources);
+                           int aActions[350], int damages[350], const char damageSources[350]);
 
 
 void mainLoop(const Player copiedPlayers2[2], std::string &input);
@@ -313,7 +313,8 @@ bool SearchRequest(const Player copiedPlayers2[2], uint64_t seed, const int aAct
 
 
 void BruteForceMainLoop(const Player copiedPlayers[2], uint64_t start, uint64_t end, int gene[350],
-						int damages[350], int eaction1[350], std::string_view damageSources) {
+						int damages[350], int eaction1[350], const char damageSources[350]) {
+	if (damageSources && !damageSources[0]) damageSources = nullptr;
 	int maxElement = 350;
 	for (uint64_t seed = start; seed < end; ++seed) {
 		BattleEmulator::resetStartTurn();
@@ -341,7 +342,7 @@ void BruteForceMainLoop(const Player copiedPlayers[2], uint64_t start, uint64_t 
 // ブルートフォースリクエスト関数
 [[nodiscard]] uint64_t BruteForceRequest(const Player copiedPlayers2[2], int hours, int minutes, int seconds,
                                          int eActions[350],
-                                         int aActions[350], int damages[350], std::string_view damageSources) {
+                                         int aActions[350], int damages[350], const char damageSources[350]) {
 	std::cout << "BruteForceRequest executed with time " << hours << ":" << minutes << ":" << seconds << std::endl;
 	std::cout << "eActions: ";
 	for (int i = 0; i < 350 && eActions[i] != -1; ++i) std::cout << eActions[i] << " ";
@@ -409,22 +410,40 @@ void BruteForceMainLoop(const Player copiedPlayers[2], uint64_t start, uint64_t 
 
 
 // 入力文字列を配列に分割するヘルパー関数
-void parseActions(const std::string &str, int actions[350]) {
+int parseActions(const std::string &str, int actions[350]) {
 	std::istringstream iss(str);
 	int value, index = 0;
 	while (iss >> value && index < 349) {
 		actions[index++] = value;
 	}
-	actions[index++] = -1;
+	actions[index] = -1;
+	return index;
 }
 
-
 // 従来の3列入力はそのまま受け付ける。OCRの第4列はダメージごとの行動側。
-static bool readDamageSources(std::istream &input, const int damages[350], std::string &sources) {
-	sources.clear();
-	if (!std::getline(input, sources, '-') || sources.empty()) return true;
-	const auto count = std::find(damages, damages + 350, -1) - damages;
-	return sources.size() == static_cast<std::size_t>(count) && sources.find_first_not_of("AE") == std::string::npos;
+static bool readDamageSources(std::istream &input, int count, char (&sources)[350]) {
+	// New OCR sends the command ID of each hit. Keep the old A/E column readable.
+	if (input.peek() >= '0' && input.peek() <= '9') {
+		for (int i = 0; i < count; ++i) {
+			int id;
+			if (!(input >> id)) return false;
+			if (id != BattleEmulator::ATTACK_ENEMY && id != BattleEmulator::RUBBLE &&
+			    id != BattleEmulator::ATTACK_ALLY && id != BattleEmulator::HOLY_WATER) return false;
+			sources[i] = static_cast<char>(id);
+		}
+		sources[count] = '\0';
+		input >> std::ws;
+		if (input.peek() == '-') input.get();
+		return input.peek() == std::char_traits<char>::eof();
+	}
+	sources[0] = '\0';
+	input.getline(sources, sizeof(sources), '-');
+	if (input.fail() && !input.eof()) return false;
+	if (!sources[0]) return true;
+	for (int i = 0; i < count; ++i) {
+		if (sources[i] != 'A' && sources[i] != 'E') return false;
+	}
+	return sources[count] == '\0';
 }
 
 // メインループ
@@ -465,11 +484,10 @@ void mainLoop(const Player copiedPlayers[2], std::string &input) {
 	// 各アクション配列に値を代入
 	parseActions(eActionsStr, eActions);
 	parseActions(aActionsStr, aActions);
-	parseActions(damagesStr, damages);
-
-	std::string damageSources;
-	if (!readDamageSources(ss, damages, damageSources)) {
-		std::cerr << "Expected one A/E per damage" << std::endl;
+	const int damageCount = parseActions(damagesStr, damages);
+	char damageSources[350] = {};
+	if (!readDamageSources(ss, damageCount, damageSources)) {
+		std::cerr << "Expected one source ID per damage" << std::endl;
 		return;
 	}
 	auto seed = BruteForceRequest(copiedPlayers, hours, minutes, seconds, eActions, aActions, damages, damageSources);
@@ -532,7 +550,7 @@ namespace {
 	const int MAX = 350;
 	int aActions5[MAX] = {0};
 	int damages5[MAX] = {0};
-	std::string damageSources5;
+	char damageSources5[MAX] = {};
 	// aActions[] は味方行動（ホイミ、味方攻撃、麻痺の場合は PARALYSIS）を格納する
 	int eActions5[MAX] = {0};
 
@@ -567,9 +585,9 @@ namespace {
 		// 各アクション配列に値を代入
 		parseActions(eActionsStr, eActions5);
 		parseActions(aActionsStr, aActions5);
-		parseActions(damagesStr, damages5);
-		if (!readDamageSources(ss2, damages5, damageSources5)) {
-			wasmLastError = "Expected one A/E per damage";
+		const int damageCount = parseActions(damagesStr, damages5);
+		if (!readDamageSources(ss2, damageCount, damageSources5)) {
+			wasmLastError = "Expected one source ID per damage";
 			return false;
 		}
 
