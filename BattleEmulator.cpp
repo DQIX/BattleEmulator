@@ -7,6 +7,7 @@
 #include <iostream>
 #include <cmath>
 #include "BattleEmulator.h"
+#include "DamageSources.h"
 
 #include <array>
 
@@ -620,9 +621,8 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                         if (
                             c == ATTACK_ENEMY ||
                             c == PSYCHE_UP ||
-                            c == CRACKLE_ENEMY ||
-                            c == ZAMMLE ||
-                            c == DOUBLE_TROUBLE
+                            c == STAMP ||
+                            c == EARTHQUAKE
                         ) {
                             if (damages[exCounter] == -1) {
                                 startTurn = counterJ;
@@ -634,7 +634,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                     return false;
                                 }
                                 exCounter++;
-                            } else if (damages[exCounter++] != basedamage) {
+                            } else if (!damage_source::matches(damages[exCounter++], basedamage, c, true)) {
                                 return false;
                             }
                             if (damages[exCounter] == -1) {
@@ -804,7 +804,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                 if (damages[exCounter++] != -6) {
                                     return false;
                                 }
-                                if (damages[exCounter++] != basedamage) {
+                                if (!damage_source::matches(damages[exCounter++], basedamage, action, false)) {
                                     return false;
                                 }
                                 if (damages[exCounter] == -1) {
@@ -912,7 +912,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         }
     }
     if (mode != -1 && mode != -2) {
-        return true;
+        return damages[exCounter] == -1;
     } else {
         return false;
     }

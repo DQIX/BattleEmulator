@@ -37,7 +37,7 @@ void InputBuilder::push(int damage, const char prefix) {
         entry.candidates.push_back(BattleEmulator::PSYCHE_UP_ALLY);
     } else if (prefix == PREFIX_MULTITHRUST) {
         entry.candidates.push_back(BattleEmulator::MULTITHRUST);
-    } else if (damage == 0) {
+    } else if (damage == 0 && prefix != 'a') {
         entry.candidates.push_back(BattleEmulator::ATTACK_ENEMY);
     } else
 
