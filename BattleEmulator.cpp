@@ -7,6 +7,7 @@
 #include <iostream>
 #include <cmath>
 #include "BattleEmulator.h"
+#include "DamageSources.h"
 
 #include <cassert>
 
@@ -463,6 +464,14 @@ void BattleEmulator::resetStartTurn() {
 
 int BattleEmulator::getStartTurn() {
     return startTurn;
+}
+
+// 照合専用。選択しただけで行動枠が来なかった場合は、今ターンの入力も未消費。
+static inline bool allyInputEnded(const int32_t gene[350], int current, bool acted) noexcept {
+    if (current < 0) return true;
+    if (!acted) return false;
+    const int next = current + 1;
+    return next >= 350 || gene[next] == 0 || gene[next] == -1;
 }
 
 void BattleEmulator::ResetTurnProcessed() {
@@ -1012,8 +1021,10 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         };
 
         // return: -1=mismatch, 0=continue, 1=request matched through sentinel.
-        auto validateDamage = [&](const int damage) noexcept {
-            if (damages[exCounter] != -1) return damages[exCounter++] == damage ? 0 : -1;
+        auto validateDamage = [&](int damage, int id, bool enemy) noexcept {
+            if (damages[exCounter] != -1)
+                return damage_source::matches(damages[exCounter++], damage, id, enemy) ? 0 : -1;
+            if (!enemy && !anyEnemyAlive() && !allyInputEnded(Gene, genePosition, true)) return -1;
             // The damage log can end before the observed enemy action sequence.
             if (eActions[exCounter1] != -1) return 0;
             startTurn = counterJ - 1;
@@ -1024,12 +1035,14 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
             if (mode == -1 || mode == -2) return 0;
             const int need = eActions[exCounter1++];
             if (need == -1) {
+                if (damages[exCounter] != -1) return -1;
                 startTurn = counterJ - 1;
                 if (observationCursor != nullptr) observationCursor->matched = true;
                 return 1;
             }
-            if (need != action) return -1;
-            return enemyDamageIsTracked(action) ? validateDamage(damage) : 0;
+            const int id = action == GERUNIKKU_BAGIMA_STRONG && need == GERUNIKKU_BAGIMA ? need : action;
+            if (need != id) return -1;
+            return enemyDamageIsTracked(action) ? validateDamage(damage, id, true) : 0;
         };
 
         // FUN_02159d0c checks the acting combatant before FUN_0215b174 ticks
@@ -1208,14 +1221,14 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                     Player::reduceHp(players[enemy], multithrustDamageByTarget[enemy]);
                                 }
                                 if (mode != -1 && mode != -2) {
-                                    const int validation = validateDamage(basedamage);
+                                    const int validation = validateDamage(basedamage, action, false);
                                     if (validation != 0) return validation > 0;
                                 }
                             } else if (target >= 1 && target <= 3) {
                                 Player::reduceHp(players[target], basedamage);
                                 if (mode != -1 && mode != -2 &&
                                     (action == ATTACK_ALLY || action == MERCURIAL_THRUST)) {
-                                    const int validation = validateDamage(basedamage);
+                                    const int validation = validateDamage(basedamage, action, false);
                                     if (validation != 0) return validation > 0;
                                 }
                             }
@@ -1327,12 +1340,13 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                         traceBoundary("end FUN_021ebd9c_ct");
                         addResult(selection.action, basedamage, true, actor,
                                   selection.originalSlot, selection.slot);
-                        if (basedamage > 0 && selection.target >= 0 && selection.target < 4) {
-                            Player::reduceHp(players[selection.target], basedamage);
-                        }
+                        // The sentinel stops before this attack, not after its damage.
                         const int validation = validateEnemy(selection.action, basedamage);
                         if (validation < 0) return false;
                         if (validation > 0) return true;
+                        if (basedamage > 0 && selection.target >= 0 && selection.target < 4) {
+                            Player::reduceHp(players[selection.target], basedamage);
+                        }
                         traceBoundary("start FUN_021594bc");
                         postEnemyAction(actor);
                         traceBoundary("end FUN_021594bc");
@@ -1369,12 +1383,12 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                             traceBoundary("end FUN_021ebd9c_ct");
                             addResult(selection.action, basedamage, true, 2,
                                       selection.originalSlot, selection.slot);
-                            if (basedamage > 0 && selection.target >= 0 && selection.target < 4) {
-                                Player::reduceHp(players[selection.target], basedamage);
-                            }
                             const int validation = validateEnemy(selection.action, basedamage);
                             if (validation < 0) return false;
                             if (validation > 0) return true;
+                            if (basedamage > 0 && selection.target >= 0 && selection.target < 4) {
+                                Player::reduceHp(players[selection.target], basedamage);
+                            }
                             traceBoundary("start FUN_021594bc");
                             postEnemyAction(2);
                             traceBoundary("end FUN_021594bc");
@@ -1386,8 +1400,16 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                     break;
             }
 
-            if (!Player::isPlayerAlive(players[0])) return false;
-            if (!anyEnemyAlive()) return false;
+            if (!Player::isPlayerAlive(players[0]) || !anyEnemyAlive()) {
+                if (mode == -1 || mode == -2 || damages[exCounter] != -1 ||
+                    eActions[exCounter1] != -1) return false;
+                const auto hero = std::find(std::begin(order), std::end(order), 0);
+                const auto last = std::find(std::begin(order), std::end(order), actor);
+                if (!allyInputEnded(Gene, genePosition, hero <= last)) return false;
+                startTurn = counterJ - 1;
+                if (observationCursor != nullptr) observationCursor->matched = true;
+                return true;
+            }
         }
 
         if (Player::isPlayerAlive(players[0]) && anyEnemyAlive()) {
@@ -1425,7 +1447,8 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
     }
     if (mode != -1 && mode != -2) {
         startTurn = RunCount - 2;
-        return true;
+        // A cursor also supports partial replays while pruning camera hypotheses.
+        return observationCursor || (damages[exCounter] == -1 && eActions[exCounter1] == -1);
     } else {
         return false;
     }

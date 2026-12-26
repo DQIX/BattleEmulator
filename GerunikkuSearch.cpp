@@ -391,9 +391,10 @@ class Engine {
         auto gene = out.gene;
         std::copy_n(n.path.begin(), prefix.size(), gene.begin());
         const int turns = throughTurns < 0 ? int(prefix.size()) + 1 : throughTurns;
+        BE::ObservationCursor partial;
         const bool matched = BE::Main(&check.position, turns, gene.data(), check.players,
                                      nullptr, seed, actions.data(), damages.data(), 350, &check.nowState,
-                                      -1, false, -1, false);
+                                      -1, false, -1, false, throughTurns < 0 ? nullptr : &partial);
         return matched;
     }
     bool replay(const Node& candidate, bool keep) {
