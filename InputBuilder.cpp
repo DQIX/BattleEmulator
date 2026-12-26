@@ -23,6 +23,8 @@ void InputBuilder::push(int damage, const char prefix) {
         entry.candidates.push_back(BattleEmulator::DOUBLE_UP);
     } else if (prefix == 'x' && damage == 0) {
         entry.candidates.push_back(BattleEmulator::FLEE_ALLY);
+    } else if (prefix == 'a' && damage >= 0) {
+        entry.candidates.push_back(BattleEmulator::ATTACK_ALLY);
     } else if (prefix == PREFIX_BUFF_ALLY) {
         entry.candidates.push_back(BattleEmulator::BUFF);
     } else if (prefix == PREFIX_SPECIAL_MEDICINE) {
