@@ -102,6 +102,7 @@ const state = {
     urlOverridesAppliedEmu: false,
     autoTimerAnchor: null,
     autoTimerTickHandle: null,
+    autoTimerAppliedPrefix: "",
     autoTimerLastUse: null,
     autoTimerFractionHideHandle: null,
     autoTimerFractionSourceTimeText: "",
@@ -822,25 +823,33 @@ function normalizeSearchRangeSeconds(value) {
 
 function setOffsetSeconds(value) {
     const normalized = normalizeOffsetSeconds(value);
+    state.offsetSeconds = normalized;
     if (ui.offsetSeconds) {
         ui.offsetSeconds.value = String(normalized);
     }
-    if (normalized === state.offsetSeconds) return;
-    // Rebase the internal clock as if the new Offset had been set at start.
-    // Keep the displayed time, capture timestamp and action input unchanged.
-    if (state.autoTimerAnchor) {
-        state.autoTimerAnchor.totalSeconds = state.autoTimerAnchor.totalSeconds - state.offsetSeconds + normalized;
-    }
-    const lastUse = state.autoTimerLastUse;
-    if (lastUse) {
-        lastUse.offsetSecondsAtUse = normalized;
-        lastUse.preciseTimeUnitsAtUse = lastUse.inputTimeUnitsAtUse + offsetSecondsToTimeUnits(normalized);
-        if (lastUse.fromAudio) {
-            lastUse.autoTimerInternalSec = lastUse.audioSample.detectionSeconds + normalized;
+    if (
+        state.autoTimerAnchor &&
+        state.autoTimerAppliedPrefix &&
+        ui.actionInput &&
+        ui.actionInput.value.startsWith(state.autoTimerAppliedPrefix)
+    ) {
+        const appliedSeconds = computeAutoTimerAppliedSeconds();
+        if (appliedSeconds !== null) {
+            const isConsoleCommand = ui.actionInput.value.startsWith("b ");
+            const suffix = ui.actionInput.value.slice(state.autoTimerAppliedPrefix.length);
+            const timeText = formatActionTime(appliedSeconds);
+            ui.actionInput.value = isConsoleCommand
+                ? `b ${timeText} ${suffix}`
+                : `${timeText}${suffix}`;
+            state.autoTimerAppliedPrefix = `${isConsoleCommand ? "b " : ""}${timeText} `;
+            if (state.autoTimerLastUse) {
+                state.autoTimerLastUse.timeText = timeText;
+            }
+            if (state.autoTimerFractionSourceTimeText) {
+                state.autoTimerFractionSourceTimeText = timeText;
+            }
         }
     }
-    state.offsetSeconds = normalized;
-    state.searchWindow = null;
     updateAutoTimerPreview();
 }
 
@@ -1243,7 +1252,7 @@ function updateAutoTimerButtons() {
         ui.autoTimerResetButton.disabled = !hasAnchor || state.running;
     }
     if (ui.offsetSeconds) {
-        ui.offsetSeconds.disabled = state.running;
+        ui.offsetSeconds.disabled = state.running || hasAnchor;
     }
     ui.autoTimerStartButton.disabled = state.running || hasAnchor;
 }
@@ -1309,8 +1318,8 @@ window.battleAutoTimer = Object.freeze({
         const now = performance.now();
         if (!state.autoTimerAnchor || !Number.isFinite(onset) || onset < state.autoTimerAnchor.perfNow
             || onset > now || now - onset > 3000 || state.autoTimerLastUse?.perfNow >= onset) return null;
-        // OCR may identify the enemy several seconds later. Freeze both times without Offset.
-        return {onset, seconds: computeAutoTimerAppliedSeconds(onset), detectionSeconds: computeAutoTimerAppliedSeconds(now)};
+        // OCR may identify the enemy several seconds later. Freeze both clocks now.
+        return {onset, seconds: computeAutoTimerAppliedSeconds(onset), autoTimerInternalSec: computeAutoTimerSeconds(now)};
     },
     applyAudioFrame(sample, lagMs) {
         const captureTime = sample.onset + lagMs;
@@ -1324,7 +1333,7 @@ window.battleAutoTimer = Object.freeze({
         } else if (last?.perfNow >= Math.min(sample.onset, captureTime)) return null;
         applyAutoTimerToInput(captureTime, sample.seconds + lagMs / 1000);
         state.autoTimerLastUse.audioSample = sample;
-        state.autoTimerLastUse.autoTimerInternalSec = sample.detectionSeconds + state.offsetSeconds;
+        state.autoTimerLastUse.autoTimerInternalSec = sample.autoTimerInternalSec;
         return {time: state.autoTimerLastUse.timeText,
             fraction: formatFractionDigits(state.autoTimerLastUse.fractionDigits)};
     }
@@ -1334,6 +1343,7 @@ function clearAutoTimerAnchor() {
     state.searchWindow = null;
     state.autoTimerAnchor = null;
     state.phaseBase = null;
+    state.autoTimerAppliedPrefix = "";
     state.autoTimerLastUse = null;
     state.autoTimerCorrectionCount = 0;
     clearAutoTimerFractionHideTimer();
@@ -2045,6 +2055,7 @@ function applyAutoTimerToInput(perfNow = performance.now(), audioSeconds = null)
     const preciseTime = splitPreciseSeconds(predictedSeconds);
     const timeText = formatActionTime(preciseTime.wholeSeconds);
     ui.actionInput.value = `${commandPrefix}${timeText}${suffix ? ` ${suffix}` : " "}`;
+    state.autoTimerAppliedPrefix = `${commandPrefix}${timeText} `;
     state.autoTimerLastUse = {
         perfNow,
         fromAudio,
