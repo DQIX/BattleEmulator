@@ -7,6 +7,7 @@
 #include <iostream>
 #include <cmath>
 #include "BattleEmulator.h"
+#include "DamageSources.h"
 #include "lcg.h"
 #include "Player.h"
 #include "camera.h"
@@ -48,6 +49,7 @@ constexpr double kaisinnP = 500;
 constexpr double ShieldGuardP = 1.0;
 constexpr int baseHP = 93;
 #endif
+constexpr int BareHandsCriticalRate = 200; // 10000分率
 constexpr double DragonSlashKaisinnP = 100;
 constexpr double WooshSlashKaisinnP = kaisinnP / 5;
 
@@ -240,6 +242,14 @@ const char *BattleEmulator::getActionName(int actionId) {
 
 thread_local int threadTurnProcessed = 0;
 
+// 照合専用。選択しただけで行動枠が来なかった場合は、今ターンの入力も未消費。
+static inline bool allyInputEnded(const int32_t gene[350], int current, bool acted) noexcept {
+    if (current < 0) return true;
+    if (!acted) return false;
+    const int next = current + 1;
+    return next >= 350 || gene[next] == 0 || gene[next] == -1;
+}
+
 void BattleEmulator::ResetTurnProcessed() {
     threadTurnProcessed = 0;
 }
@@ -356,7 +366,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 
         (*position)++;
 
-        if (Gene[genePosition] == 0 || Gene[genePosition] == -1) {
+        if (genePosition != -1 && (Gene[genePosition] == 0 || Gene[genePosition] == -1)) {
             genePosition = -1;
             //throw std::invalid_argument("GenePosition is invalid");
         }
@@ -384,7 +394,9 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         }
 
         // ソートされた結果を出力
-        for (int t = 0; t < 2; ++t) {
+        // 両者の処理を終えた場合（ターン末の毒など）は t == 2。
+        int t;
+        for (t = 0; t < 2; ++t) {
             if (!Player::isPlayerAlive(players[1])) {
                 break;
             }
@@ -433,31 +445,9 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                             return true;
                         }
 
-                        if (damages[exCounter] == -7) {
-                            if (c != TIDAL_WAVE) {
-                                return false;
-                            }
-                            exCounter++;
-                            if (damages[exCounter++] != basedamage) {
-                                return false;
-                            }
-                        } else if (damages[exCounter] == -8) {
-                            if (c != MASSIVE_SWIPE) {
-                                return false;
-                            }
-                            exCounter++;
-                            if (damages[exCounter++] != basedamage) {
-                                return false;
-                            }
-                        } else {
-                            if (c != ATTACK_ENEMY) {
-                                return false;
-                            }
-                            exCounter++;
-                            if (damages[exCounter++] != basedamage) {
-                                return false;
-                            }
-                        }
+                        const int marker = damages[exCounter++];
+                        const int expected = marker == -7 ? TIDAL_WAVE : marker == -8 ? MASSIVE_SWIPE : ATTACK_ENEMY;
+                        if (c != expected || !damage_source::matches(damages[exCounter++], basedamage, c, true)) return false;
                     }
                 }
 
@@ -534,14 +524,16 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                         Player::reduceHp(players[1], basedamage);
 
                         if (mode != -1 && mode != -2) {
-                            if (action == ATTACK_ALLY || action == MIRACLE_SLASH) {
+                            if (!Player::isPlayerAlive(players[1]) && !allyInputEnded(Gene, genePosition, true)) return false;
+                            if (action == ATTACK_ALLY || action == MIRACLE_SLASH || action == DRAGON_SLASH ||
+                                action == CRACK_ALLY || action == CRACKLE || action == WOOSH_ALLY) {
                                 if (damages[exCounter] == -1) {
                                     return true;
                                 }
                                 if (damages[exCounter++] != -6) {
                                     return false;
                                 }
-                                if (damages[exCounter++] != basedamage) {
+                                if (!damage_source::matches(damages[exCounter++], basedamage, action, false)) {
                                     return false;
                                 }
                             }
@@ -588,16 +580,14 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         }
 #endif
 
-        if (!Player::isPlayerAlive(players[1])) {
-            return false;
-        }
-        if (!Player::isPlayerAlive(players[0])) {
-            return false;
+        if (!Player::isPlayerAlive(players[0]) || !Player::isPlayerAlive(players[1])) {
+            return mode != -1 && mode != -2 && damages[exCounter] == -1 &&
+                allyInputEnded(Gene, genePosition, t == 2 || player0_has_initiative);
         }
     }
 
     if (mode != -1 && mode != -2) {
-        return true;
+        return damages[exCounter] == -1;
     } else {
         return false;
     }
@@ -927,7 +917,9 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             baseDamage = 0;
             resetCombo(NowState);
             break;
+        case BattleEmulator::ACROBATIC_STAR:
         case BattleEmulator::DEFENCE:
+            // 防御・アクロバットスターは使用者自身が対象。
             (*position) += 2;
             (*position)++; //関係ない
             (*position)++; //会心
@@ -938,6 +930,13 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             }
             if (baseDamage != 0) {
                 (*position)++; //不明 0x021e54fc
+            }
+            if ((Id & 0xffff) == ACROBATIC_STAR) {
+                players[0].acrobaticStar = true;
+                players[0].acrobaticStarTurn = 6;
+                players[0].specialCharge = false;
+                players[0].specialChargeTurn = 0;
+                return 0;
             }
             if (!players[attacker].specialCharge && !players[attacker].sleeping && !players[attacker].paralysis) {
                 (*position)++; //必殺チャージ(敵) 0x021ed7a8
@@ -950,11 +949,12 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             baseDamage = 0;
             resetCombo(NowState);
             break;
-        case BattleEmulator::COUNTER:
+        case BattleEmulator::COUNTER: {
             (*position)++; //0x02158584 会心(無効)
-            if (lcg::getPercent<10000>(position) < kaisinnP) {
-                kaisinn = true;
-            }
+            // 素手では剣の会心率補正が付かない。
+            const auto criticalRate = players[attacker].defaultATK == BareHandsATK
+                ? BareHandsCriticalRate : kaisinnP;
+            kaisinn = lcg::getPercent<10000>(position) < criticalRate;
             (*position)++; //みかわし(無効) xxx0x021587b0
         // if (!kaihi) {
             (*position)++; //盾ガード
@@ -976,6 +976,7 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
 
             baseDamage = 0;
             break;
+        }
         case BattleEmulator::ACROBATSTAR_KAIHI:
             //(*position) += 2;
             //(*position)++;//アクロバットスター判定
@@ -989,19 +990,6 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
                 (*position)++; //0x021ed7a8
             }
             baseDamage = 0;
-            break;
-        case BattleEmulator::ACROBATIC_STAR:
-            players[0].acrobaticStar = true;
-            players[0].acrobaticStarTurn = 6;
-            players[0].specialCharge = false;
-            players[0].specialChargeTurn = 0;
-
-            (*position) += 2;
-            (*position)++; //関係ない
-            (*position)++; //会心
-            (*position)++; //回避
-            FUN_0207564c(position, players[attacker].defaultATK, players[defender].def);
-            (*position)++; //不明
             break;
         case BattleEmulator::ATTACK_ENEMY:
         case BattleEmulator::SKY_ATTACK:
