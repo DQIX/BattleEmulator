@@ -19,7 +19,11 @@ void InputBuilder::push(int damage, const char prefix) {
     InputEntry entry;
     entry.damage = damage;
 
-    if (prefix == PREFIX_MAGIC_BARRIER) {
+    if (prefix == 'u' && damage == 0) {
+        entry.candidates.push_back(BattleEmulator::DOUBLE_UP);
+    } else if (prefix == 'x' && damage == 0) {
+        entry.candidates.push_back(BattleEmulator::FLEE_ALLY);
+    } else if (prefix == PREFIX_MAGIC_BARRIER && damage == TYPE_MAGIC_BARRIER) { // m vs m<number>
         entry.candidates.push_back(BattleEmulator::MAGIC_BARRIER);
     } else if (prefix == PREFIX_WHIRLWIND) {
         entry.candidates.push_back(BattleEmulator::WHIRLWIND);
@@ -41,7 +45,7 @@ void InputBuilder::push(int damage, const char prefix) {
         entry.candidates.push_back(BattleEmulator::MULTITHRUST);
     }  else if (prefix == PREFIX_INACTIVE) {
         entry.candidates.push_back(BattleEmulator::INACTIVE_ALLY);
-    } else if (damage == 0) {
+    } else if (damage == 0 && prefix != 'a') {
         entry.candidates.push_back(BattleEmulator::ATTACK_ENEMY);
     } else
 
@@ -117,6 +121,14 @@ void InputBuilder::generateCombinations(size_t index, ResultStructure current, s
         return;
     }
 
+
+    // 逃げるは味方の行動枠だけを消費する。回避の 0 とは区別する。
+    const auto &candidates = inputs[index].candidates;
+    if (candidates.size() == 1 && (candidates.front() == BattleEmulator::FLEE_ALLY ||
+                                   candidates.front() == BattleEmulator::DOUBLE_UP)) {
+        current.Aactions[current.AactionsCounter++] = candidates.front();
+        return generateCombinations(index + 1, current, results);
+    }
 
     // 入力の順番情報を保持するため、各入力のダメージを1度だけ追加
     current.AII_damage[current.AII_damageCounter++] = inputs[index].damage;
