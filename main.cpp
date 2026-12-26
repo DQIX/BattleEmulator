@@ -184,7 +184,10 @@ class BruteForceObservationMatcher {
     std::vector<Branch> pending;
 
     bool acceptRecords(Branch& branch) const {
+        // Failed party escape skips both allies and has no actor record.
+        bool heroActed = preparedCommands[branch.battle.turn].action == BE::FLEE_ALLY;
         for (const auto& r : result.records) {
+            if (r.actor == 0) heroActed = true;
             if (r.actor >= BE::FIRST_ENEMY && branch.enemyIndex < enemyObservations.size()) {
                 if (r.action != enemyObservations[branch.enemyIndex++]) return false;
             }
@@ -202,7 +205,9 @@ class BruteForceObservationMatcher {
                                             source, r.actor >= BE::FIRST_ENEMY)) return false;
             }
         }
-        return true;
+        // A guest action cannot consume the hero's command.
+        return !branch.battle.finished ||
+               (heroActed && static_cast<std::size_t>(branch.battle.turn + 1) == preparedCommands.size());
     }
 
     void expandCamera(const Branch& before, const BE::CameraContinuation& turn, BE::Command command) {
