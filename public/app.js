@@ -83,6 +83,7 @@ const state = {
     searchController: null,
     get running() { return this.searchController !== null; },
     pendingSearch: null,
+    searchWindow: null,
     visionSearch: null,
     lang: document.documentElement.dataset.lang || "ja",
     theme: document.documentElement.dataset.theme || "lightSepia",
@@ -1297,6 +1298,7 @@ function setAutoTimerAnchor(parsed, perfNow) {
 }
 
 function startManualAutoTimer(perfNow = performance.now()) {
+    state.searchWindow = null;
     state.phaseBase = null;
     setAutoTimerAnchorSeconds(normalizeOffsetSeconds(state.offsetSeconds), perfNow);
 }
@@ -1338,6 +1340,7 @@ window.battleAutoTimer = Object.freeze({
 });
 
 function clearAutoTimerAnchor() {
+    state.searchWindow = null;
     state.autoTimerAnchor = null;
     state.phaseBase = null;
     state.autoTimerAppliedPrefix = "";
@@ -1386,19 +1389,17 @@ function getPreciseSearchTimeUnits(parsed, rawInput) {
     return baseUnits + BigInt(fractionDigits);
 }
 
-function computeSeedRange(hours, minutes, seconds, offsetSeconds, preciseTimeUnits = null) {
-    const totalTimeUnits = preciseTimeUnits === null
-        ? BigInt(Math.floor((hours * 3600 + minutes * 60 + seconds) * AUTO_TIMER_FRACTION_SCALE))
-        : preciseTimeUnits;
+function computeSeedRange(totalTimeUnits, offsetSeconds, rangeSeconds, threads) {
     const offset = offsetSecondsToTimeUnits(offsetSeconds);
-    const range = BigInt(Math.floor(normalizeSearchRangeSeconds(state.searchRangeSeconds) * AUTO_TIMER_FRACTION_SCALE));
+    const range = BigInt(Math.round(rangeSeconds * AUTO_TIMER_FRACTION_SCALE));
     const unitScale = BigInt(AUTO_TIMER_FRACTION_SCALE);
     const numerator1 = 2n * (totalTimeUnits - offset) - range;
     const numerator2 = 2n * (totalTimeUnits - offset) + range;
     const start = (numerator1 * DS_TIMER_CLOCK_HZ) / (2n * DS_TIMER_PRESCALER * unitScale);
     const end   = (numerator2 * DS_TIMER_CLOCK_HZ) / (2n * DS_TIMER_PRESCALER * unitScale);
-    return { start, end };
+    return splitRange(start < 1n ? 1n : start, end, threads);
 }
+
 function splitRange(start, end, threads) {
     const ranges = [];
     if (end <= start) {
@@ -1577,6 +1578,7 @@ function setActiveEmulator(index, {manual = false} = {}) {
     if (state.active === emulator && state.searchAllVariants === allVariants) return;
 
     const sameBoss = state.active?.branch === branch;
+    if (!sameBoss) state.searchWindow = null;
     const command = sameBoss && state.visionSearch?.command;
     state.active = emulator;
     state.searchAllVariants = allVariants;
@@ -1766,6 +1768,7 @@ async function scanSeedRanges(clients, ranges, moduleKey, phase) {
 }
 
 window.resetVisionSearch = ({clearActions = false} = {}) => {
+    state.searchWindow = null;
     state.visionSearch = null;
     if (!clearActions) return;
     // Keep the sample (including its fraction) independent of OCR actions.
@@ -1828,13 +1831,8 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
         && runStartedAtPerf - timerSample.perfNow <= AUTO_TIMER_CORRECTION_LIMIT_MS
         && (timerSample.fromAudio || input.trim() === timerSample.inputText.trim());
 
-    const {start, end} = computeSeedRange(
-        parsed.hours,
-        parsed.minutes,
-        parsed.seconds,
-        state.offsetSeconds,
-        preciseTimeUnits
-    );
+    const {offsetSeconds, searchRangeSeconds} = state;
+    const battle = state.visionSearch?.command === rawInput ? state.visionSearch : null;
     // Additional actions for the same capture must use the original reference,
     // never the seed just inferred from those actions.
     const base = state.phaseBase;
@@ -1846,13 +1844,19 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
         phase = referenceSeed === null ? INITIAL_PHASE : {center32: seedPhase32(referenceSeed), radius: 24n};
     }
     const fallback = ui.phaseFallback.checked;
-    const ranges = splitRange(start < 1n ? 1n : start, end, threads);
+    // Manual and OCR actions share one window for the same boss and capture.
+    if (state.searchWindow?.timeUnits !== preciseTimeUnits || state.searchWindow.range !== searchRangeSeconds) {
+        state.searchWindow = {timeUnits: preciseTimeUnits, range: searchRangeSeconds, expanded: false};
+    }
+    const searchWindow = state.searchWindow;
+    const expanded = phase && !fallback && searchWindow.expanded;
+    const rangeSeconds = expanded ? searchRangeSeconds + 1 : searchRangeSeconds;
+    const ranges = computeSeedRange(preciseTimeUnits, offsetSeconds, rangeSeconds, threads);
     if (!ranges.length) {
         appendLog("invalid time range");
         return;
     }
 
-    const battle = state.visionSearch?.command === rawInput ? state.visionSearch : null;
     const branch = state.active.branch;
     // New OCR observations recheck the seed without blanking the current tactics.
     if (!battle?.tableSeed) clearOutputs();
@@ -1862,7 +1866,7 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
     updatePhaseOptions();
     updateAutoTimerButtons();
     setSeedState(phase ? "phaseRunning" : "running", 0);
-    appendLog(`range ${ranges[0].start} -> ${end} using ${ranges.length} workers`);
+    appendLog(`range ${ranges[0].start} -> ${ranges.at(-1).end} using ${ranges.length} workers`);
     if (phase) {
         const source = referenceSeed === null ? "" : ` from seed ${referenceSeed}`;
         appendLog(`phase: ${Number(phase.center32) / 32} ±${phase.radius} ticks${source}`);
@@ -1912,10 +1916,19 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
 
         const scanStart = performance.now();
         let scan = await scanSeedRanges(clients, ranges, moduleUrl, phase);
-        if (phase && scan.totalFound === 0 && fallback) {
-            appendLog("phase miss: retrying full range");
-            phase = null;
-            scan = await scanSeedRanges(clients, ranges, moduleUrl, null);
+        if (scan.totalFound === 0) {
+            if (signal.aborted || (battle && battle !== state.visionSearch)) return;
+            clearOutputs();
+            if (battle) battle.tableSeed = null;
+            if (phase && fallback) {
+                appendLog("phase miss: retrying full range");
+                phase = null;
+                scan = await scanSeedRanges(clients, ranges, moduleUrl, null);
+            } else if (phase && !expanded) {
+                searchWindow.expanded = true;
+                const wider = computeSeedRange(preciseTimeUnits, offsetSeconds, searchRangeSeconds + 1, clients.length);
+                scan = await scanSeedRanges(clients, wider, moduleUrl, phase);
+            }
         }
         if (battle && battle !== state.visionSearch) return;
         const {totalFound, foundSeed, foundIndex, bestSpeed} = scan;
