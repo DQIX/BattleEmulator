@@ -984,15 +984,21 @@ const VisionNew = (() => {
     // Vision-native branches and Burudoga v9 use enemy-ally-damages instead.
     function buildGroupedInput(history, h='?', m='?', s='?') {
         const enemy = [], ally = [], damages = [];
+        let sources = '';
         for (const {actionId, damage} of history) {
             const action = this.actions[actionId];
             // Never shift later damage values into an unread slot.
             if (!action || action.historyOnly || (action.damage && (!Number.isInteger(damage) || damage < 0))) break;
             (action.ally ? ally : enemy).push(action.commandId ?? actionId);
-            if (action.damage) damages.push(damage);
+            if (action.damage) {
+                damages.push(damage);
+                // Grouping actions by side loses who dealt each chronological hit.
+                if (this.damageSources) sources += action.ally ? 'A' : 'E';
+            }
         }
         if (!enemy.length && !ally.length) return '';
-        return `${h} ${m} ${s} ${enemy.join(' ')}-${ally.join(' ')}-${damages.join(' ')}-`;
+        const input = `${h} ${m} ${s} ${enemy.join(' ')}-${ally.join(' ')}-${damages.join(' ')}-`;
+        return sources ? `${input}${sources}-` : input;
     }
 
     // Load boss scripts after vision_new.js and before vision.js. Example schema:
@@ -1349,6 +1355,7 @@ const VisionNew = (() => {
     // emulator uses its ATTACK_ENEMY=1 / ATTACK_ALLY=25 numbering.
     registerBoss('burudoga_v9_new_arugo', {
         bossName: 'ブルドーガ',
+        damageSources: true,
         phrases: ['ガレキを', 'やくそうを', 'ホイミを', 'せいすいを'],
         turnActions: {enemyOdd:1, enemyEven:1, ally:1},
         actions: {

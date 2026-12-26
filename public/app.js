@@ -1781,13 +1781,12 @@ window.requestVisionSearch = (command, target) => {
         state.emulators[findEmulatorIndexBySelector(selector)] !== state.active) return;
     const time = extractInputTimeText(command);
     if (!state.visionSearch || state.visionSearch.time !== time) {
-        state.visionSearch = {time, command: "", done: false};
+        state.visionSearch = {time, command: "", tableSeed: null};
     }
     const battle = state.visionSearch;
-    if (battle.command === command) return;
+    if (battle.finalVisionInput !== undefined || battle.command === command) return;
     battle.command = command;
     updateVisionMemo(battle);
-    if (battle.done) return;
     // The disabled button ignores clicks. Keep only the newest recognition.
     if (state.running) state.pendingSearch = {rawInput: command, battle};
     else ui.runButton.click();
@@ -1855,7 +1854,8 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
 
     const battle = state.visionSearch?.command === rawInput ? state.visionSearch : null;
     const branch = state.active.branch;
-    clearOutputs();
+    // New OCR observations recheck the seed without blanking the current tactics.
+    if (!battle?.tableSeed) clearOutputs();
     state.searchController = new AbortController();
     const {signal} = state.searchController;
     ui.runButton.disabled = true;
@@ -1917,6 +1917,7 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
             phase = null;
             scan = await scanSeedRanges(clients, ranges, moduleUrl, null);
         }
+        if (battle && battle !== state.visionSearch) return;
         const {totalFound, foundSeed, foundIndex, bestSpeed} = scan;
         ui.seedElapsed.textContent = `${Math.max(1, Math.round(performance.now() - scanStart))} ms`;
         if (bestSpeed) ui.seedSpeed.textContent = `${bestSpeed} (m turns/s)`;
@@ -1929,12 +1930,15 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
             return;
         }
 
-        const seed = BigInt(foundSeed);
         const matchType = !phase ? "full" : referenceSeed === null ? "fixed" : "relative";
-        state.phaseBase = {seed, timeUnits: preciseTimeUnits, referenceSeed};
-        setSeedValues(foundSeed, parsed, preciseTimeUnits);
         setSeedState(phase ? `memoMatch_${matchType}` : "found", totalFound);
-        appendLog(`${phase ? "estimated" : "found"} seed ${foundSeed}, phase ${ui.seedPhase.textContent}`);
+        if (battle?.tableSeed === foundSeed) return;
+        const seed = BigInt(foundSeed);
+        state.phaseBase = {seed, timeUnits: preciseTimeUnits, referenceSeed};
+        // Keep the seed label paired with the displayed table until its replacement is ready.
+        const replacingTable = Boolean(battle?.tableSeed) && !seedOnly;
+        if (!replacingTable) setSeedValues(foundSeed, parsed, preciseTimeUnits);
+        appendLog(`${phase ? "estimated" : "found"} seed ${foundSeed}, phase ${Number(seedPhase32(seed)) / 32}`);
         // Persist before requesting tactics: that worker can fail or be interrupted.
         recordSeedMemo(seed, matchType, parsed, input, preciseTimeUnits, timerSample?.autoTimerInternalSec, battle);
         if (seedOnly) return;
@@ -1973,9 +1977,11 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
             });
         }
 
+        if (battle && battle !== state.visionSearch) return;
+        if (replacingTable) setSeedValues(foundSeed, parsed, preciseTimeUnits);
         ui.dumpOutput.value = searchResult.output;
-        // Only this request's output can finish its own battle, never a previous dump.
-        if (battle && visionSearchComplete(branch, searchResult.output)) battle.done = true;
+        // A result without a complete table can still need more observations.
+        if (battle) battle.tableSeed = visionSearchComplete(branch, searchResult.output) ? foundSeed : null;
 
         const turns = BigInt(searchResult.turns);
         const elapsedMs = BigInt(searchResult.elapsedMs || 1);
@@ -2003,7 +2009,8 @@ async function runSearch({rawInput = ui.actionInput.value, seedOnly = false} = {
         const pending = state.pendingSearch;
         state.pendingSearch = null;
         if (pending?.battle) {
-            if (pending.battle === state.visionSearch && !pending.battle.done && ui.actionInput.value === pending.rawInput) {
+            // Drain the last observation even if the end cue arrived during this search.
+            if (pending.battle === state.visionSearch && ui.actionInput.value === pending.rawInput) {
                 ui.runButton.click();
             }
         } else if (pending && ui.actionInput.value.startsWith(pending.rawInput)) {
