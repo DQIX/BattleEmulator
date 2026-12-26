@@ -9,6 +9,7 @@
 
 #include "lcg.h"
 #include "BattleEmulator.h"
+#include "LegacyDamageInput.h"
 #include "debug.h"
 #include "Genome.h"
 #include "setting.h"
@@ -310,7 +311,9 @@ namespace {
         enemyConsecutive = 0;
     }
 
-    NOINLINE bool ProcessInputBuilder(const int argc, char *argv[], int *aActions, int *values, int &valuesIndex) {
+    NOINLINE bool ProcessInputBuilder(int argc, char *argv[], int *aActions, int *values, int &valuesIndex) {
+        LegacyDamageInput sources;
+        if (!sources.separate(argc, argv)) return false;
         // 最初の3件は時間情報のため、最低でも4件必要
         if (argc < 4) {
             return false;
@@ -443,9 +446,7 @@ namespace {
 
         aActions[valuesIndex] = -1;
         values[counter2] = -1;
-
-
-        return true;
+        return sources.bind(values, counter2, [](int marker) { return marker == -2; });
     }
 
 

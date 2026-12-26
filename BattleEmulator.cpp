@@ -8,6 +8,7 @@
 #include <cmath>
 #include <array>
 #include "BattleEmulator.h"
+#include "DamageSources.h"
 
 #include <cassert>
 
@@ -423,9 +424,9 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                         startTurn = counterJ;
                         return true;
                     }
-                    if (basedamage == 0 && damages[exCounter] == 0) {
-                        exCounter++;
-                    } else if (basedamage != 0 && damages[exCounter++] != basedamage) {
+                    // ぱふぱふは数値なし。ミスの0は行動IDとともに照合する。
+                    if (c != PUFF_PUFF && c != INACTIVE_ENEMY &&
+                        !damage_source::matches(damages[exCounter++], basedamage, c, true)) {
                         return false;
                     }
                     if (damages[exCounter] == -1) {
@@ -436,7 +437,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                     }
                     if (mode <= exCounter) {
                         startTurn = counterJ;
-                        return true;
+                        return damages[exCounter] == -1;
                     }
                 } else if (mode == -1) {
                     auto p = players[0].paralysisTurns;
@@ -569,7 +570,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                 if (damages[exCounter++] != -3) {
                                     return false;
                                 }
-                                if (damages[exCounter++] != basedamage) {
+                                if (!damage_source::matches(damages[exCounter++], basedamage, action, false)) {
                                     return false;
                                 }
                                 if (damages[exCounter] == -1) {
@@ -640,7 +641,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
     }
 
     if (mode != -1 && mode != -2) {
-        return true;
+        return damages[exCounter] == -1;
     } else {
         return false;
     }
