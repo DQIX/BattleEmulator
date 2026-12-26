@@ -7,6 +7,7 @@
 #include <iostream>
 #include <cmath>
 #include "BattleEmulator.h"
+#include "DamageSources.h"
 #include "lcg.h"
 #include "Player.h"
 #include "camera.h"
@@ -434,31 +435,9 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                             return true;
                         }
 
-                        if (damages[exCounter] == -7) {
-                            if (c != TIDAL_WAVE) {
-                                return false;
-                            }
-                            exCounter++;
-                            if (damages[exCounter++] != basedamage) {
-                                return false;
-                            }
-                        } else if (damages[exCounter] == -8) {
-                            if (c != MASSIVE_SWIPE) {
-                                return false;
-                            }
-                            exCounter++;
-                            if (damages[exCounter++] != basedamage) {
-                                return false;
-                            }
-                        } else {
-                            if (c != ATTACK_ENEMY) {
-                                return false;
-                            }
-                            exCounter++;
-                            if (damages[exCounter++] != basedamage) {
-                                return false;
-                            }
-                        }
+                        const int marker = damages[exCounter++];
+                        const int expected = marker == -7 ? TIDAL_WAVE : marker == -8 ? MASSIVE_SWIPE : ATTACK_ENEMY;
+                        if (c != expected || !damage_source::matches(damages[exCounter++], basedamage, c, true)) return false;
                     }
                 }
 
@@ -543,7 +522,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                 if (damages[exCounter++] != -6) {
                                     return false;
                                 }
-                                if (damages[exCounter++] != basedamage) {
+                                if (!damage_source::matches(damages[exCounter++], basedamage, action, false)) {
                                     return false;
                                 }
                             }
@@ -596,7 +575,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
     }
 
     if (mode != -1 && mode != -2) {
-        return true;
+        return damages[exCounter] == -1;
     } else {
         return false;
     }
