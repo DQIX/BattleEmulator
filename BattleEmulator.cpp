@@ -7,6 +7,7 @@
 #include <iostream>
 #include <cmath>
 #include "BattleEmulator.h"
+#include "DamageSources.h"
 
 #include <array>
 
@@ -586,32 +587,19 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 								return false;
 							}
 							exCounter++;
-						} else if (damages[exCounter] == InputBuilder::TYPE_HEART_BREAKER) {
-							if (c != HEART_BREAKER) {
-								return false;
+						} else {
+							const int marker = damages[exCounter];
+							if (marker == InputBuilder::TYPE_HEART_BREAKER) {
+								if (c != HEART_BREAKER) return false;
+								++exCounter;
+							} else if (marker == InputBuilder::TYPE_DESPERATE_ATTACK) {
+								if (c != DESPERATE_ATTACK) return false;
+								++exCounter;
+							} else if (marker == InputBuilder::TYPE_CRITICAL_ATTACK) {
+								if (c != CRITICAL_ATTACK) return false;
+								++exCounter;
 							}
-							exCounter++;
-							if (damages[exCounter++] != basedamage) {
-								return false;
-							}
-						} else if (damages[exCounter] == InputBuilder::TYPE_DESPERATE_ATTACK) {
-							if (c != DESPERATE_ATTACK) {
-								return false;
-							}
-							exCounter++;
-							if (damages[exCounter++] != basedamage) {
-								return false;
-							}
-						} else if (damages[exCounter] == InputBuilder::TYPE_CRITICAL_ATTACK) {
-							if (c != CRITICAL_ATTACK) {
-								return false;
-							}
-							exCounter++;
-							if (damages[exCounter++] != basedamage) {
-								return false;
-							}
-						} else if (damages[exCounter++] != basedamage) {
-							return false;
+							if (!damage_source::matches(damages[exCounter++], basedamage, c, true)) return false;
 						}
 						if (damages[exCounter] == -1) {
 							//const int pendingActionIndex = (t == 1 && player0_has_initiative) ? counterJ : counterJ - 1;
@@ -816,7 +804,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 								if (damages[exCounter++] != InputBuilder::TYPE_ATTACK_ALLY) {
 									return false;
 								}
-								if (damages[exCounter++] != basedamage) {
+								if (!damage_source::matches(damages[exCounter++], basedamage, action, false)) {
 									return false;
 								}
 								if (damages[exCounter] == -1) {
@@ -922,7 +910,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 		}
 	}
 	if (mode != -1 && mode != -2) {
-		return true;
+		return damages[exCounter] == -1;
 	} else {
 		return false;
 	}
