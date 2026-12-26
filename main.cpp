@@ -1,4 +1,5 @@
 #include "BattleEmulator.h"
+#include "DamageSources.h"
 #include "lcg.h"
 
 #include <algorithm>
@@ -21,7 +22,7 @@
 
 namespace {
 using BE = BattleEmulator;
-std::string lastError, lastDump;
+std::string lastError;
 std::vector<int> enemyObservations, damageObservations;
 std::vector<BE::Command> preparedCommands;
 uint64_t foundSeed = 0, lastTurnProcessed = 0;
@@ -44,7 +45,10 @@ BE::Command command(std::string_view text) {
     else if (actionText == "defend") packed = BE::DEFENCE;
     else if (actionText == "flee") packed = BE::FLEE_ALLY;
     else packed = static_cast<int>(number(actionText));
-    BE::Command c{BE::HeroActionId(packed), BE::HeroTargetId(packed), BE::HeroBareHands(packed)};
+    BE::Command c{BE::HeroActionId(packed), BE::HeroTargetId(packed), BE::HeroBareHands(packed),
+                  BE::HeroCameraActor(packed), BE::HeroCameraParam5(packed)};
+    if (c.cameraActor >= BE::ACTOR_COUNT || (c.cameraActor < 0 && c.cameraParam5))
+        throw std::invalid_argument("camera choice requires a physical row 0..4");
     if (colon != std::string_view::npos) c.target = static_cast<int>(number(text.substr(colon+1)));
     if (c.bareHands || (c.action != BE::ATTACK_ALLY && c.action != BE::DEFENCE && c.action != BE::FLEE_ALLY))
         throw std::invalid_argument("Slime hero commands: attack/25, defend/27, flee/53 only; no equipment changes");
@@ -65,12 +69,16 @@ bool prepare(const char* text) {
     preparedCommands.clear(); enemyObservations.clear(); damageObservations.clear(); lastError.clear();
     try {
         if (text == nullptr) throw std::invalid_argument("missing input");
-        std::string_view input(text);
+        std::string input(text);
+        damage_source::Sources sources;
+        if (!sources.split(input, 3)) throw std::invalid_argument("invalid damage sources");
         const auto first = input.find('-'), second = first == input.npos ? input.npos : input.find('-', first+1);
         if (first == input.npos || second == input.npos || input.find('-', second+1) != input.npos)
             throw std::invalid_argument("input format: enemyActions-heroActions-damages");
         enemyObservations = integers(std::string(input.substr(0, first)));
-        damageObservations = integers(std::string(input.substr(second+1)));
+        damageObservations = integers(input.substr(second+1));
+        if (!sources.bind(damageObservations.data(), damageObservations.size()))
+            throw std::invalid_argument("expected one source ID per damage");
         std::string commands(input.substr(first+1, second-first-1));
         std::replace(commands.begin(), commands.end(), ',', ' ');
         std::istringstream stream(commands);
@@ -80,7 +88,7 @@ bool prepare(const char* text) {
             throw std::invalid_argument("enemy observations support common IDs 1 (attack) and 195 (flee)");
         if (enemyObservations.empty() && damageObservations.empty()) throw std::invalid_argument("at least one observed action or damage is required");
         return true;
-    } catch (const std::exception& e) { lastError = e.what(); return false; }
+    } catch (const std::exception& e) { preparedCommands.clear(); lastError = e.what(); return false; }
 }
 
 uint64_t advance(uint64_t seed, int consumed) {
@@ -165,30 +173,98 @@ void replay(std::ostream& out, uint64_t seed, int currentPosition, const std::ve
 #endif
 }
 
-bool matchSeed(uint64_t seed, BattleResult& result) {
-    BE::State state;
-    lcg::init(seed);
-    if (!BE::InitializeBattle(state)) return false;
-    std::size_t enemyIndex = 0, damageIndex = 0;
-    for (auto c : preparedCommands) {
-        if (state.finished) break;
-        result.clear();
-        if (!BE::StepBattle(state, c, &result)) return false;
+class BruteForceObservationMatcher {
+    struct Branch {
+        BE::State battle;
+        lcg::RuntimeState rng;
+        std::size_t enemyIndex = 0, damageIndex = 0;
+    };
+    const BE::State& initial;
+    BattleResult result;
+    std::vector<Branch> pending;
+
+    bool acceptRecords(Branch& branch) const {
+        // Failed party escape skips both allies and has no actor record.
+        bool heroActed = preparedCommands[branch.battle.turn].action == BE::FLEE_ALLY;
         for (const auto& r : result.records) {
-            if (r.actor >= 2 && enemyIndex < enemyObservations.size()) {
-                if (r.action != enemyObservations[enemyIndex++]) return false;
+            if (r.actor == 0) heroActed = true;
+            if (r.actor >= BE::FIRST_ENEMY && branch.enemyIndex < enemyObservations.size()) {
+                if (r.action != enemyObservations[branch.enemyIndex++]) return false;
             }
             // Same flat chronological damage stream used by the frontend.
             // The guest's visible normal attacks also belong in that stream;
             // defend/flee dummy calculations and healing are not damage.
-            if ((r.action == BE::ATTACK_ALLY || r.action == BE::ATTACK_ENEMY) && damageIndex < damageObservations.size()) {
-                if (r.damage != damageObservations[damageIndex++]) return false;
+            if ((r.action == BE::ATTACK_ALLY || r.action == BE::ATTACK_ENEMY)
+                && branch.damageIndex < damageObservations.size()) {
+                // Same actor order as BattleEmulator::getActorName. The three
+                // enemies share ATTACK_ENEMY in the first column, not in the fourth.
+                constexpr int attackIds[]{BE::ATTACK_ALLY, 1003, BE::ATTACK_ENEMY, 1001, 1002};
+                static_assert(std::size(attackIds) == BE::ACTOR_COUNT);
+                const int source = attackIds[r.actor];
+                if (!damage_source::matches(damageObservations[branch.damageIndex++], r.damage,
+                                            source, r.actor >= BE::FIRST_ENEMY)) return false;
             }
-            if (enemyIndex == enemyObservations.size() && damageIndex == damageObservations.size()) return true;
+        }
+        // A guest action cannot consume the hero's command.
+        return !branch.battle.finished ||
+               (heroActed && static_cast<std::size_t>(branch.battle.turn + 1) == preparedCommands.size());
+    }
+
+    void expandCamera(const Branch& before, const BE::CameraContinuation& turn, BE::Command command) {
+        const auto siblings = pending.size();
+        const int count = 2 * before.battle.cameraRuntime.presentationActorCount;
+        const int fixed = command.cameraActor < 0 ? -1 : 2 * command.cameraActor + command.cameraParam5;
+        // Start with a real hypothesis. If no unknown row is read, its
+        // execution is the only outcome; no extra probe or fallback branch.
+        std::uint32_t covered = 0;
+        for (int choice = 0; choice < count; ++choice) {
+            if (fixed >= 0 && choice != fixed) continue;
+            if (covered & (UINT32_C(1) << choice)) continue;
+            Branch child = before;
+            lcg::RestoreRuntimeState(before.rng);
+            if (!BE::CompleteCamera(child.battle, turn, choice / 2, (choice & 1) != 0)) continue;
+            child.rng = lcg::CaptureRuntimeState();
+            covered |= camera::EquivalentBranchChoices();
+            // Siblings share players, turn, observations and the seed. Compare
+            // all state changed by camera, not just the number of draws.
+            const auto duplicate = [&](const Branch& old) {
+                return old.battle.position == child.battle.position && old.battle.nowState == child.battle.nowState
+                    && old.battle.cameraRuntime == child.battle.cameraRuntime;
+            };
+            if (std::none_of(pending.begin() + siblings, pending.end(), duplicate)) pending.push_back(child);
+            if (!camera::UsedBranchChoice()) break;
         }
     }
-    return enemyIndex == enemyObservations.size() && damageIndex == damageObservations.size();
-}
+
+public:
+    explicit BruteForceObservationMatcher(const BE::State& state) : initial(state) {
+        result.records.reserve(BE::ACTOR_COUNT);
+        pending.reserve(2 * BE::ACTOR_COUNT);
+    }
+
+    bool match(uint64_t seed) {
+        const camera::ScopedRow4Search row4Search;
+        lcg::init(seed);
+        pending.clear();
+        pending.push_back({initial, lcg::CaptureRuntimeState()});
+        BE::CameraContinuation turn;
+        while (!pending.empty()) {
+            Branch current = pending.back();
+            pending.pop_back();
+            auto& battle = current.battle;
+            const auto cmd = preparedCommands[battle.turn];
+            lcg::RestoreRuntimeState(current.rng);
+            result.clear();
+            if (!BE::PrepareTurn(battle, cmd, turn, &result) || !acceptRecords(current)) continue;
+            if (current.enemyIndex == enemyObservations.size() && current.damageIndex == damageObservations.size())
+                return true;
+            if (battle.finished || static_cast<std::size_t>(battle.turn + 1) >= preparedCommands.size()) continue;
+            current.rng = lcg::CaptureRuntimeState();
+            expandCamera(current, turn, cmd);
+        }
+        return false;
+    }
+};
 }
 
 extern "C" {
@@ -196,28 +272,24 @@ EMSCRIPTEN_KEEPALIVE int wasm_prepare_input(const char* input) { return prepare(
 EMSCRIPTEN_KEEPALIVE const char* wasm_get_last_error() { return lastError.c_str(); }
 EMSCRIPTEN_KEEPALIVE uint64_t wasm_bruteforce_range(int resultIndex, uint64_t startSeed, uint64_t endSeed) {
     (void)resultIndex;
-    BE::ResetTurnProcessed(); foundSeeds = 0; foundSeed = 0;
-    if (preparedCommands.empty() || startSeed > endSeed || endSeed > (UINT64_C(1) << 22)) {
-        lastError = "prepare input first; seed interval must be [start,end) within 22 bits"; return 0;
+    BE::ResetTurnProcessed(); foundSeeds = 0; foundSeed = 0; lastTurnProcessed = 0;
+    // The worker passes absolute DS timer ticks, not the 22-bit calibration range.
+    if (preparedCommands.empty() || startSeed > endSeed) {
+        lastError = "prepare input first; seed interval must be [start,end)"; return 0;
     }
-    BattleResult result; result.records.reserve(5);
+    BE::State initial;
+    if (!BE::InitializeBattle(initial)) { lastError = "Slime presentation initialization failed"; return 0; }
+    BruteForceObservationMatcher matcher(initial);
     for (uint64_t seed = startSeed; seed < endSeed; ++seed) {
-        if (matchSeed(seed, result)) { ++foundSeeds; foundSeed = seed; }
+        if (matcher.match(seed)) { ++foundSeeds; foundSeed = seed; }
     }
     lastTurnProcessed = BE::getTurnProcessed();
     return foundSeeds == 1 ? foundSeed : 0;
 }
 EMSCRIPTEN_KEEPALIVE uint64_t wasm_get_turn_processed() { return lastTurnProcessed; }
 EMSCRIPTEN_KEEPALIVE int wasm_get_found_seeds() { return foundSeeds; }
-EMSCRIPTEN_KEEPALIVE const char* wasm_search_dump(int resultIndex, uint64_t seed, int numThreads, int dropbug) {
-    (void)numThreads; (void)dropbug;
-    try {
-        if (resultIndex < 0 || preparedCommands.empty()) throw std::invalid_argument("invalid/unprepared input");
-        std::ostringstream output;
-        replay(output, seed, 0, preparedCommands, false);
-        lastDump = output.str();
-    } catch (const std::exception& e) { lastError = e.what(); lastDump.clear(); }
-    return lastDump.c_str();
+EMSCRIPTEN_KEEPALIVE const char* wasm_search_dump(int, uint64_t, int, int) {
+    return "";
 }
 }
 
@@ -231,7 +303,9 @@ int main(int argc, char** argv) {
                          "--calibrate-hp SEED HERO_HP COMMAND... (explicit modified-state observation)\n"
                          "--frontend-range START END enemyActions-heroActions-damages\n"
                          "Commands: attack/25[:1..3], defend/27, flee/53. Target 1=A,2=cruelcumber,3=B.\n"
-                         "No battle-path optimizer is implemented. Existing wasm_search_dump replays the supplied commands.\n";
+                         "Packed camera choice: add ((row+1)<<16) | (param5<<20), row 0..4, param5 0..1.\n"
+                         "Without a choice: traces use renderer defaults; ranges search camera branches.\n"
+                         "No battle-path optimizer is implemented. wasm_search_dump returns an empty string.\n";
             return 0;
         }
         const std::string mode(argv[1]);

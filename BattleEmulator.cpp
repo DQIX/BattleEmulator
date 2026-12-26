@@ -31,9 +31,10 @@ void skip(BE::State& s, bool trace, uint32_t lr, int count = 1) {
     s.position += count;
 }
 
-int roll(BE::State& s, bool trace, uint32_t lr, int maximum) {
+template<int maximum>
+int roll(BE::State& s, bool trace, uint32_t lr) {
     const int at = s.position;
-    const int value = lcg::getPercent(&s.position, maximum);
+    const int value = lcg::getPercent<maximum>(&s.position);
     if (trace) std::cout << "TRACE RNG consume=" << at << " lr=0x" << std::hex << lr
                          << std::dec << " max=" << maximum << " result=" << value << '\n';
     return value;
@@ -145,6 +146,15 @@ bool BattleEmulator::IsHeroCommandSelectable(const State& s, Command c) noexcept
 }
 
 bool BattleEmulator::StepBattle(State& s, Command command, BattleResult* result, bool trace) {
+    CameraContinuation turn;
+    if (!PrepareTurn(s, command, turn, result, trace)) return false;
+    if (command.cameraActor < 0) return CompleteCamera(s, turn, -1, false, trace);
+    const camera::ScopedRow4Search row4Search;
+    return CompleteCamera(s, turn, command.cameraActor, command.cameraParam5, trace);
+}
+
+bool BattleEmulator::PrepareTurn(State& s, Command command, CameraContinuation& turn,
+                                 BattleResult* result, bool trace) {
     if (!IsHeroCommandSelectable(s, command) || s.position >= 6500) return false;
     const bool defend = command.action == DEFENCE;
     const bool fleeParty = command.action == FLEE_ALLY;
@@ -154,11 +164,7 @@ bool BattleEmulator::StepBattle(State& s, Command command, BattleResult* result,
     for (int i = 0; i < 5; ++i) {
         if (!s.players[i].alive()) continue;
         const int at = s.position;
-        // ROM soft-float rounds each operation. The existing lcg header's
-        // floatRand051_1 declaration has no definition and was unused.
-        const float unit = static_cast<float>(static_cast<uint32_t>(lcg::getTop32(&s.position))) * (1.0f / 4294967296.0f);
-        const float spread = (1.0f - 0.51f) * unit;
-        const float speed = s.players[i].speed * (0.51f + spread);
+        const float speed = s.players[i].speed * lcg::floatRand051_1(&s.position);
         int action = i == 0 ? command.action : ATTACK_ALLY;
         if (i >= 2) action = s.players[i].enemySlot >= (i == 3 ? 3 : 2) ? FLEE_ENEMY : ATTACK_ENEMY;
         order[count++] = {i, speed, action, -1};
@@ -174,15 +180,13 @@ bool BattleEmulator::StepBattle(State& s, Command command, BattleResult* result,
         auto& q = order[i];
         if (q.actor < 2) continue;
         ++s.players[q.actor].enemySlot;
-        if (q.action == ATTACK_ENEMY) q.target = roll(s, trace, 0x02156874, 4) / 2;
+        if (q.action == ATTACK_ENEMY) q.target = roll<4>(s, trace, 0x02156874) / 2;
         else q.target = q.actor;
         skip(s, trace, 0x0216139c); skip(s, trace, 0x021613b0); skip(s, trace, 0x02160d64);
         if (trace) std::cout << "TRACE select actor=" << q.actor << " action=" << q.action << " target=" << q.target << '\n';
     }
     boundary(s, trace, "end enemy selection");
-    std::array<int32_t, 5> cameraActions{};
-    std::array<BattleActorRef, 5> cameraActors{}, cameraTargets{};
-    int cameraCount = 0;
+    turn.count = 0;
     for (int i = 0; i < count; ++i) {
         auto q = order[i];
         if (!s.players[q.actor].alive() || (fleeParty && q.actor < 2)) continue;
@@ -205,10 +209,10 @@ bool BattleEmulator::StepBattle(State& s, Command command, BattleResult* result,
         const bool attack = q.action == ATTACK_ALLY || q.action == ATTACK_ENEMY;
         const bool heal = q.action == HEAL;
         const int critThreshold = attack ? s.players[q.actor].criticalRate : heal ? 100 : 0;
-        const bool critical = roll(s, trace, 0x02158584, 10000) < critThreshold;
+        const bool critical = roll<10000>(s, trace, 0x02158584) < critThreshold;
         bool evaded = false;
         if (attack) {
-            evaded = roll(s, trace, 0x021587b0, 100) < s.players[q.target].evadeRate;
+            evaded = roll<100>(s, trace, 0x021587b0) < s.players[q.target].evadeRate;
             if (!evaded) skip(s, trace, 0x021586fc); // All observed shields have guard rate 0.
         }
         skip(s, trace, 0x02157f58);
@@ -216,15 +220,15 @@ bool BattleEmulator::StepBattle(State& s, Command command, BattleResult* result,
         boundary(s, trace, "start base damage", q.actor);
         if (heal) {
             s.players[q.actor].mp -= 2;
-            damage = static_cast<int>(35 + lcg::floatRand(&s.position, -5, 5));
-            if (critical) damage = static_cast<int>(damage * lcg::floatRand(&s.position, 1.5, 2));
+            damage = static_cast<int>(35 + lcg::floatRand<-5, 5>(&s.position));
+            if (critical) damage = static_cast<int>(damage * lcg::floatRand<15, 20, 10>(&s.position));
         } else {
             damage = FUN_0207564c(&s.position, s.players[q.actor].atk, s.players[q.target].def);
-            if (critical) damage = static_cast<int>(std::max(damage * 1.2,
-                s.players[q.actor].atk * lcg::floatRand(&s.position, .95, 1.05)));
+            if (critical) damage = static_cast<int>(std::max(damage * 1.2f,
+                s.players[q.actor].atk * lcg::floatRand<95, 105, 100>(&s.position)));
         }
         boundary(s, trace, "end base damage", q.actor);
-        if (attack && !evaded && damage == 0) damage = roll(s, trace, 0x021e81a0, 2);
+        if (attack && !evaded && damage == 0) damage = roll<2>(s, trace, 0x021e81a0);
         if (attack && defend && q.target == 0) damage /= 2;
         record.rawDamage = damage;
         if (evaded) {
@@ -276,71 +280,40 @@ bool BattleEmulator::StepBattle(State& s, Command command, BattleResult* result,
             record.hp[j] = s.players[j].hp; record.mp[j] = s.players[j].mp; record.escaped[j] = s.players[j].escaped;
         }
         if (result != nullptr) result->records.push_back(record);
-        cameraActions[cameraCount] = q.action;
-        cameraActors[cameraCount] = actorRefs[q.actor];
-        cameraTargets[cameraCount++] = actorRefs[q.target];
+        turn.actions[turn.count] = q.action;
+        turn.actors[turn.count] = actorRefs[q.actor];
+        turn.targets[turn.count++] = actorRefs[q.target];
         boundary(s, trace, "end actor", q.actor);
         if (s.finished) break;
     }
     if (!s.finished) skip(s, trace, 0x0215962c);
-    boundary(s, trace, "start camera");
-    camera::BindRuntimeState(&s.cameraRuntime);
-    camera::Main(&s.position, cameraActions.data(), cameraActors.data(), cameraTargets.data(),
-                 nullptr, nullptr, cameraCount, &s.nowState, false, false, trace);
-    camera::UnbindRuntimeState();
-    boundary(s, trace, "end camera");
-    ++s.turn; ++turnsProcessed;
+    ++turnsProcessed;
     return true;
 }
 
-#if !defined(__EMSCRIPTEN__)
-#if defined(_MSC_VER) && !defined(__clang__)
-#include <__msvc_int128.hpp>
-using u128 = std::_Unsigned128;
-#else
-using u128 = unsigned __int128;
-#endif
+bool BattleEmulator::CompleteCamera(State& s, const CameraContinuation& turn,
+                                    int actorSlot, bool param5, bool trace) {
+    if (actorSlot >= s.cameraRuntime.presentationActorCount) return false;
+    boundary(s, trace, "start camera");
+    camera::SetBranchChoice(actorSlot, param5);
+    camera::BindRuntimeState(&s.cameraRuntime);
+    camera::Main(&s.position, turn.actions.data(), turn.actors.data(), turn.targets.data(),
+                 nullptr, nullptr, turn.count, &s.nowState, false, false, trace);
+    camera::UnbindRuntimeState();
+    if (camera::BranchPending()) return false;
+    boundary(s, trace, "end camera");
+    ++s.turn;
+    return true;
+}
 
-// Existing fixed-point optimized damage function: preserved, not re-derived
-// from the decompiler's float-shaped representation.
+// The game consumes 0, 1 or 2 draws. Compare base/4 <= atk/16 in integers.
 int BattleEmulator::FUN_0207564c(int *position, int atk, int def) {
-    [[assume(atk >= 0)]];
-    [[assume(def >= 0)]];
-    int base = 2 * atk - def;
+    const int base = 2 * atk - def;
     if (base <= 0) [[unlikely]] return 0;
-    int64_t atk1_fp = static_cast<int64_t>(base) << 30;
-    int64_t atk2_fp = static_cast<int64_t>(atk) << 28;
-    int64_t result_fp;
-    if (atk1_fp > atk2_fp) [[likely]] {
-        int64_t atk4_fp = atk1_fp >> 4;
-        uint32_t r1 = lcg::getTop32(position);
-        auto spread_u = static_cast<uint64_t>((static_cast<u128>(r1) * static_cast<u128>(static_cast<uint64_t>(atk4_fp))) >> 31);
-        int64_t spread = static_cast<int64_t>(spread_u) - atk4_fp;
-        uint32_t r2 = lcg::getTop32(position);
-        int64_t attack = (static_cast<int64_t>(r2) << 1) - (1ll << 32);
-        result_fp = atk1_fp + spread + attack;
-    } else {
-        uint32_t r = lcg::getTop32(position);
-        auto result_u = static_cast<uint64_t>((static_cast<u128>(r) * static_cast<u128>(static_cast<uint64_t>(atk2_fp))) >> 32);
-        result_fp = static_cast<int64_t>(result_u);
+    if (base <= (atk >> 2)) [[unlikely]] {
+        return static_cast<int>(lcg::floatRand(position, 0.0f, atk * 0.0625f)); // lr: 0x020756e4
     }
-    if (result_fp <= 0) [[unlikely]] return 0;
-    return static_cast<int>(result_fp >> 32);
+
+    const auto rolls = lcg::attackRolls(position); // lr: 0x02075724, then 0x02075738
+    return random_scale::attackDamage(static_cast<float>(base), rolls.spreadUnit, rolls.attack);
 }
-#else
-int BattleEmulator::FUN_0207564c(int *position, int atk, int def) {
-    [[assume(atk >= 0)]];
-    [[assume(def >= 0)]];
-    double result;
-    const double atk1 = (2*atk - def) * 0.25;
-    if (atk1 <= 0) [[unlikely]] return 0;
-    auto atk2 = atk * 0.0625;
-    if (atk1 > atk2) [[likely]] {
-        auto atk4 = atk1 * 0.0625;
-        result = atk1 + lcg::floatRand(position, -atk4, atk4);
-        result = result + lcg::floatRandAttack(position);
-    } else result = lcg::floatRand(position, 0.0, atk2);
-    if (result <= 0) [[unlikely]] return 0;
-    return static_cast<int>(result);
-}
-#endif

@@ -143,6 +143,8 @@ public:
         int action = -1;
         int target = -1;
         bool bareHands = false;
+        int cameraActor = -1;
+        bool cameraParam5 = false;
     };
 
     // Shared BattleEmulator ecosystem/common action IDs are currently below 200.
@@ -152,13 +154,19 @@ public:
     static constexpr int HERO_TARGET_SHIFT = 13;
     static constexpr int HERO_TARGET_MASK = 0x3;
     static constexpr int HERO_BARE_HANDS_BIT = 1 << 15;
+    // Gene bits 16..19: physical camera row + 1 (0 = no hypothesis).
+    // Bit 20: that participant's param5 candidate. Low command bits stay intact.
+    static constexpr int HERO_CAMERA_ACTOR_SHIFT = 16;
+    static constexpr int HERO_CAMERA_ACTOR_MASK = 0xF;
+    static constexpr int HERO_CAMERA_PARAM5_BIT = 1 << 20;
+    static constexpr int HERO_CAMERA_BITS = (HERO_CAMERA_ACTOR_MASK << HERO_CAMERA_ACTOR_SHIFT) | HERO_CAMERA_PARAM5_BIT;
 
     [[nodiscard]] static constexpr int PackHeroAction(const int action, const int target = -1,
                                                       const bool bareHands = false) noexcept {
         if (action < 0) return -1;
         const int encodedTarget = target >= 1 && target <= 3 ? target : 0;
         return (action & HERO_ACTION_MASK) | (encodedTarget << HERO_TARGET_SHIFT)
-            | (bareHands ? HERO_BARE_HANDS_BIT : 0);
+            | (bareHands ? HERO_BARE_HANDS_BIT : 0) | (action & HERO_CAMERA_BITS);
     }
 
     [[nodiscard]] static constexpr int HeroActionId(const int packed) noexcept {
@@ -173,6 +181,13 @@ public:
 
     [[nodiscard]] static constexpr bool HeroBareHands(const int packed) noexcept {
         return packed >= 0 && (packed & HERO_BARE_HANDS_BIT) != 0;
+    }
+
+    [[nodiscard]] static constexpr int HeroCameraActor(const int packed) noexcept {
+        return packed < 0 ? -1 : ((packed >> HERO_CAMERA_ACTOR_SHIFT) & HERO_CAMERA_ACTOR_MASK) - 1;
+    }
+    [[nodiscard]] static constexpr bool HeroCameraParam5(const int packed) noexcept {
+        return packed >= 0 && (packed & HERO_CAMERA_PARAM5_BIT) != 0;
     }
 
     using Command = SearchCommand;
@@ -190,8 +205,20 @@ public:
         camera::RuntimeSnapshot cameraRuntime{};
     };
 
+    // One action per participant. Replay only this suffix from the same
+    // pre-camera battle state and RNG checkpoint for each hypothesis.
+    struct CameraContinuation {
+        std::array<int32_t, ACTOR_COUNT> actions{};
+        std::array<dq9::freecam::fast::BattleActorRef, ACTOR_COUNT> actors{}, targets{};
+        int count = 0;
+    };
+
     static bool InitializeBattle(State& state, int initialPosition = 1);
     [[nodiscard]] static bool IsHeroCommandSelectable(const State& state, Command command) noexcept;
+    static bool PrepareTurn(State& state, Command command, CameraContinuation& cameraTurn,
+                            BattleResult* result, bool traceBoundaries = false);
+    static bool CompleteCamera(State& state, const CameraContinuation& cameraTurn,
+                               int actorSlot, bool param5, bool traceBoundaries = false);
     static bool StepBattle(State& state, Command command, BattleResult* result = nullptr,
                            bool traceBoundaries = false);
     static const char* getActionName(int actionId) noexcept;
