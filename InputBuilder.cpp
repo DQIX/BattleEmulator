@@ -37,6 +37,8 @@ void InputBuilder::push(int damage, const char prefix) {
         entry.candidates.push_back(BattleEmulator::PSYCHE_UP_ALLY);
     } else if (damage == TYPE_MULTITHRUST) {
         entry.candidates.push_back(BattleEmulator::MULTITHRUST);
+    } else if (prefix == 'a' && damage >= 0) { // a<number>, not the EERIE_LIGHT marker
+        entry.candidates.push_back(BattleEmulator::ATTACK_ALLY);
     } else if (damage == 0) {
         entry.candidates.push_back(BattleEmulator::ATTACK_ENEMY);
     } else if (prefix == PREFIX_INACTIVE) {

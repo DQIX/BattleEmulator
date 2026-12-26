@@ -14,6 +14,7 @@
 #include "ZuoSearch.h"
 #include "EnhancedHeapQueue.h"
 #include "InputBuilder.h"
+#include "LegacyDamageInput.h"
 #if defined(OPTIMIZE_MODE)
 #include "SimpleParameterOptimizer.h"
 #endif
@@ -85,6 +86,7 @@ namespace {
 #endif
     // `InputBuilder` インスタンス作成
     InputBuilder builder;
+    LegacyDamageInput sources;
 
 #if defined(z_lv20)
     constexpr Player BasePlayers[2] = {
@@ -406,7 +408,8 @@ namespace {
      * @return 入力が正常に処理され、ビルダーに追加された場合はtrueを返し、
      *         引数の個数が不十分または他のエラーが発生した場合はfalseを返します。
      */
-    NOINLINE bool ProcessInputBuilder(const int argc, char *argv[]) {
+    NOINLINE bool ProcessInputBuilder(int argc, char *argv[]) {
+        if (!sources.separate(argc, argv)) return false;
         // 4番目以降の引数を `push()` に入れる
         for (int i = 4; i < argc; ++i) {
             if (isMatchStrWithTrim(argv[i], "u")) {
@@ -525,7 +528,7 @@ namespace {
     NOINLINE int ProgramMain(int hours, int minutes, int seconds) {
         // 構造体の組み合わせを作成
         try {
-            auto results = builder.makeStructure();
+            auto results = sources.checked(builder.makeStructure());
             for (const auto &result: results) {
                 result.print(); // 結果の出力
 
@@ -1198,7 +1201,7 @@ namespace {
         }
 
         try {
-            wasmResults = builder.makeStructure();
+            wasmResults = sources.checked(builder.makeStructure());
         } catch (const std::exception &e) {
             wasmLastError = e.what();
             return false;
