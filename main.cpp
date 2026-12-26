@@ -1,5 +1,6 @@
 #include <iostream>
 #include <cstring>
+#include <charconv>
 #include <cmath>
 #include <vector>
 #include <iomanip>
@@ -8,6 +9,7 @@
 
 #include "lcg.h"
 #include "BattleEmulator.h"
+#include "LegacyDamageInput.h"
 #include "debug.h"
 #include "Genome.h"
 #include "setting.h"
@@ -293,7 +295,8 @@ namespace {
     }
 
     void help(const char *program_name) {
-        std::cout << "Usage: " << program_name << " h m s [actions...]" << std::endl;;
+        std::cout << "Usage: " << program_name << " h m s [actions...]" << std::endl;
+        std::cout << "h35 = Ally Heal 35; herb31 = Medicinal Herbs 31" << std::endl;
         std::cerr << "error: Not enough argc!!" << std::endl;
     }
 
@@ -308,7 +311,9 @@ namespace {
         enemyConsecutive = 0;
     }
 
-    NOINLINE bool ProcessInputBuilder(const int argc, char *argv[], int *aActions, int *values, int &valuesIndex) {
+    NOINLINE bool ProcessInputBuilder(int argc, char *argv[], int *aActions, int *values, int &valuesIndex) {
+        LegacyDamageInput sources;
+        if (!sources.separate(argc, argv)) return false;
         // 最初の3件は時間情報のため、最低でも4件必要
         if (argc < 4) {
             return false;
@@ -354,14 +359,29 @@ namespace {
                     break;
                 }
                 const char *token = argv[tokenIndex++];
-                if (isMatchStrWithTrim(token, "h") || isMatchStrWithTrim(token, "ah")) {
-                    // 回復は明示的な味方行動
+                const bool herb = std::strncmp(token, "herb", 4) == 0;
+                const bool defend = isMatchStrWithTrim(token, "def");
+                if (defend || isMatchStrWithTrim(token, "x") || isMatchStrWithTrim(token, "ac")) {
                     enemyConsecutive += enemyActions;
                     pla(enemyConsecutive, aActions, valuesIndex, EnemyPresent);
                     enemyActions = 0;
-                    aActions[valuesIndex++] = BattleEmulator::HEAL;
+                    aActions[valuesIndex++] = defend ? BattleEmulator::DEFENCE :
+                        isMatchStrWithTrim(token, "ac") ? BattleEmulator::ACROBATIC_STAR : BattleEmulator::FLEE_ALLY;
+                    allyPresent = true;
+                    foundTurnOffset = 0;
+                } else if (isMatchStrWithTrim(token, "h") || isMatchStrWithTrim(token, "ah") || herb) {
+                    int amount = -2; // 数値なしの旧入力
+                    if (herb && token[4] != '\0') {
+                        const char *end = token + std::strlen(token);
+                        const auto [ptr, ec] = std::from_chars(token + 4, end, amount);
+                        if (ec != std::errc{} || ptr != end || amount < 0) return false;
+                    }
+                    enemyConsecutive += enemyActions;
+                    pla(enemyConsecutive, aActions, valuesIndex, EnemyPresent);
+                    enemyActions = 0;
+                    aActions[valuesIndex++] = herb ? BattleEmulator::MEDICINAL_HERBS : BattleEmulator::HEAL;
                     values[counter2++] = -2;
-                    values[counter2++] = -2;
+                    values[counter2++] = amount;
                     allyPresent = true;
                     foundTurnOffset = 0;
                 } else if (isMatchStrWithTrim(token, "y") || isMatchStrWithTrim(token, "i")) {
@@ -388,12 +408,13 @@ namespace {
 
                     foundTurnOffset = 0;
 
-                    // 味方行動の条件（今回は prefix == 'a' が味方とする）
-                    if (prefix == 'a') {
+                    // 通常攻撃・ヒャド・ドラゴン斬りは味方のダメージ付き行動。
+                    if (prefix == 'a' || prefix == 'k' || prefix == 'g') {
                         enemyConsecutive += enemyActions;
                         pla(enemyConsecutive, aActions, valuesIndex, EnemyPresent);
                         enemyActions = 0;
-                        aActions[valuesIndex++] = BattleEmulator::ATTACK_ALLY;
+                        aActions[valuesIndex++] = prefix == 'k' ? BattleEmulator::CRACK_ALLY :
+                            prefix == 'g' ? BattleEmulator::DRAGON_SLASH : BattleEmulator::ATTACK_ALLY;
                         values[counter2++] = -3;
                         values[counter2++] = tmp;
                         allyPresent = true;
@@ -425,11 +446,21 @@ namespace {
 
         aActions[valuesIndex] = -1;
         values[counter2] = -1;
-
-
-        return true;
+        return sources.bind(values, counter2, [](int marker) { return marker == -2; });
     }
 
+
+    // 敵先行で死亡したターンは味方行動列にない。入力照合側でのみ観測末尾まで再生する。
+    static bool isDefeated(const Player initial[2], uint64_t seed, const int aActions[350],
+                           const int damages[350]) {
+        Player players[2] = {initial[0], initial[1]};
+        int position = 1;
+        uint64_t nowState = 0;
+        lcg::init(seed);
+        const bool matched = BattleEmulator::Main(&position, 350, aActions, players, nullptr, seed,
+                                                  nullptr, damages, 350, &nowState);
+        return matched && !Player::isPlayerAlive(players[0]);
+    }
 
     //入力パーサー
     NOINLINE int ProgramMain(Player players[2], int hours, int minutes, int seconds, int argc, char *argv[]) {
@@ -441,13 +472,17 @@ namespace {
 
         int valuesIndex = 0; // values[] の書き込み位置
 
-        ProcessInputBuilder(argc, argv, aActions, values, valuesIndex);
+        if (!ProcessInputBuilder(argc, argv, aActions, values, valuesIndex)) return 1;
 
         FoundSeed = 0;
         foundSeeds = 0;
         auto seed = BruteForceRequest(players, hours, minutes, seconds, valuesIndex, values, aActions);
         std::cout << "foundTurn: " << (foundTurn + foundTurnOffset) << ", " << valuesIndex << std::endl;
         if (foundSeeds == 1) {
+            if (isDefeated(players, seed, aActions, values)) {
+                std::cout << "**YOU WILL NOW LOSE!**\n";
+                return 0;
+            }
             std::stringstream ss;
             SearchRequest(players, seed, aActions,foundTurn + foundTurnOffset, THREAD_COUNT, ss);
             std::cout << ss.str() << std::endl;
@@ -863,6 +898,10 @@ namespace {
     }
 
     std::string buildDumpOutput(const Player copiedPlayers[2], uint64_t seed, int numThreads, bool dropbug) {
+        if (isDefeated(copiedPlayers, seed, aActions1, values1)) {
+            return "**YOU WILL NOW LOSE!**\n";
+        }
+
         int32_t gene[350] = {0};
         int turns = 0;
         for (int i = 0; i < 349; ++i) {

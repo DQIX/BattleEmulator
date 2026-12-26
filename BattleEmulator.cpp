@@ -8,6 +8,7 @@
 #include <cmath>
 #include <array>
 #include "BattleEmulator.h"
+#include "DamageSources.h"
 
 #include <cassert>
 
@@ -164,6 +165,14 @@ void BattleEmulator::resetStartTurn() {
 
 int BattleEmulator::getStartTurn() {
     return startTurn;
+}
+
+// 照合専用。選択しただけで行動枠が来なかった場合は、今ターンの入力も未消費。
+static inline bool allyInputEnded(const int32_t gene[350], int current, bool acted) noexcept {
+    if (current < 0) return true;
+    if (!acted) return false;
+    const int next = current + 1;
+    return next >= 350 || gene[next] == 0 || gene[next] == -1;
 }
 
 void BattleEmulator::ResetTurnProcessed() {
@@ -369,7 +378,9 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         }
 
         // ソートされた結果を出力
-        for (int t = 0; t < 2; ++t) {
+        // 両者の処理を終えた場合（ターン末の毒など）は t == 2。
+        int t;
+        for (t = 0; t < 2; ++t) {
             if (!Player::isPlayerAlive(players[1])) {
                 break;
             }
@@ -423,18 +434,20 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                         startTurn = counterJ;
                         return true;
                     }
-                    if (basedamage == 0 && damages[exCounter] == 0) {
-                        exCounter++;
-                    } else if (basedamage != 0 && damages[exCounter++] != basedamage) {
+                    // ぱふぱふは数値なし。ミスの0は行動IDとともに照合する。
+                    if (c != PUFF_PUFF && c != INACTIVE_ENEMY &&
+                        !damage_source::matches(damages[exCounter++], basedamage, c, true)) {
                         return false;
                     }
                     if (damages[exCounter] == -1) {
                         startTurn = counterJ;
-                        return true;
+                        // 照合済みの最後の一撃も、早期 return 前に HP に反映する。
+                        Player::reduceHp(players[0], basedamage);
+                        return Player::isPlayerAlive(players[0]) || allyInputEnded(Gene, genePosition - logicalTurnStart, t == 1);
                     }
                     if (mode <= exCounter) {
                         startTurn = counterJ;
-                        return true;
+                        return damages[exCounter] == -1;
                     }
                 } else if (mode == -1) {
                     auto p = players[0].paralysisTurns;
@@ -527,7 +540,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                     if (action == HEAL || action == MEDICINAL_HERBS || action == MORE_HEAL || action == MIDHEAL ||
                         action == FULLHEAL || action == SPECIAL_MEDICINE || action == GOSPEL_SONG || action ==
                         SPECIAL_ANTIDOTE) {
-                        if (action == HEAL) {
+                        if (action == HEAL || action == MEDICINAL_HERBS) {
                             if (mode != -1 && mode != -2) {
                                 if (damages[exCounter] == -1) {
                                     startTurn = counterJ;
@@ -558,15 +571,17 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                     } else {
                         Player::reduceHp(players[1], basedamage);
                         if (mode != -1 && mode != -2) {
+                            if (!Player::isPlayerAlive(players[1]) && !allyInputEnded(Gene, genePosition - logicalTurnStart, true)) return false;
                             if (damages[exCounter] == -1) {
                                 startTurn = counterJ;
                                 return true;
                             }
-                            if (action != PARALYSIS && action != CURE_PARALYSIS && action != INACTIVE_ALLY) {
+                            if (action != PARALYSIS && action != CURE_PARALYSIS && action != INACTIVE_ALLY &&
+                                action != DEFENCE && action != ACROBATIC_STAR) {
                                 if (damages[exCounter++] != -3) {
                                     return false;
                                 }
-                                if (damages[exCounter++] != basedamage) {
+                                if (!damage_source::matches(damages[exCounter++], basedamage, action, false)) {
                                     return false;
                                 }
                                 if (damages[exCounter] == -1) {
@@ -629,16 +644,16 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         }
 #endif
 
-        if (!Player::isPlayerAlive(players[1])) {
-            return false;
-        }
-        if (!Player::isPlayerAlive(players[0])) {
-            return false;
+        if (!Player::isPlayerAlive(players[0]) || !Player::isPlayerAlive(players[1])) {
+            if (mode == -1 || mode == -2 || damages[exCounter] != -1) return false;
+            if (!allyInputEnded(Gene, genePosition - logicalTurnStart, t == 2 || player0_has_initiative)) return false;
+            startTurn = counterJ;
+            return true;
         }
     }
 
     if (mode != -1 && mode != -2) {
-        return true;
+        return damages[exCounter] == -1;
     } else {
         return false;
     }
@@ -686,6 +701,21 @@ echo implode(", ", $results);
 ?>
 */
 
+
+// 自己対象の物理判定。結果は後続の乱数消費にだけ使い、HPには反映しない。
+void BattleEmulator::ProcessSelfTargetRolls(int *position, const Player &actor) {
+    (*position) += 2;
+    (*position)++; // 0x021ec6f8
+    (*position)++; // 会心
+    (*position)++; // 回避
+    int damage = FUN_0207564c(position, actor.defaultATK, actor.def);
+    if (damage == 0) {
+        damage = lcg::getPercent<2>(position); // lr: 0x021e81a0, max=2
+    }
+    if (damage != 0) {
+        (*position)++; // lr: 0x021e54fc, max=100
+    }
+}
 
 int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, int attacker, int defender,
                                   uint64_t *NowState) {
@@ -749,36 +779,34 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
                 baseDamage = static_cast<int>((tmp));
             }
             if (!kaihi) {
+                if (baseDamage == 0) {
+                    baseDamage = lcg::getPercent<2>(position); // lr: 0x021e81a0, max=2
+                }
                 ProcessRage(position, baseDamage, players);
                 Player::reduceHp(players[defender], baseDamage);
             }
-            return 0;
+            baseDamage = 0; // 反撃分は相手のHPに反映済み。
+            break;
+        case BattleEmulator::INACTIVE_ALLY:
+        case BattleEmulator::PARALYSIS:
+        case BattleEmulator::INACTIVE_ENEMY:
+            // 行動不能 (0x1f7) は必殺チャージ判定なし。
+            ProcessSelfTargetRolls(position, players[attacker]);
             break;
         case BattleEmulator::ACROBATIC_STAR:
+            ProcessSelfTargetRolls(position, players[attacker]);
             players[0].acrobaticStar = true;
             players[0].acrobaticStarTurn = 6;
             players[0].specialCharge = false;
             players[0].specialChargeTurn = 0;
-
-            (*position) += 2;
-            (*position)++; //関係ない
-            (*position)++; //会心
-            (*position)++; //回避
-            FUN_0207564c(position, players[attacker].defaultATK, players[attacker].def);
-            (*position)++; //不明
             break;
         case BattleEmulator::DEFENCE:
         case BattleEmulator::CURE_PARALYSIS:
-            (*position) += 2;
-            (*position)++; //関係ない
-            (*position)++; //会心
-            (*position)++; //回避
-            FUN_0207564c(position, players[attacker].defaultATK, players[attacker].def);
-            (*position)++; //不明
+            // 麻痺解除 (0x384) は解除後に自身を対象にするため、防御と同じ判定を行う。
+            ProcessSelfTargetRolls(position, players[attacker]);
             if (!players[attacker].specialCharge) {
-                (*position)++; //必殺チャージ(敵)
-                if (lcg::getPercent<100>(position) < 1) {
-                    //0x021ed7a8
+                (*position)++; // lr: 0x021ed7a8, max=100 (対象側)
+                if (lcg::getPercent<100>(position) < 1) { // lr: 0x021edaf4 (行動者側)
                     players[attacker].specialCharge = true;
                     players[attacker].specialChargeTurn = 6;
                 }
@@ -846,16 +874,6 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             tmp = baseDamage * players[defender].defence;
             baseDamage = static_cast<int>((tmp));
             process7A8(position, baseDamage, players, defender);
-            break;
-        case BattleEmulator::INACTIVE_ALLY:
-        case BattleEmulator::PARALYSIS:
-        case BattleEmulator::INACTIVE_ENEMY:
-            (*position) += 2;
-            (*position)++; //関係ない
-            (*position)++; //会心
-            (*position)++; //回避
-            FUN_0207564c(position, players[attacker].defaultATK, players[attacker].def);
-            (*position)++; //不明
             break;
         case BattleEmulator::PUFF_PUFF:
             (*position) += 2;
@@ -1065,9 +1083,14 @@ int BattleEmulator::callAttackFun(int32_t Id, int *position, Player *players, in
             baseDamage = static_cast<int>((tmp));
 
             if (!kaihi) {
+                if (baseDamage == 0) {
+                    baseDamage = lcg::getPercent<2>(position); // lr: 0x021e81a0, max=2
+                }
                 ProcessRage(position, baseDamage, players);
-                (*position)++; //目を覚ました
-                (*position)++; //不明
+                if (baseDamage != 0) {
+                    (*position)++; // 0x02158ac4
+                    (*position)++; // 0x021e54fc
+                }
             } else {
                 baseDamage = 0;
             }
