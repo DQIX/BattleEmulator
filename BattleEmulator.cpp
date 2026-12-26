@@ -7,6 +7,7 @@
 #include <iostream>
 #include <cmath>
 #include "BattleEmulator.h"
+#include "DamageSources.h"
 
 #include <cassert>
 
@@ -1012,8 +1013,9 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         };
 
         // return: -1=mismatch, 0=continue, 1=request matched through sentinel.
-        auto validateDamage = [&](const int damage) noexcept {
-            if (damages[exCounter] != -1) return damages[exCounter++] == damage ? 0 : -1;
+        auto validateDamage = [&](int damage, int id, bool enemy) noexcept {
+            if (damages[exCounter] != -1)
+                return damage_source::matches(damages[exCounter++], damage, id, enemy) ? 0 : -1;
             // The damage log can end before the observed enemy action sequence.
             if (eActions[exCounter1] != -1) return 0;
             startTurn = counterJ - 1;
@@ -1024,12 +1026,14 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
             if (mode == -1 || mode == -2) return 0;
             const int need = eActions[exCounter1++];
             if (need == -1) {
+                if (damages[exCounter] != -1) return -1;
                 startTurn = counterJ - 1;
                 if (observationCursor != nullptr) observationCursor->matched = true;
                 return 1;
             }
-            if (need != action) return -1;
-            return enemyDamageIsTracked(action) ? validateDamage(damage) : 0;
+            const int id = action == GERUNIKKU_BAGIMA_STRONG && need == GERUNIKKU_BAGIMA ? need : action;
+            if (need != id) return -1;
+            return enemyDamageIsTracked(action) ? validateDamage(damage, id, true) : 0;
         };
 
         // FUN_02159d0c checks the acting combatant before FUN_0215b174 ticks
@@ -1208,14 +1212,14 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
                                     Player::reduceHp(players[enemy], multithrustDamageByTarget[enemy]);
                                 }
                                 if (mode != -1 && mode != -2) {
-                                    const int validation = validateDamage(basedamage);
+                                    const int validation = validateDamage(basedamage, action, false);
                                     if (validation != 0) return validation > 0;
                                 }
                             } else if (target >= 1 && target <= 3) {
                                 Player::reduceHp(players[target], basedamage);
                                 if (mode != -1 && mode != -2 &&
                                     (action == ATTACK_ALLY || action == MERCURIAL_THRUST)) {
-                                    const int validation = validateDamage(basedamage);
+                                    const int validation = validateDamage(basedamage, action, false);
                                     if (validation != 0) return validation > 0;
                                 }
                             }
@@ -1388,7 +1392,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
             }
 
             if (!Player::isPlayerAlive(players[0]) || !anyEnemyAlive()) {
-                if (mode == -1 || mode == -2 || damages[exCounter] != -1) return false;
+                if (mode == -1 || mode == -2 || damages[exCounter] != -1 || eActions[exCounter1] != -1) return false;
                 startTurn = counterJ - 1;
                 if (observationCursor != nullptr) observationCursor->matched = true;
                 return true;
@@ -1430,7 +1434,8 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
     }
     if (mode != -1 && mode != -2) {
         startTurn = RunCount - 2;
-        return true;
+        // A cursor also supports partial replays while pruning camera hypotheses.
+        return observationCursor || (damages[exCounter] == -1 && eActions[exCounter1] == -1);
     } else {
         return false;
     }

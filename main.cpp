@@ -10,6 +10,7 @@
 
 #include "lcg.h"
 #include "BattleEmulator.h"
+#include "DamageSources.h"
 #include "camera.h"
 #include "camera/freecam_action_mapper.hpp"
 #include "debug.h"
@@ -635,14 +636,14 @@ private:
         BE::CameraContinuation continuation;
         int processed = 0;
         for (;;) {
-            if (processed >= turns) return Match::Alive;
             outcomes.clear();
             const int turn = static_cast<int>((current.battle.nowState >> 12) & 0xfffff);
-            if (turn < static_cast<int>(gene.size()) && prepare(current, prepared, continuation)) {
+            if (processed < turns && turn < static_cast<int>(gene.size()) && prepare(current, prepared, continuation)) {
                 // Observation validation is inside the battle prefix. Reject
                 // wrong seeds there, before doing any camera work.
                 const int command = gene[turn];
-                if (prepared.observation.matched) {
+                if (prepared.observation.matched ||
+                    (enemyActions[prepared.observation.actionIndex] == -1 && damages[prepared.observation.damageIndex] == -1)) {
                     if (Player::isPlayerAlive(prepared.battle.players[0])) return Match::Alive;
                     // Seed lookup accepts any match. For defeat, first rule out
                     // every surviving camera history with the same observations.
@@ -658,8 +659,8 @@ private:
                     }
                 }
             }
-            if (!outcomes.empty()) {
-                if (processed + 1 == turns) return Match::Alive;
+            // A turn limit is not evidence that the remaining observations matched.
+            if (!outcomes.empty() && processed + 1 < turns) {
                 // The first hypothesis is explored now; every other distinct
                 // hypothesis is deferred, never silently dropped at a width cap.
                 for (std::size_t i = outcomes.size(); i-- > 1;)
@@ -858,6 +859,7 @@ void mainLoop(const Player copiedPlayers[4]){
 			parseActions(eActionsStr, eActions);
 			parseActions(aActionsStr, aActions);
 			parseActions(damagesStr, damages);
+			if (!damage_source::read(ss, damages)) { std::cerr << "Invalid damage sources\n"; continue; }
 
 			auto seed = BruteForceRequest(copiedPlayers, hours, minutes, seconds, turns, eActions, aActions, damages);
 			if(foundSeeds == 1){
@@ -978,6 +980,10 @@ namespace {
     	parseActions(eActionsStr, eActions5);
     	parseActions(aActionsStr, aActions5);
      	parseActions(damagesStr, damages5);
+        if (!damage_source::read(ss2, damages5)) {
+            wasmLastError = "Expected one source ID per damage";
+            return false;
+        }
 
 
         wasmSearchLimits = {};
