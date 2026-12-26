@@ -170,9 +170,15 @@ RBE_FORCE_INLINE BattleEmulator::StepResult BattleEmulator::Step(int *position, 
                         startTurn = counterJ - 1;
                         return {true, true};
                     }
-                    if (damages[exCounter++] != basedamage) {
+                    if (context->enemyActions && *context->enemyActions != -1) {
+                        if (*context->enemyActions != c) return {true, false};
+                        ++context->enemyActions;
+                    }
+                    if (damages[exCounter] != basedamage ||
+                        (!context->damageSources.empty() && context->damageSources[exCounter] != 'E')) {
                         return {true, false};
                     }
+                    ++exCounter;
                 }
             }
             if (c == BattleEmulator::MEDITATION) {
@@ -213,10 +219,11 @@ RBE_FORCE_INLINE BattleEmulator::StepResult BattleEmulator::Step(int *position, 
                                 startTurn = counterJ - 1;
                                 return {true, true};
                             }
-                            //int need = ;
-                            if (damages[exCounter++] != basedamage) {
+                            if (damages[exCounter] != basedamage ||
+                                (!context->damageSources.empty() && context->damageSources[exCounter] != 'A')) {
                                 return {true, false};
                             }
+                            ++exCounter;
                         }
                     }
                 }
@@ -271,11 +278,12 @@ BattleEmulator::StepResult BattleEmulator::StepAction(int *position, int counter
 bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], Player *players,
                           BattleResult* result,
                            uint64_t seed, const int eActions[350], const int damages[350], int mode,
-                           uint64_t *NowState) {
+                           uint64_t *NowState, std::string_view damageSources) {
     (void) seed;
-    (void) eActions;
     StepContext context;
     context.nowState = *NowState;
+    context.enemyActions = eActions;
+    context.damageSources = damageSources;
     const auto storeNowState = [&](int turn) {
         *NowState = (context.nowState & ~0xFFFFF000ULL) | (static_cast<uint64_t>(turn) << 12ULL);
     };

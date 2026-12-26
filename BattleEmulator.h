@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include "Player.h"
 #include "BurudogaMode.h"
 #include "BattleResult.h"
@@ -122,6 +123,8 @@ public:
         int exCounter = 0;
         uint64_t nowState = 0;
         StepSummary *summary = nullptr;
+        const int *enemyActions = nullptr;
+        std::string_view damageSources; // Optional A/E per damage, indexed by exCounter.
     };
 
     struct StepResult {
@@ -137,7 +140,8 @@ public:
 
     static bool
     Main(int *position, int RunCount, const int32_t Gene[350], Player *players,
-         BattleResult* result, uint64_t seed, const int eActions[350], const int damages[350], int mode, uint64_t *NowState);
+         BattleResult* result, uint64_t seed, const int eActions[350], const int damages[350], int mode, uint64_t *NowState,
+         std::string_view damageSources = {});
 
     static std::string getActionName(int actionId);
 

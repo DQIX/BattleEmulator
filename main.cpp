@@ -46,7 +46,7 @@ std::string trim(const std::string &s);
 
 uint64_t BruteForceRequest(const Player copiedPlayers2[2], int hours, int minutes, int seconds,
                            int eActions[350],
-                           int aActions[350], int damages[350]);
+                           int aActions[350], int damages[350], std::string_view damageSources);
 
 
 void mainLoop(const Player copiedPlayers2[2], std::string &input);
@@ -313,7 +313,7 @@ bool SearchRequest(const Player copiedPlayers2[2], uint64_t seed, const int aAct
 
 
 void BruteForceMainLoop(const Player copiedPlayers[2], uint64_t start, uint64_t end, int gene[350],
-						int damages[350], int eaction1[350]) {
+						int damages[350], int eaction1[350], std::string_view damageSources) {
 	int maxElement = 350;
 	for (uint64_t seed = start; seed < end; ++seed) {
 		BattleEmulator::resetStartTurn();
@@ -327,7 +327,7 @@ void BruteForceMainLoop(const Player copiedPlayers[2], uint64_t start, uint64_t 
 											   nullptr, seed, eaction1,
 											   damages,
 											   maxElement,
-											   &nowState);
+											   &nowState, damageSources);
 		if (resultBool) {
 			std::cout << seed << std::endl;
 			FoundSeed = seed;
@@ -341,7 +341,7 @@ void BruteForceMainLoop(const Player copiedPlayers[2], uint64_t start, uint64_t 
 // ブルートフォースリクエスト関数
 [[nodiscard]] uint64_t BruteForceRequest(const Player copiedPlayers2[2], int hours, int minutes, int seconds,
                                          int eActions[350],
-                                         int aActions[350], int damages[350]) {
+                                         int aActions[350], int damages[350], std::string_view damageSources) {
 	std::cout << "BruteForceRequest executed with time " << hours << ":" << minutes << ":" << seconds << std::endl;
 	std::cout << "eActions: ";
 	for (int i = 0; i < 350 && eActions[i] != -1; ++i) std::cout << eActions[i] << " ";
@@ -390,7 +390,7 @@ void BruteForceMainLoop(const Player copiedPlayers[2], uint64_t start, uint64_t 
 	                             合計 6Byte
 	*/
 
-	BruteForceMainLoop(copiedPlayers2, time1, time2, gene, damages, eActions);
+	BruteForceMainLoop(copiedPlayers2, time1, time2, gene, damages, eActions, damageSources);
 
 
 	std::cout << std::endl << "found: " << foundSeeds << std::endl;
@@ -418,6 +418,14 @@ void parseActions(const std::string &str, int actions[350]) {
 	actions[index++] = -1;
 }
 
+
+// 従来の3列入力はそのまま受け付ける。OCRの第4列はダメージごとの行動側。
+static bool readDamageSources(std::istream &input, const int damages[350], std::string &sources) {
+	sources.clear();
+	if (!std::getline(input, sources, '-') || sources.empty()) return true;
+	const auto count = std::find(damages, damages + 350, -1) - damages;
+	return sources.size() == static_cast<std::size_t>(count) && sources.find_first_not_of("AE") == std::string::npos;
+}
 
 // メインループ
 void mainLoop(const Player copiedPlayers[2], std::string &input) {
@@ -459,7 +467,12 @@ void mainLoop(const Player copiedPlayers[2], std::string &input) {
 	parseActions(aActionsStr, aActions);
 	parseActions(damagesStr, damages);
 
-	auto seed = BruteForceRequest(copiedPlayers, hours, minutes, seconds, eActions, aActions, damages);
+	std::string damageSources;
+	if (!readDamageSources(ss, damages, damageSources)) {
+		std::cerr << "Expected one A/E per damage" << std::endl;
+		return;
+	}
+	auto seed = BruteForceRequest(copiedPlayers, hours, minutes, seconds, eActions, aActions, damages, damageSources);
 	if (foundSeeds == 1) {
 		std::stringstream ss2;
 		if (isDefeated(copiedPlayers, seed, aActions, damages) || !SearchRequest(copiedPlayers, seed, aActions, ss2)) {
@@ -519,6 +532,7 @@ namespace {
 	const int MAX = 350;
 	int aActions5[MAX] = {0};
 	int damages5[MAX] = {0};
+	std::string damageSources5;
 	// aActions[] は味方行動（ホイミ、味方攻撃、麻痺の場合は PARALYSIS）を格納する
 	int eActions5[MAX] = {0};
 
@@ -554,6 +568,10 @@ namespace {
 		parseActions(eActionsStr, eActions5);
 		parseActions(aActionsStr, aActions5);
 		parseActions(damagesStr, damages5);
+		if (!readDamageSources(ss2, damages5, damageSources5)) {
+			wasmLastError = "Expected one A/E per damage";
+			return false;
+		}
 
 		return true;
 	}
@@ -595,7 +613,7 @@ EMSCRIPTEN_KEEPALIVE uint64_t wasm_bruteforce_range(int resultIndex, uint64_t st
 	foundSeeds = 0;
 	FoundSeed = 0;
 
-	BruteForceMainLoop(copiedPlayers, startSeed, endSeed, aActions5, damages5, eActions5);
+	BruteForceMainLoop(copiedPlayers, startSeed, endSeed, aActions5, damages5, eActions5, damageSources5);
 	wasmLastTurnProcessed = BattleEmulator::getTurnProcessed();
 
 
