@@ -13,6 +13,7 @@
 #include "ActionOptimizer.h"
 #include "ReokonnSearch.h"
 #include "InputBuilder.h"
+#include "LegacyDamageInput.h"
 
 #if defined(DEBUG)
 
@@ -73,6 +74,7 @@ namespace {
     constexpr int THREAD_COUNT = 4;
     // `InputBuilder` インスタンス作成
     InputBuilder builder;
+    LegacyDamageInput sources;
 
 #if defined(reo_lv7)
     constexpr Player BasePlayers[2] = {
@@ -331,7 +333,8 @@ namespace {
         std::cerr << "error: Not enough argc!!" << std::endl;
     }
 
-    NOINLINE bool ProcessInputBuilder(const int argc, char *argv[]) {
+    NOINLINE bool ProcessInputBuilder(int argc, char *argv[]) {
+        if (!sources.separate(argc, argv)) return false;
         // 4番目以降の引数を `push()` に入れる
         for (int i = 4; i < argc; ++i) {
             if (std::strncmp(argv[i], "herb", 4) == 0) {
@@ -386,7 +389,7 @@ namespace {
     NOINLINE int ProgramMain(int hours, int minutes, int seconds) {
         // 構造体の組み合わせを作成
         try {
-            auto results = builder.makeStructure();
+            auto results = sources.checked(builder.makeStructure(), true);
             for (const auto &result: results) {
                 result.print(); // 結果の出力
 
@@ -949,7 +952,7 @@ namespace {
         }
 
         try {
-            wasmResults = builder.makeStructure();
+            wasmResults = sources.checked(builder.makeStructure(), true);
         } catch (const std::exception &e) {
             wasmLastError = e.what();
             return false;
