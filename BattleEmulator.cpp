@@ -466,6 +466,14 @@ int BattleEmulator::getStartTurn() {
     return startTurn;
 }
 
+// 照合専用。選択しただけで行動枠が来なかった場合は、今ターンの入力も未消費。
+static inline bool allyInputEnded(const int32_t gene[350], int current, bool acted) noexcept {
+    if (current < 0) return true;
+    if (!acted) return false;
+    const int next = current + 1;
+    return next >= 350 || gene[next] == 0 || gene[next] == -1;
+}
+
 void BattleEmulator::ResetTurnProcessed() {
     threadTurnProcessed = 0;
 }
@@ -1016,6 +1024,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
         auto validateDamage = [&](int damage, int id, bool enemy) noexcept {
             if (damages[exCounter] != -1)
                 return damage_source::matches(damages[exCounter++], damage, id, enemy) ? 0 : -1;
+            if (!enemy && !anyEnemyAlive() && !allyInputEnded(Gene, genePosition, true)) return -1;
             // The damage log can end before the observed enemy action sequence.
             if (eActions[exCounter1] != -1) return 0;
             startTurn = counterJ - 1;
@@ -1392,7 +1401,11 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
             }
 
             if (!Player::isPlayerAlive(players[0]) || !anyEnemyAlive()) {
-                if (mode == -1 || mode == -2 || damages[exCounter] != -1 || eActions[exCounter1] != -1) return false;
+                if (mode == -1 || mode == -2 || damages[exCounter] != -1 ||
+                    eActions[exCounter1] != -1) return false;
+                const auto hero = std::find(std::begin(order), std::end(order), 0);
+                const auto last = std::find(std::begin(order), std::end(order), actor);
+                if (!allyInputEnded(Gene, genePosition, hero <= last)) return false;
                 startTurn = counterJ - 1;
                 if (observationCursor != nullptr) observationCursor->matched = true;
                 return true;
