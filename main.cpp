@@ -14,6 +14,7 @@
 #include "GadonnkoSearch.h"
 #include "EnhancedCostCalculator.h"
 #include "InputBuilder.h"
+#include "LegacyDamageInput.h"
 
 #ifdef DEBUG
 
@@ -393,7 +394,9 @@ namespace {
 		enemyConsecutive = 0;
 	}
 
-	NOINLINE bool ProcessInputBuilder(const int argc, char *argv[], int *aActions, int *values) {
+	NOINLINE bool ProcessInputBuilder(int argc, char *argv[], int *aActions, int *values) {
+		LegacyDamageInput sources;
+		if (!sources.separate(argc, argv)) return false;
 		// 最初の3件は時間情報のため、最低でも4件必要
 		if (argc < 4) {
 			return false;
@@ -440,7 +443,15 @@ namespace {
 					break;
 				}
 				const char *token = argv[tokenIndex++];
-				if (isMatchStrWithTrim(token, "h") || isMatchStrWithTrim(token, "ah")) {
+				if (isMatchStrWithTrim(token, "x") || isMatchStrWithTrim(token, "u")) {
+					enemyConsecutive += enemyActions;
+					pla(enemyConsecutive, aActions, aActionsIndex, EnemyPresent);
+					enemyActions = 0;
+					aActions[aActionsIndex++] = isMatchStrWithTrim(token, "u")
+						? BattleEmulator::DOUBLE_UP : BattleEmulator::FLEE_ALLY;
+					allyPresent = true;
+					foundTurnOffset = 0;
+				} else if (isMatchStrWithTrim(token, "h") || isMatchStrWithTrim(token, "ah")) {
 					// 回復は明示的な味方行動
 					enemyConsecutive += enemyActions;
 					pla(enemyConsecutive, aActions, aActionsIndex, EnemyPresent);
@@ -566,9 +577,19 @@ namespace {
 
 		aActions[aActionsIndex] = -1;
 		values[counter2] = -1;
+		return sources.bind(values, counter2, [](int marker) { return marker == InputBuilder::TYPE_PRE_SPECIAL_MEDICINE; });
+	}
 
-
-		return true;
+	// 敵先行で死亡したターンは味方行動列にない。入力照合側でのみ観測末尾まで再生する。
+	static bool isDefeated(const Player initial[2], uint64_t seed, const int aActions[350],
+	                       const int damages[350]) {
+		Player players[2] = {initial[0], initial[1]};
+		int position = 1;
+		uint64_t nowState = 0;
+		lcg::init(seed);
+		const bool matched = BattleEmulator::Main(&position, 350, aActions, players, nullptr, seed,
+		                                          nullptr, damages, 350, &nowState);
+		return matched && !Player::isPlayerAlive(players[0]);
 	}
 
 	/**
@@ -606,6 +627,10 @@ namespace {
 				auto seed = BruteForceRequest(BasePlayers, hours, minutes, seconds, result.AactionsCounter, aActions,
 				                              damages);
 				if (foundSeeds == 1) {
+					if (isDefeated(BasePlayers, seed, aActions, damages)) {
+						std::cout << "**YOU WILL NOW LOSE!**\n";
+						continue;
+					}
 					std::stringstream ss2;
 					auto test = SearchRequest(BasePlayers, seed, aActions, ss2);
 					std::cout << ss2.str() << std::endl;
@@ -1013,6 +1038,10 @@ namespace {
 
 	std::string buildDumpOutput(const Player copiedPlayers[2], uint64_t seed,
 	                            int numThreads, bool dropbug) {
+		if (isDefeated(copiedPlayers, seed, aActions2, value2)) {
+			return "**YOU WILL NOW LOSE!**\nstartturn=" + std::to_string(BattleEmulator::getStartTurn()) + "\n";
+		}
+
 		lcg::init(seed, true);
 
 		BattleEmulator::ResetTurnProcessed();

@@ -7,6 +7,7 @@
 #include <iostream>
 #include <cmath>
 #include "BattleEmulator.h"
+#include "DamageSources.h"
 
 #include <array>
 
@@ -287,6 +288,14 @@ int BattleEmulator::getStartTurn() {
 	return startTurn;
 }
 
+// 照合専用。選択しただけで行動枠が来なかった場合は、今ターンの入力も未消費。
+static inline bool allyInputEnded(const int32_t gene[350], int current, bool acted) noexcept {
+	if (current < 0) return true;
+	if (!acted) return false;
+	const int next = current + 1;
+	return next >= 350 || gene[next] == 0 || gene[next] == -1;
+}
+
 void BattleEmulator::ResetTurnProcessed() {
 	threadTurnProcessed = 0;
 }
@@ -481,7 +490,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 		int32_t actionTable = -1;
 		int32_t requestedAction = -1;
 
-		if (Gene[genePosition] == 0 || Gene[genePosition] == -1) {
+		if (genePosition != -1 && (Gene[genePosition] == 0 || Gene[genePosition] == -1)) {
 			genePosition = -1;
 			//throw std::invalid_argument("GenePosition is invalid");
 		}
@@ -509,7 +518,9 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 		}
 
 		// ソートされた結果を出力
-		for (int t = 0; t < 2; ++t) {
+		// 両者の処理を終えた場合（ターン末の毒など）は t == 2。
+		int t;
+		for (t = 0; t < 2; ++t) {
 			if (!Player::isPlayerAlive(players[1])) {
 				break;
 			}
@@ -586,37 +597,25 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 								return false;
 							}
 							exCounter++;
-						} else if (damages[exCounter] == InputBuilder::TYPE_HEART_BREAKER) {
-							if (c != HEART_BREAKER) {
-								return false;
+						} else {
+							const int marker = damages[exCounter];
+							if (marker == InputBuilder::TYPE_HEART_BREAKER) {
+								if (c != HEART_BREAKER) return false;
+								++exCounter;
+							} else if (marker == InputBuilder::TYPE_DESPERATE_ATTACK) {
+								if (c != DESPERATE_ATTACK) return false;
+								++exCounter;
+							} else if (marker == InputBuilder::TYPE_CRITICAL_ATTACK) {
+								if (c != CRITICAL_ATTACK) return false;
+								++exCounter;
 							}
-							exCounter++;
-							if (damages[exCounter++] != basedamage) {
-								return false;
-							}
-						} else if (damages[exCounter] == InputBuilder::TYPE_DESPERATE_ATTACK) {
-							if (c != DESPERATE_ATTACK) {
-								return false;
-							}
-							exCounter++;
-							if (damages[exCounter++] != basedamage) {
-								return false;
-							}
-						} else if (damages[exCounter] == InputBuilder::TYPE_CRITICAL_ATTACK) {
-							if (c != CRITICAL_ATTACK) {
-								return false;
-							}
-							exCounter++;
-							if (damages[exCounter++] != basedamage) {
-								return false;
-							}
-						} else if (damages[exCounter++] != basedamage) {
-							return false;
+							if (!damage_source::matches(damages[exCounter++], basedamage, c, true)) return false;
 						}
 						if (damages[exCounter] == -1) {
-							//const int pendingActionIndex = (t == 1 && player0_has_initiative) ? counterJ : counterJ - 1;
 							startTurn = counterJ;
-							return true;
+							// 照合済みの最後の一撃も、早期 return 前に HP に反映する。
+							Player::reduceHp(players[0], basedamage);
+							return Player::isPlayerAlive(players[0]) || allyInputEnded(Gene, genePosition, t == 1);
 						}
 					}
 				}
@@ -782,6 +781,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 						Player::reduceHp(players[1], basedamage);
 
 						if (mode != -1 && mode != -2) {
+							if (!Player::isPlayerAlive(players[1]) && !allyInputEnded(Gene, genePosition, true)) return false;
 							//休んだ場合は、入力後に休みが来る場合がある
 							if ((action == INACTIVE_ALLY) && (
 								    damages[exCounter] == InputBuilder::TYPE_PSYCHE_UP_ALLY || damages[exCounter] ==
@@ -814,7 +814,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 								if (damages[exCounter++] != InputBuilder::TYPE_ATTACK_ALLY) {
 									return false;
 								}
-								if (damages[exCounter++] != basedamage) {
+								if (!damage_source::matches(damages[exCounter++], basedamage, action, false)) {
 									return false;
 								}
 								if (damages[exCounter] == -1) {
@@ -913,15 +913,15 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 		}
 #endif
 
-		if (!Player::isPlayerAlive(players[1])) {
-			return false;
-		}
-		if (!Player::isPlayerAlive(players[0])) {
-			return false;
+		if (!Player::isPlayerAlive(players[0]) || !Player::isPlayerAlive(players[1])) {
+			if (mode == -1 || mode == -2 || damages[exCounter] != -1) return false;
+			if (!allyInputEnded(Gene, genePosition, t == 2 || player0_has_initiative)) return false;
+			startTurn = counterJ;
+			return true;
 		}
 	}
 	if (mode != -1 && mode != -2) {
-		return true;
+		return damages[exCounter] == -1;
 	} else {
 		return false;
 	}
