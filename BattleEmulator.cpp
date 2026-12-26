@@ -7,6 +7,7 @@
 #include <iostream>
 #include <cmath>
 #include "BattleEmulator.h"
+#include "DamageSources.h"
 
 #include <array>
 #include <cassert>
@@ -581,22 +582,18 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 							}
 							exCounter++;
 						} else if (damages[exCounter] == InputBuilder::TYPE_CHAIN_SWING) {
-							if (c != CHAIN_SWING) {
-								return false;
-							}
+							if (c != CHAIN_SWING) return false;
 							exCounter++;
-							if (damages[exCounter++] != basedamage) {
+							if (!damage_source::matches(damages[exCounter++], basedamage, c, true)) {
 								return false;
 							}
 						} else if (damages[exCounter] == InputBuilder::TYPE_CRITICAL_ATTACK) {
-							if (c != CRITICAL_ATTACK) {
-								return false;
-							}
+							if (c != CRITICAL_ATTACK) return false;
 							exCounter++;
-							if (damages[exCounter++] != basedamage) {
+							if (!damage_source::matches(damages[exCounter++], basedamage, c, true)) {
 								return false;
 							}
-						} else if (damages[exCounter++] != basedamage) {
+						} else if (!damage_source::matches(damages[exCounter++], basedamage, c, true)) {
 							return false;
 						}
 						if (damages[exCounter] == -1) {
@@ -794,10 +791,8 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 									return true;
 								}
 								//int need = ;
-								if (damages[exCounter++] != InputBuilder::TYPE_ATTACK_ALLY) {
-									return false;
-								}
-								if (damages[exCounter++] != basedamage) {
+								if (damages[exCounter++] != InputBuilder::TYPE_ATTACK_ALLY) return false;
+								if (!damage_source::matches(damages[exCounter++], basedamage, action, false)) {
 									return false;
 								}
 								if (damages[exCounter] == -1) {
@@ -810,10 +805,8 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 									return true;
 								}
 								//int need = ;
-								if (damages[exCounter++] != InputBuilder::TYPE_MULTITHRUST) {
-									return false;
-								}
-								if (damages[exCounter++] != basedamage) {
+								if (damages[exCounter++] != InputBuilder::TYPE_MULTITHRUST) return false;
+								if (!damage_source::matches(damages[exCounter++], basedamage, action, false)) {
 									return false;
 								}
 								if (damages[exCounter] == -1) {
@@ -914,7 +907,7 @@ bool BattleEmulator::Main(int *position, int RunCount, const int32_t Gene[350], 
 		}
 	}
 	if (mode != -1 && mode != -2) {
-		return true;
+		return damages[exCounter] == -1;
 	} else {
 		return false;
 	}

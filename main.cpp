@@ -15,6 +15,7 @@
 #include "ActionOptimizer.h"
 #include "GoreonnSearch.h"
 #include "InputBuilder.h"
+#include "LegacyDamageInput.h"
 
 #ifdef DEBUG
 
@@ -77,6 +78,7 @@ namespace {
 	std::stringstream performanceLogger = std::stringstream();
 	// `InputBuilder` インスタンス作成
 	InputBuilder builder;
+	LegacyDamageInput sources;
 
 	constexpr Player BasePlayers[2] = {
 		// プレイヤー1
@@ -392,7 +394,8 @@ namespace {
      * @return 入力が正常に処理され、ビルダーに追加された場合はtrueを返し、
      *         引数の個数が不十分または他のエラーが発生した場合はfalseを返します。
      */
-    NOINLINE bool ProcessInputBuilder(const int argc, char* argv[]){
+    NOINLINE bool ProcessInputBuilder(int argc, char* argv[]){
+        if (!sources.separate(argc, argv)) return false;
         // 4番目以降の引数を `push()` に入れる
         for(int i = 4; i < argc; ++i){
             if (isMatchStrWithTrim(argv[i], "u")) {
@@ -432,7 +435,7 @@ namespace {
             }
             auto [prefix, damage] = toABCint(argv[i]);
             if(prefix == 'a'){
-                builder.push(-6, 't'); //攻撃フォローアップ
+                builder.push(InputBuilder::TYPE_ATTACK_ALLY, 'j'); // -6 is enemy tension, not an ally hit.
             }
             if(prefix == 'h'){
                 builder.push(InputBuilder::TYPE_PRE_SPECIAL_MEDICINE, InputBuilder::PREFIX_SPECIAL_MEDICINE);
@@ -475,7 +478,7 @@ namespace {
 	NOINLINE int ProgramMain(int hours, int minutes, int seconds) {
 		// 構造体の組み合わせを作成
 		try {
-			auto results = builder.makeStructure();
+			auto results = sources.checked(builder.makeStructure());
 			for (const auto &result: results) {
 				result.print(); // 結果の出力
 
@@ -896,7 +899,7 @@ namespace {
 		}
 
 		try {
-			wasmResults = builder.makeStructure();
+			wasmResults = sources.checked(builder.makeStructure());
 		} catch (const std::exception &e) {
 			wasmLastError = e.what();
 			return false;

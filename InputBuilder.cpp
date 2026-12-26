@@ -45,7 +45,7 @@ void InputBuilder::push(int damage, const char prefix) {
 		entry.candidates.push_back(BattleEmulator::CRITICAL_ATTACK);
 	} else if (prefix == PREFIX_CHAIN_SWING) {
 		entry.candidates.push_back(BattleEmulator::CHAIN_SWING);
-	} else if (damage == 0) {
+	} else if (damage == 0 && prefix != 'a') {
 		entry.candidates.push_back(BattleEmulator::ATTACK_ENEMY);
 	} else if (prefix == 'a') {
 		entry.candidates.push_back(BattleEmulator::ATTACK_ALLY);
