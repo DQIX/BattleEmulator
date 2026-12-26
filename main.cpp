@@ -1,4 +1,5 @@
 #include "BattleEmulator.h"
+#include "DamageSources.h"
 #include "lcg.h"
 
 #include <algorithm>
@@ -68,12 +69,16 @@ bool prepare(const char* text) {
     preparedCommands.clear(); enemyObservations.clear(); damageObservations.clear(); lastError.clear();
     try {
         if (text == nullptr) throw std::invalid_argument("missing input");
-        std::string_view input(text);
+        std::string input(text);
+        damage_source::Sources sources;
+        if (!sources.split(input, 3)) throw std::invalid_argument("invalid damage sources");
         const auto first = input.find('-'), second = first == input.npos ? input.npos : input.find('-', first+1);
         if (first == input.npos || second == input.npos || input.find('-', second+1) != input.npos)
             throw std::invalid_argument("input format: enemyActions-heroActions-damages");
         enemyObservations = integers(std::string(input.substr(0, first)));
-        damageObservations = integers(std::string(input.substr(second+1)));
+        damageObservations = integers(input.substr(second+1));
+        if (!sources.bind(damageObservations.data(), damageObservations.size()))
+            throw std::invalid_argument("expected one source ID per damage");
         std::string commands(input.substr(first+1, second-first-1));
         std::replace(commands.begin(), commands.end(), ',', ' ');
         std::istringstream stream(commands);
@@ -188,7 +193,13 @@ class BruteForceObservationMatcher {
             // defend/flee dummy calculations and healing are not damage.
             if ((r.action == BE::ATTACK_ALLY || r.action == BE::ATTACK_ENEMY)
                 && branch.damageIndex < damageObservations.size()) {
-                if (r.damage != damageObservations[branch.damageIndex++]) return false;
+                // Same actor order as BattleEmulator::getActorName. The three
+                // enemies share ATTACK_ENEMY in the first column, not in the fourth.
+                constexpr int attackIds[]{BE::ATTACK_ALLY, 1003, BE::ATTACK_ENEMY, 1001, 1002};
+                static_assert(std::size(attackIds) == BE::ACTOR_COUNT);
+                const int source = attackIds[r.actor];
+                if (!damage_source::matches(damageObservations[branch.damageIndex++], r.damage,
+                                            source, r.actor >= BE::FIRST_ENEMY)) return false;
             }
         }
         return true;
